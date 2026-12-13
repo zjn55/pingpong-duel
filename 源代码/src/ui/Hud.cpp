@@ -1023,15 +1023,13 @@ static const char* itemTexName(int kind)
 // ---------------------------------------------------------------------------
 static void drawItemPickHud(float cx, float hs)
 {
-	// 顶部压暗一条，把字衬出来（牌子上空是亮的房间背景，白字会糊）
-	float pw = 620.0f * hs, ph = 176.0f * hs;
-	float top = 64.0f * hs;
-	hudDrawRect(cx - pw * 0.5f, top, pw, ph, 0.03f, 0.05f, 0.09f, 0.60f);
+	// 顶部一条半透明底板放标题（避开上面的比分条，比分条底在 y≈64）
+	// 只留一行标题：操作说明就靠下面那三列（左/中/右 + 名字），多一行字会被手里的球挡住
+	float top = 68.0f * hs;
+	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.76f);
+	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 32.0f * hs);
 
-	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 40.0f * hs);
-	drawHudCenter("m_pick_tip", cx, top + 58.0f * hs, 21.0f * hs);
-
-	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与台面上的板子一一对应
+	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与那面墙的三格一一对应
 	static const char* NAME_TEX[3] = { "m_item_big", "m_item_small", "m_item_power" };
 	static const char* SIDE_TEX[3] = { "m_item_l", "m_item_m", "m_item_r" };
 	static const float COL[3][3] = {
@@ -1040,41 +1038,46 @@ static void drawItemPickHud(float cx, float hs)
 		{ 0.26f, 0.62f, 0.96f }
 	};
 
-	float y0 = top + 88.0f * hs;
-	float colW = 150.0f * hs, colH = 52.0f * hs;
+	float colH = 56.0f * hs;
+	float colW = 150.0f * hs;
+	float y0 = HEIGHT - 150.0f * hs;			// 屏幕底部一排（这一阶段底部按键提示不画）
 
 	for (int i = 0; i < 3; i++) {
-		float bx = cx + (float)(i - 1) * 180.0f * hs;		// 这一列的中心
-		// 选中的那一块高亮（phase 2 时玩家那一块亮起来）
-		float a = 0.24f;
-		if (match.pickPhase == 2 && match.pickZone == i) a = 0.62f;
+		float bx = cx + (float)(i - 1) * 172.0f * hs;
+		float a = 0.26f;
+		if (match.pickPhase == 2 && match.pickZone == i) a = 0.68f;
 		hudDrawRect(bx - colW * 0.5f, y0, colW, colH, COL[i][0], COL[i][1], COL[i][2], a);
-		drawHudCenter(SIDE_TEX[i], bx, y0 + 2.0f * hs, 17.0f * hs);
-		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 24.0f * hs);
+		drawHudCenter(SIDE_TEX[i], bx, y0 + 4.0f * hs, 13.0f * hs);
+		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 20.0f * hs);
 	}
 
-	// 阶段 2：把「你选到 / 对手选到」写出来
+	// 阶段 2：把「你选到 / 对手选到」写出来（放在墙和球台之间那块空白）
 	if (match.pickPhase == 2) {
-		float y1 = top + ph + 8.0f * hs;
+		float y1 = HEIGHT * 0.40f;
 
 		const char* mine = itemTexName(match.pickMine);
 		const char* foe  = itemTexName(match.pickFoe);
 
-		float h1 = 34.0f * hs;
+		float h1 = 32.0f * hs;
 		float wGot = hudWidth("m_item_got", h1);
-		float wMine = hudWidth(mine, 26.0f * hs);
+		float wMine = hudWidth(mine, 25.0f * hs);
 		float total1 = wGot + 10.0f * hs + wMine;
 		float x1 = cx - total1 * 0.5f;
 		drawHudImage("m_item_got", x1, y1, h1);
-		drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 6.0f * hs, 26.0f * hs);
+		drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 5.0f * hs, 25.0f * hs);
 
-		float h2 = 26.0f * hs;
+		float h2 = 24.0f * hs;
 		float wFoe = hudWidth("m_item_foe", h2);
-		float wFoeItem = hudWidth(foe, 22.0f * hs);
+		float wFoeItem = hudWidth(foe, 21.0f * hs);
 		float total2 = wFoe + 8.0f * hs + wFoeItem;
 		float x2 = cx - total2 * 0.5f;
-		drawHudImage("m_item_foe", x2, y1 + 40.0f * hs, h2);
-		drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 42.0f * hs, 22.0f * hs);
+		drawHudImage("m_item_foe", x2, y1 + 38.0f * hs, h2);
+		drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 40.0f * hs, 21.0f * hs);
+
+		// 上一局赢的人这次的道具只有一半效果，得写出来，不然会觉得「道具没生效」
+		if (match.pickHalfMine) {
+			drawHudCenter("m_item_half", cx, y1 + 76.0f * hs, 16.0f * hs);
+		}
 	}
 }
 
@@ -1215,11 +1218,13 @@ void drawHud()
 			drawItemBadge(hs);
 		}
 
-		// 底部：按键提示（坐在椅子上观战时这些键都不生效，换成「拖动鼠标环绕球场」）
-		if (netInMatch() && !netAmPlaying())
-			drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
-		else
-			drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		// 底部：按键提示（选道具阶段由上面的三列说明代替，不再重复画）
+		if (match.pickPhase == 0) {
+			if (netInMatch() && !netAmPlaying())
+				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+			else
+				drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		}
 	}
 
 	hudEnd2D();

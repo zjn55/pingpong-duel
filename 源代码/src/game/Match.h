@@ -73,10 +73,12 @@ struct MatchState
 	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
 	int pickPhase = 0;
 	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 玩家这一球落在了哪一块（0 左 / 1 中 / 2 右 / -1 还没落）
+	int pickZone = -1;			// 玩家这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
 	int pickFoe = -1;			// 对手（AI）选到的道具
-	bool pickShow = false;		// 三块道具板是否要显示
+	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
+	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
+	bool pickShow = false;		// 三格道具墙是否要显示
 };
 extern MatchState match;
 
@@ -125,6 +127,7 @@ struct PlayerState
 
 	// ---- 道具效果（每局开始清零，选完道具按空格释放才生效）----
 	int   itemHeld = ITEM_NONE;			// 手上还没用的道具
+	bool  itemHalf = false;				// 这个道具是「上一局胜者的」→ 效果只有一半
 	float paddleScale = 1.0f;			// 球拍视觉大小 + 判定框倍率（1.5 = 放大一半）
 	float powerMul = 1.0f;				// 击球力度倍率（1.3 = 快三成）
 };

@@ -75,6 +75,8 @@ extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也�
 // ---- 道具赛：对面台面上的三块道具板（左 / 中 / 右）----
 // 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡
 extern SceneNode* itemPad[3];		// 0 左（红）/ 1 中（黄）/ 2 右（蓝）
+// 道具墙所在的 z 平面（在 AI 半场靠网的位置）：球穿过这个平面时判「进了哪一格」
+extern const float ITEM_WALL_Z;
 
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球

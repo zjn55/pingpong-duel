@@ -234,3 +234,4 @@ New-UiText "空格释放" "m_item_space.png" 26 4 -Alpha
 New-UiText "左" "m_item_l.png" 30 4 -Alpha
 New-UiText "中" "m_item_m.png" 30 4 -Alpha
 New-UiText "右" "m_item_r.png" 30 4 -Alpha
+New-UiText "上一局胜者 · 效果减半" "m_item_half.png" 24 4 -Alpha
