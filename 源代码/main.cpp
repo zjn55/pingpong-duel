@@ -324,7 +324,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	if (inPlay && key == GLFW_KEY_BACKSPACE) {
 		camOffset = cameraDefaultOffset();
 		playYaw = -0.6f;
-		playPitch = 35.6f;
+		playPitch = 30.6f;
 		printCamOffset("已复位");
 		return;
 	}
@@ -348,26 +348,40 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	}
 
 	// 3x3 击球键：上排高球、中排正常、下排扣杀；左/中/右三列
-	// ---- 联机客机：这一拍由主机算，但本地也要立刻演出来 ----
-	// 两件事一起做：
-	//   1) netPushSwing / netPushServe：把按键送给主机，由主机做判定和物理；
-	//   2) sideSwing / sideServe：本地也起同一个动作，这样按下去小人马上挥拍，
-	//      不用等一个来回的快照（客机不跑 matchUpdate，本地这一下只演动画、不结算）。
-	if (netInMatch() && !netIsHost()) {
-		switch (key) {
-		case GLFW_KEY_U: netPushSwing(1); sideSwing(1, 0, 0); return;
-		case GLFW_KEY_J: netPushSwing(2); sideSwing(1, 0, 1); return;
-		case GLFW_KEY_M: netPushSwing(3); sideSwing(1, 0, 2); return;
-		case GLFW_KEY_I: netPushSwing(4); sideSwing(1, 1, 0); return;
-		case GLFW_KEY_K: netPushSwing(5); sideSwing(1, 1, 1); return;
-		case GLFW_KEY_COMMA: netPushSwing(6); sideSwing(1, 1, 2); return;
-		case GLFW_KEY_O: netPushSwing(7); sideSwing(1, 2, 0); return;
-		case GLFW_KEY_L: netPushSwing(8); sideSwing(1, 2, 1); return;
-		case GLFW_KEY_PERIOD: netPushSwing(9); sideSwing(1, 2, 2); return;
-		case GLFW_KEY_R: netPushServe(0); sideServe(1, 0); return;
-		case GLFW_KEY_F: netPushServe(1); sideServe(1, 1); return;
-		case GLFW_KEY_V: netPushServe(2); sideServe(1, 2); return;
-		default: break;
+	// ---- 按键落到「我在球台哪一侧」----
+	// 单机：永远是近端（0）。
+	// 联机：我在近端就控制近端、在远端就控制远端；坐椅子上观战（-1）这些键不参与比赛。
+	// 客机还要多做一件事：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
+	{
+		int ls = netInMatch() ? netLocalPlaySide() : 0;
+		if (ls < 0) {
+			// 观战：击球键吃掉，不要漏到下面的单机分支去
+			switch (key) {
+			case GLFW_KEY_U: case GLFW_KEY_J: case GLFW_KEY_M:
+			case GLFW_KEY_I: case GLFW_KEY_K: case GLFW_KEY_COMMA:
+			case GLFW_KEY_O: case GLFW_KEY_L: case GLFW_KEY_PERIOD:
+			case GLFW_KEY_R: case GLFW_KEY_F: case GLFW_KEY_V:
+				return;
+			default: break;
+			}
+		}
+		else {
+			bool guest = netInMatch() && !netIsHost();
+			switch (key) {
+			case GLFW_KEY_U: if (guest) netPushSwing(1); sideSwing(ls, 0, 0); return;
+			case GLFW_KEY_J: if (guest) netPushSwing(2); sideSwing(ls, 0, 1); return;
+			case GLFW_KEY_M: if (guest) netPushSwing(3); sideSwing(ls, 0, 2); return;
+			case GLFW_KEY_I: if (guest) netPushSwing(4); sideSwing(ls, 1, 0); return;
+			case GLFW_KEY_K: if (guest) netPushSwing(5); sideSwing(ls, 1, 1); return;
+			case GLFW_KEY_COMMA: if (guest) netPushSwing(6); sideSwing(ls, 1, 2); return;
+			case GLFW_KEY_O: if (guest) netPushSwing(7); sideSwing(ls, 2, 0); return;
+			case GLFW_KEY_L: if (guest) netPushSwing(8); sideSwing(ls, 2, 1); return;
+			case GLFW_KEY_PERIOD: if (guest) netPushSwing(9); sideSwing(ls, 2, 2); return;
+			case GLFW_KEY_R: if (guest) netPushServe(0); sideServe(ls, 0); return;
+			case GLFW_KEY_F: if (guest) netPushServe(1); sideServe(ls, 1); return;
+			case GLFW_KEY_V: if (guest) netPushServe(2); sideServe(ls, 2); return;
+			default: break;
+			}
 		}
 	}
 
@@ -380,20 +394,6 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	switch (key)
 	{
-	case GLFW_KEY_U: playerSwing(0, 0); break;		// 高球 · 左
-	case GLFW_KEY_J: playerSwing(0, 1); break;		// 高球 · 中
-	case GLFW_KEY_M: playerSwing(0, 2); break;		// 高球 · 右
-	case GLFW_KEY_I: playerSwing(1, 0); break;		// 正常 · 左
-	case GLFW_KEY_K: playerSwing(1, 1); break;		// 正常 · 中
-	case GLFW_KEY_COMMA: playerSwing(1, 2); break;	// 正常 · 右
-	case GLFW_KEY_O: playerSwing(2, 0); break;		// 扣杀 · 左
-	case GLFW_KEY_L: playerSwing(2, 1); break;		// 扣杀 · 中
-	case GLFW_KEY_PERIOD: playerSwing(2, 2); break;	// 扣杀 · 右
-
-	case GLFW_KEY_R: playerServe(0); break;			// 发球 · 左
-	case GLFW_KEY_F: playerServe(1); break;			// 发球 · 中
-	case GLFW_KEY_V: playerServe(2); break;			// 发球 · 右
-
 	case GLFW_KEY_ENTER:
 		// 联机赛末：Enter 不再「自己开一局」（那样只有本机重开、两边状态错位），
 		// 而是发一个「要不要再来一局」的请求，等对面点头才真的开（见 net/NetGame.cpp）
@@ -515,6 +515,16 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 	lastMouseY = y;
 
 	if (gameState == GS_PLAYING || gameState == GS_OVER) {
+		// 观战（多人房里坐在椅子上）：拖动是绕球桌转，不是「转头」
+		if (netInMatch() && !netAmPlaying()) {
+			specYaw -= (float)dx * 0.30f * camSens;
+			specPitch += (float)dy * 0.20f * camSens;
+			if (specYaw > 180.0f) specYaw -= 360.0f;
+			if (specYaw < -180.0f) specYaw += 360.0f;
+			if (specPitch > 70.0f) specPitch = 70.0f;
+			if (specPitch < 2.0f) specPitch = 2.0f;
+			return;
+		}
 		// 比赛时相机始终挂在玩家脑后，拖动只改「转头」的角度
 		// camSens 是设置页里的灵敏度倍率（默认 1.0）
 		playYaw -= (float)dx * 0.30f * camSens;
@@ -534,6 +544,14 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 {
+	// 观战时滚轮拉近拉远（只改离球桌中心的距离）
+	if ((gameState == GS_PLAYING || gameState == GS_OVER) && netInMatch() && !netAmPlaying()) {
+		specDist -= (float)yoffset * 0.45f;
+		if (specDist < 3.0f) specDist = 3.0f;
+		if (specDist > 12.0f) specDist = 12.0f;
+		return;
+	}
+
 	camera->radius -= (float)yoffset * 0.25f;
 	if (camera->radius < 1.2f) camera->radius = 1.2f;
 	if (camera->radius > 15.0f) camera->radius = 15.0f;
@@ -632,6 +650,8 @@ int main(int argc, char** argv)
 {
 	// 联机自检参数（--host / --join / --netbot / --netframes）
 	int netAutoArgs = 0;			// 0 无 / 1 主机 / 2 客机
+	int netAutoNeed = 2;			// 自检自动开局要凑够几个人（--netneed）
+	int netAutoBo = 3;				// 自检建房用的赛制（--bo，整场几局）
 	std::string netJoinIP;
 	bool netAutoBot = false;
 	bool netAutoRematch = false;	// --rematch：自检里跑一遍「再来一局」的双方同意流程
@@ -751,7 +771,17 @@ int main(int argc, char** argv)
 			menuPage = MP_SERVER;
 			i += 2;
 		}
+		// 出图用：连中继、停在「房间大厅」截一张（配 --frames 240 让它握手完再拍）
+		if (a == "--srvlobby" && i + 1 < argc) {
+			netAutoArgs = 3;
+			netSrvAddr = argv[i + 1];
+			autoMode = true;
+			menuPage = MP_SERVER;
+			i++;
+		}
 		if (a == "--netbot") { netAutoBot = true; }
+		if (a == "--netneed" && i + 1 < argc) { netAutoNeed = atoi(argv[i + 1]); i++; }
+		if (a == "--bo" && i + 1 < argc) { netAutoBo = atoi(argv[i + 1]); i++; }
 		if (a == "--netframes" && i + 1 < argc) { netAutoFrames = atoi(argv[i + 1]); }
 		// --rematch：自检专用，跑到一半假装比赛结束，然后主机按「提议再来一局」、
 		// 客机自动点同意，用来验证两边都重开（不这么做要真打满三局才能看到结算画面）
@@ -870,7 +900,7 @@ int main(int argc, char** argv)
 	// ---- 联机自检：命令行直接建/加房间，连上就自动开局 ----
 	if (netAutoArgs == 1) netBeginHost();
 	if (netAutoArgs == 2) netBeginJoin(netJoinIP.c_str());
-	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str());
+	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str(), netAutoBo);
 	if (netAutoArgs == 4) netBeginServerJoin(netSrvAddr.c_str(), netSrvCode.c_str());
 	if (netAutoBot) {
 		netSetBot(true);
@@ -903,8 +933,9 @@ int main(int argc, char** argv)
 			std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
 		}
 
-		// 自检：连上之后自动开局（不用手动按 Enter）
-		if (netAutoBot && netReady() && !netInMatch()) {
+		// 自检：人数凑够之后自动开局（不用手动按 Enter）
+		// 只有房主该做这件事；--netneed N 可以把「凑够」的门槛提高到 3、4（测多人轮换）
+		if (netAutoBot && netReady() && !netInMatch() && netIsHost() && netRoomMemberCount() >= netAutoNeed) {
 			netRequestStart();
 		}
 

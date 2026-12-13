@@ -17,13 +17,18 @@ static const uint8_t C_DATA   = 3;      // 双向：转给对面的报文
 static const uint8_t C_LEAVE  = 4;      // 客户端 → 服务器：我走了
 
 static const uint8_t S_CREATED     = 11; // 带 6 字节房间号
-static const uint8_t S_JOINED      = 12; // 带 1 字节位置
+static const uint8_t S_JOINED      = 12; // 带 1 字节座位号（0..3）
 static const uint8_t S_FULL        = 13;
 static const uint8_t S_NOROOM      = 14;
-static const uint8_t S_PEER_JOINED = 15;
-static const uint8_t S_PEER_LEFT   = 16;
+static const uint8_t S_PEER_JOINED = 15; // 带 1 字节座位号
+static const uint8_t S_PEER_LEFT   = 16; // 带 1 字节座位号
 static const uint8_t S_ERROR       = 17; // 带一句 utf-8 说明
-static const uint8_t S_PONG        = 18; // 保活应答：客户端发空 DATA，服务器回它
+static const uint8_t S_PONG        = 18; // 保活应答：原样带回 PING 的时间戳
+static const uint8_t S_ROOM_CLOSED = 19; // 房主把房间关了
+static const uint8_t S_ROOM_INFO   = 20; // [BO][人数][座位号...]，刚进房时的一份成员快照
+
+// 心跳探针：DATA 负载以这 4 个字节开头就是心跳，中继不转发、只回 PONG
+static const char PING_MAGIC[4] = { 'P', 'I', 'N', 'G' };
 
 bool NetTcp::wsaReady = false;
 
@@ -37,14 +42,16 @@ bool NetTcp::wsaInit()
 }
 
 NetTcp::NetTcp()
-	: sock(INVALID_SOCKET), stage(ST_IDLE), status(0), mySide(0), isHost(false),
+	: sock(INVALID_SOCKET), stage(ST_IDLE), status(0), mySlot(-1), boSet(2), isHost(false),
 	  errKind(0), beginFlag(false), beginSent(false), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
-	  lastRecvMs(0), hashTick(0), hashValue(0), snapNew(false), rematchCount(0)
+	  lastRecvMs(0), rtt(-1), trouble(false), pingStamp(0), hashTick(0), hashValue(0),
+	  snapNew(false), roomNew(false), rematchCount(0)
 {
 	code[0] = '\0';
 	errText[0] = '\0';
 	memset(&srvAddr, 0, sizeof(srvAddr));
 	memset(rematchRx, 0, sizeof(rematchRx));
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) present[i] = false;
 }
 
 NetTcp::~NetTcp()
@@ -129,12 +136,17 @@ bool NetTcp::begin(const char* serverAddr, bool asHost, const char* joinCode)
 	}
 
 	isHost = asHost;
-	mySide = asHost ? 0 : 1;
+	mySlot = asHost ? 0 : -1;			// 房主固定 0 号位；客机等服务器 S_JOINED 再告诉它坐几号
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) present[i] = false;
+	if (asHost) present[0] = true;
+	rtt = -1;
+	trouble = false;
 	stage = ST_CONNECTING;
 	status = 1;
 	connectStartMs = (double)GetTickCount64();
 	lastRecvMs = GetTickCount64();
 	helloClock = 0.0;
+	keepClock = 0.0;
 
 	if (!asHost && joinCode != NULL) {
 		strncpy_s(code, sizeof(code), joinCode, 6);
@@ -143,8 +155,11 @@ bool NetTcp::begin(const char* serverAddr, bool asHost, const char* joinCode)
 	return true;
 }
 
-bool NetTcp::startRelayHost(const char* serverAddr)
+bool NetTcp::startRelayHost(const char* serverAddr, int bo)
 {
+	if (bo < 1) bo = 1;
+	if (bo > 3) bo = 3;
+	boSet = bo;
 	return begin(serverAddr, true, NULL);
 }
 
@@ -249,7 +264,10 @@ void NetTcp::update()
 	// ---- 2. 握手帧：粗发一份，服务器没回就 0.5 秒重发 ----
 	if (stage == ST_HANDSHAKE && now - helloClock > 500.0) {
 		helloClock = now;
-		if (isHost) sendFrame(C_CREATE, NULL, 0);
+		if (isHost) {
+			uint8_t b = (uint8_t)boSet;
+			sendFrame(C_CREATE, &b, 1);			// 建房时把赛制一起报给中继（它只记录、不影响玩法）
+		}
 		else sendFrame(C_JOIN, code, 6);
 	}
 
@@ -262,12 +280,18 @@ void NetTcp::update()
 	// ---- 3. 连上了：把最近的输入带出去 ----
 	if (stage == ST_READY) sendInputs();
 
-	// ---- 3.5 保活：每 2 秒发一个空 DATA，中继回 PONG ----
-	// 房主建房后要干等对面敲房间号，这段时间中继不推任何东西，
+	// ---- 3.5 保活 + 测速：每秒发一个带时间戳的 PING，中继原样回 PONG ----
+	// 房主建房后要干等别人敲房间号，这段时间中继不推任何东西，
 	// 不发心跳就会被下面第 4 步当成「失去联系」。
+	// 顺带用 PONG 带回的时间戳算 RTT，右上角信号格就是拿它画的。
 	if ((stage == ST_WAITING || stage == ST_READY) && now - keepClock > (double)NET_TCP_KEEP_MS) {
 		keepClock = now;
-		sendFrame(C_DATA, NULL, 0);
+		char probe[8];
+		memcpy(probe, PING_MAGIC, 4);
+		uint32_t ms = (uint32_t)GetTickCount64();
+		memcpy(probe + 4, &ms, 4);
+		pingStamp = (unsigned long long)ms;
+		sendFrame(C_DATA, probe, 8);
 	}
 
 	// ---- 4. 心跳：太久没有任何字节，当断线 ----
@@ -331,26 +355,72 @@ void NetTcp::recvAll()
 			}
 			break;
 		case S_JOINED:
+			if (plen >= 1) {
+				mySlot = (int)(uint8_t)payload[0];
+				if (mySlot >= 0 && mySlot < NET_MAX_MEMBERS) present[mySlot] = true;
+			}
 			if (stage == ST_HANDSHAKE) {
 				stage = ST_READY;
 				status = 2;
 				lastRecvMs = GetTickCount64();
 			}
+			printf("[联机] 已进房，坐在 %d 号位\n", mySlot);
+			fflush(stdout);
+			break;
+		case S_ROOM_INFO:
+			// [1 字节 BO][1 字节人数][每人 1 字节座位号]
+			if (plen >= 2) {
+				int cnt = (int)(uint8_t)payload[1];
+				if (cnt > NET_MAX_MEMBERS) cnt = NET_MAX_MEMBERS;
+				for (int i = 0; i < cnt; i++) {
+					if (2 + i >= plen) break;
+					int s = (int)(uint8_t)payload[2 + i];
+					if (s >= 0 && s < NET_MAX_MEMBERS) present[s] = true;
+				}
+			}
 			break;
 		case S_PEER_JOINED:
-			if (stage == ST_WAITING) { stage = ST_READY; status = 2; }
+			if (plen >= 1) {
+				int s = (int)(uint8_t)payload[0];
+				if (s >= 0 && s < NET_MAX_MEMBERS) present[s] = true;
+				if (stage == ST_WAITING) { stage = ST_READY; status = 2; }
+				printf("[联机] %d 号位进来了\n", s);
+				fflush(stdout);
+			}
+			break;
+		case S_PONG:
+			// 保活应答：带回我们发出去的时间戳，用它算一趟往返要多久
+			if (plen >= 8) {
+				uint32_t sent = 0;
+				memcpy(&sent, payload + 4, 4);
+				unsigned long long nowMs = GetTickCount64();
+				if (nowMs >= (unsigned long long)sent) {
+					int sample = (int)(nowMs - (unsigned long long)sent);
+					if (sample >= 0 && sample < 10000)
+						rtt = (rtt < 0) ? sample : (rtt * 3 + sample) / 4;	// 平滑，别让一格跳来跳去
+				}
+			}
 			break;
 		case S_FULL:
 			errKind = 1;               // 房间类问题：菜单显示「房间号不存在或已满」，别让用户去查隧道
-			fail("这个房间已经有两个人了");
+			fail("这个房间已经坐满了（最多 4 人）");
 			return;
 		case S_NOROOM:
 			errKind = 1;
 			fail("没有这个房间号（房主可能已经关了）");
 			return;
 		case S_PEER_LEFT:
+			// 多人房里有人走是常态，房间还在，绝对不能像 1v1 那样直接断线
+			if (plen >= 1) {
+				int s = (int)(uint8_t)payload[0];
+				if (s >= 0 && s < NET_MAX_MEMBERS) present[s] = false;
+				printf("[联机] %d 号位离开了，房里还剩 %d 人\n", s, memberCount());
+				fflush(stdout);
+			}
+			break;
+		case S_ROOM_CLOSED:
 			errKind = 1;
-			fail("对方离开了房间");
+			fail("房主解散了房间");
 			return;
 		case S_ERROR:
 			{
@@ -362,10 +432,8 @@ void NetTcp::recvAll()
 				return;
 			}
 		case C_DATA:
-			handlePacket(payload, plen);
-			break;
-		case S_PONG:
-			// 保活应答：不做任何事，lastRecvMs 在 recvAll 里已经刷新过了
+			// 中继转发过来的报文，最前面 1 字节是「这条是谁发的」座位号
+			if (plen >= 1) handlePacket(payload + 1, plen - 1, (int)(uint8_t)payload[0]);
 			break;
 		default:
 			break;
@@ -376,16 +444,19 @@ void NetTcp::recvAll()
 }
 
 // ---------------------------------------------------------------------------
-// 处理对面转发过来的游戏报文（和 UDP 版 recvAll 的 switch 几乎一样，只是没有握手包）
-// 参数：buf —— const char*，报文首地址
-//       n   —— int，字节数
+// 处理中继转发过来的游戏报文
+// 参数：buf      —— const char*，报文首地址（已经跳过了发送者座位号那 1 字节）
+//       n        —— int，字节数
+//       fromSlot —— int，这条报文是谁发的（0..3），主机靠它分辨是哪个客机的按键
 // ---------------------------------------------------------------------------
-void NetTcp::handlePacket(const char* buf, int n)
+void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 {
 	if (n < (int)sizeof(NetPktHeader)) return;
 	NetPktHeader* h = (NetPktHeader*)buf;
 	if (h->magic != NET_MAGIC) return;
 	lastRecvMs = GetTickCount64();
+
+	if (fromSlot < 0 || fromSlot >= NET_MAX_MEMBERS) return;
 
 	switch (h->type) {
 	case NETPKT_INPUTS:
@@ -395,21 +466,28 @@ void NetTcp::handlePacket(const char* buf, int n)
 			int cnt = p->count;
 			if (cnt > NET_MAX_ENTRIES) cnt = NET_MAX_ENTRIES;
 			for (int i = 0; i < cnt; i++) {
-				if (h->side == mySide) continue;
-				inBuf[p->e[i].tick] = p->e[i];
+				if (fromSlot == mySlot) continue;			// 自己发的绕回来，不要
+				inBuf[fromSlot][p->e[i].tick] = p->e[i];
 			}
 		}
 		break;
 	case NETPKT_BEGIN:
-		beginFlag = true;
+		if (fromSlot == 0) beginFlag = true;				// 只有主机能喊开局
 		break;
 	case NETPKT_SNAP:
+		if (fromSlot != 0) break;							// 快照只认主机
 		if (n < (int)sizeof(NetSnapshotPkt)) break;
 		snapBuf = *(NetSnapshotPkt*)buf;
 		snapNew = true;
 		break;
+	case NETPKT_ROOM:
+		if (fromSlot != 0) break;							// 成员表只认主机
+		if (n < (int)sizeof(NetRoomPkt)) break;
+		roomBuf = *(NetRoomPkt*)buf;
+		roomNew = true;
+		break;
 	case NETPKT_BYE:
-		fail("对方已离开");
+		// 有人退出：多人房里这是常态，等中继发 PEER_LEFT 就行，这里不断线
 		break;
 	case NETPKT_REMATCH:
 		if (n < (int)sizeof(NetRematchPkt)) break;
@@ -435,7 +513,7 @@ void NetTcp::sendInputs()
 	memset(&p, 0, sizeof(p));
 	p.h.magic = NET_MAGIC;
 	p.h.type = NETPKT_INPUTS;
-	p.h.side = (uint16_t)mySide;
+	p.h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
 	p.hashTick = hashTick;
 	p.hashValue = hashValue;
 
@@ -469,8 +547,22 @@ void NetTcp::submit(uint32_t tick, const NetInput& in, uint32_t hTick, uint32_t 
 
 bool NetTcp::remoteInput(uint32_t tick, NetInput& out, uint32_t& hash)
 {
-	std::map<uint32_t, NetEntry>::iterator it = inBuf.find(tick);
-	if (it == inBuf.end()) {
+	// 1v1 的旧接口：随便找一个「不是自己、且在座」的座位，取它的输入
+	for (int s = 0; s < NET_MAX_MEMBERS; s++) {
+		if (s == mySlot || !present[s]) continue;
+		return remoteInputFrom(s, tick, out, hash);
+	}
+	hash = 0;
+	return false;
+}
+
+// 参数：slot —— int，要取哪个座位（0..3）的输入
+// 返回：bool，true = 这个 tick 的输入已经到齐
+bool NetTcp::remoteInputFrom(int slot, uint32_t tick, NetInput& out, uint32_t& hash)
+{
+	if (slot < 0 || slot >= NET_MAX_MEMBERS) { hash = 0; return false; }
+	std::map<uint32_t, NetEntry>::iterator it = inBuf[slot].find(tick);
+	if (it == inBuf[slot].end()) {
 		hash = 0;
 		return false;
 	}
@@ -486,7 +578,7 @@ void NetTcp::sendBegin()
 	NetPktHeader h;
 	h.magic = NET_MAGIC;
 	h.type = NETPKT_BEGIN;
-	h.side = (uint16_t)mySide;
+	h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
 	sendPacket(&h, (int)sizeof(h));      // TCP 不丢包，发一份就够
 }
 
@@ -515,6 +607,39 @@ bool NetTcp::pollSnapshot(NetSnapshotPkt& out)
 	return true;
 }
 
+// 主机：把房间成员表广播给房里所有人（包括观战者）
+// 参数：r —— const NetRoomPkt&，成员表
+void NetTcp::submitRoom(const NetRoomPkt& r)
+{
+	if (status != 2) return;
+	NetRoomPkt p = r;
+	p.h.magic = NET_MAGIC;
+	p.h.type = NETPKT_ROOM;
+	p.h.side = 0;
+	sendPacket(&p, (int)sizeof(p));
+}
+
+bool NetTcp::pollRoom(NetRoomPkt& out)
+{
+	if (!roomNew) return false;
+	out = roomBuf;
+	roomNew = false;
+	return true;
+}
+
+bool NetTcp::memberPresent(int slot) const
+{
+	if (slot < 0 || slot >= NET_MAX_MEMBERS) return false;
+	return present[slot];
+}
+
+int NetTcp::memberCount() const
+{
+	int n = 0;
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) if (present[i]) n++;
+	return n;
+}
+
 void NetTcp::sendRematch(uint8_t c)
 {
 	if (status != 2) return;
@@ -522,7 +647,7 @@ void NetTcp::sendRematch(uint8_t c)
 	memset(&p, 0, sizeof(p));
 	p.h.magic = NET_MAGIC;
 	p.h.type = NETPKT_REMATCH;
-	p.h.side = (uint16_t)mySide;
+	p.h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
 	p.code = c;
 	sendPacket(&p, (int)sizeof(p));
 }
@@ -551,7 +676,7 @@ void NetTcp::close()
 			NetPktHeader h;
 			h.magic = NET_MAGIC;
 			h.type = NETPKT_BYE;
-			h.side = (uint16_t)mySide;
+			h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
 			sendPacket(&h, (int)sizeof(h));
 			sendFrame(C_LEAVE, NULL, 0);
 		}
@@ -560,9 +685,11 @@ void NetTcp::close()
 	}
 	rxBuf.clear();
 	outBuf.clear();
-	inBuf.clear();
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) { inBuf[i].clear(); present[i] = false; }
+	mySlot = -1;
 	rematchCount = 0;
 	beginFlag = false;
+	roomNew = false;
 	if (stage != ST_ERROR) {
 		stage = ST_IDLE;
 		status = 0;
@@ -578,6 +705,6 @@ void NetTcp::resetStream()
 {
 	rxBuf.clear();		// 半截帧：清掉，免得和新一局的字节拼在一起
 	outBuf.clear();		// 我还没发出去的旧 tick
-	inBuf.clear();		// 对面上一局的 tick：重开后 tick 号从 1 重新数，不清就会被当成新输入
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();	// 每个人上一局的 tick 全清
 	snapNew = false;	// 上一局最后一张快照，别让新一局第一帧先跳一下
 }

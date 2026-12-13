@@ -1108,8 +1108,11 @@ void drawHud()
 		}
 
 
-		// 底部：按键提示
-		drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		// 底部：按键提示（坐在椅子上观战时这些键都不生效，换成「拖动鼠标环绕球场」）
+		if (netInMatch() && !netAmPlaying())
+			drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		else
+			drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 	}
 
 	hudEnd2D();

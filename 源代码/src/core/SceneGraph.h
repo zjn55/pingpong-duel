@@ -50,6 +50,7 @@ struct SceneNode
 	int unlit = 0;								// 1 = 自发光，不参与光照（灯泡、数码管）
 	float alpha = 1.0f;							// 不透明度：1 = 不透明，<1 用于半透明辅助体
 	int castShadow = 1;							// 1 = 参与地面投影
+	int visible = 1;							// 0 = 整棵子树不画（场下观战的小人平时藏起来）
 
 	SceneNode* parent = NULL;
 	std::vector<SceneNode*> children;

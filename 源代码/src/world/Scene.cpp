@@ -311,6 +311,16 @@ void buildScene()
 	attachChestLogo(playerRig);
 	attachChestLogo(aiRig);
 
+	// ======================= 场下观战的两个小人 =======================
+	// 多人房间：两条长椅除了「局间休息」的两个位置，另外各留一个位置给排队的观战者。
+	// 平时藏起来（visible = 0），有人下场才出现并坐下（见 Match.cpp 的 benchUpdate）。
+	benchRig[0] = buildPerson("观战者A", rootNode, glm::vec3(2.72f, -0.02f, -0.62f), glm::vec3(0.30f, 0.62f, 0.52f), 90.0f);
+	benchRig[1] = buildPerson("观战者B", rootNode, glm::vec3(-2.72f, -0.02f, 0.62f), glm::vec3(0.54f, 0.40f, 0.72f), -90.0f);
+	for (int i = 0; i < 2; i++) {
+		if (benchRig[i].root != NULL) benchRig[i].root->visible = 0;
+		poseSit(benchRig[i], 1.0f);
+	}
+
 	// 脸：按「本机 / 对面」两套外观各贴一张表情包（联机时对面用对面上传的头像）
 	lookApplyFaces();
 
