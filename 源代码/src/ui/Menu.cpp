@@ -104,6 +104,14 @@ static bool srvFresh[2] = { false, false };	// true = 下一笔输入整体替�
 static bool srvCodeBad = false;			// true = 房间号不是 6 位
 static float srvCursorT = 0.0f;			// 光标闪烁计时
 
+// ---- 多人房间：建房赛制 + 大厅 ----
+// srvBo 存「整场打几局」：1 单局 / 3 / 5 / 7（赢一半局数拿下整场，和 matchBestOf 同一个口径）
+static int  srvBo = 3;
+static Rect srvBoBtn;					// 建房前：点一下换赛制
+static Rect srvLeaveBtn;				// 大厅右上角：离开房间 / 解散房间
+static Rect srvStartBtn;				// 大厅底部：房主「开始比赛」
+static float srvLobbyT = 0.0f;			// 大厅动画计时（信号格呼吸、等待点点点）
+
 // ---------------------------------------------------------------------------
 // 算布局：所有按钮的位置都从当前窗口尺寸推出来，窗口缩放后照常能点
 // ---------------------------------------------------------------------------
@@ -265,6 +273,24 @@ static void layout()
 		srvBtn[4].y = panelRect.y + ph - 68.0f;
 		srvBtn[4].w = 180.0f;
 		srvBtn[4].h = 44.0f;
+
+		// 赛制：挨着房间号框右边，建房前点它换「单局 / 3 / 5 / 7 局」
+		srvBoBtn.x = cx + 122.0f;
+		srvBoBtn.y = srvBtn[1].y;
+		srvBoBtn.w = 104.0f;
+		srvBoBtn.h = srvBtn[1].h;
+
+		// 大厅右上角：离开 / 解散（面板内右上，别跟顶部的「?」撞）
+		srvLeaveBtn.w = 132.0f;
+		srvLeaveBtn.h = 36.0f;
+		srvLeaveBtn.x = panelRect.x + pw - srvLeaveBtn.w - 20.0f;
+		srvLeaveBtn.y = panelRect.y + 20.0f;
+
+		// 大厅底部：房主的「开始比赛」
+		srvStartBtn.w = 220.0f;
+		srvStartBtn.h = 46.0f;
+		srvStartBtn.x = cx - srvStartBtn.w * 0.5f;
+		srvStartBtn.y = panelRect.y + ph - 138.0f;
 	}
 
 	// 右上角「?」：所有菜单页都在同一个位置，顺手就能点到
@@ -1127,16 +1153,126 @@ void menuDraw()
 		}	// end !netReady
 	}
 	else if (menuPage == MP_SERVER) {
-		if (netReady()) {
-			// 和局域网页一样：连上了黑框收起，只留一句「按 Enter 开局」
-			hudSetAdditive(true);
-			float h = 32.0f;
-			float w = hudWidth("m_srv_peer", h);
-			drawHudImage("m_srv_peer", (W - w) * 0.5f, H * 0.5f - h * 0.5f, h);
+		const char* rc = netRoomCode();
+		bool inLobby = (rc != NULL && rc[0] != '\0') || netReady();
 
-			float eh = 22.0f;
-			float ew = hudWidth("m_net_esc", eh);
-			drawHudImage("m_net_esc", (W - ew) * 0.5f, H * 0.5f + h * 0.5f + 14.0f, eh);
+		if (inLobby) {
+			// ================= 房间大厅 =================
+			float px = panelRect.x, py = panelRect.y;
+			float pwd = panelRect.w, phh = panelRect.h;
+
+			// 标题缩到左上角：右上角要留给「解散 / 离开」
+			hudSetAdditive(true);
+			drawHudImage("m_lobby_title", px + 24.0f, py + 24.0f, 26.0f);
+
+			// 房间号：房主这边有号，客机没号就空着
+			if (rc != NULL && rc[0] != '\0') {
+				float rh = 30.0f;
+				float codeW = 0.0f;
+				for (const char* p = rc; *p != '\0'; ++p) codeW += rh * 0.62f + rh * 0.06f;
+				hudSetAdditive(true);
+				drawGlyphText(rc, px + (pwd - codeW) * 0.5f, py + 64.0f, rh);
+			}
+
+			// 信号格：三根竖条，rtt 越小亮得越多（<90ms 满 / <180ms 两格 / 更差一格）
+			int rtt = netRttMs();
+			int bars = (rtt < 0) ? 0 : (rtt < 90 ? 3 : (rtt < 180 ? 2 : 1));
+			float bx = srvLeaveBtn.x - 60.0f;
+			float byy = srvLeaveBtn.y + 8.0f;
+			hudSetAdditive(false);
+			for (int i = 0; i < 3; i++) {
+				float bh2 = 8.0f + i * 5.0f;
+				if (i < bars) hudDrawRect(bx + i * 10.0f, byy + (20.0f - bh2), 6.0f, bh2, 0.35f, 0.95f, 0.55f, 0.95f);
+				else         hudDrawRect(bx + i * 10.0f, byy + (20.0f - bh2), 6.0f, bh2, 0.28f, 0.30f, 0.34f, 0.85f);
+			}
+			hudSetAdditive(true);
+			drawHudImage("m_lobby_sig", bx - hudWidth("m_lobby_sig", 16.0f) - 6.0f, byy + 3.0f, 16.0f);
+
+			// 右上角：房主 = 解散房间，其他人 = 离开房间
+			drawButton(srvLeaveBtn, netIsHost() ? "m_lobby_dismiss" : "m_lobby_leave", 18.0f, false);
+
+			// 座位表：固定 4 行，空位也画出来（一眼看出还能进几个人）
+			NetMemberInfo slotInfo[NET_MAX_MEMBERS];
+			bool slotHas[NET_MAX_MEMBERS] = { false, false, false, false };
+			int cnt = netRoomMemberCount();
+			for (int i = 0; i < cnt && i < NET_MAX_MEMBERS; i++) {
+				NetMemberInfo mi;
+				if (netRoomMemberAt(i, mi) && mi.slot < NET_MAX_MEMBERS) {
+					slotInfo[mi.slot] = mi;
+					slotHas[mi.slot] = true;
+				}
+			}
+
+			for (int s = 0; s < NET_MAX_MEMBERS; s++) {
+				float ry = py + 122.0f + s * 54.0f;
+				float rx = px + 40.0f;
+				float rw = pwd - 80.0f;
+				bool me = (s == netMySlot());
+
+				hudSetAdditive(false);
+				if (slotHas[s]) {
+					if (me) hudDrawRect(rx, ry, rw, 46.0f, 0.16f, 0.24f, 0.32f, 0.85f);
+					else    hudDrawRect(rx, ry, rw, 46.0f, 0.10f, 0.12f, 0.16f, 0.80f);
+				}
+				else {
+					hudDrawRect(rx, ry, rw, 46.0f, 0.10f, 0.10f, 0.12f, 0.45f);
+				}
+
+				// 座位号（1..4）
+				char nb[2] = { (char)('1' + s), 0 };
+				hudSetAdditive(true);
+				drawGlyphText(nb, rx + 14.0f, ry + 11.0f, 22.0f);
+
+				float tx = rx + 42.0f;
+				if (!slotHas[s]) {
+					drawHudImage("m_lobby_empty", tx, ry + 14.0f, 17.0f);
+				}
+				else {
+					bool playing = (slotInfo[s].flags & NET_MB_PLAYING) != 0;
+					const char* stt = playing ? "m_lobby_playing" : "m_lobby_bench";
+					drawHudImage(stt, tx, ry + 14.0f, 17.0f);
+					tx += hudWidth(stt, 17.0f) + 12.0f;
+					if (slotInfo[s].flags & NET_MB_HOST) {
+						drawHudImage("m_lobby_host", tx, ry + 14.0f, 17.0f);
+						tx += hudWidth("m_lobby_host", 17.0f) + 10.0f;
+					}
+					if (me) {
+						drawHudImage("m_lobby_you", tx, ry + 14.0f, 17.0f);
+					}
+
+					// 这个人的胜场
+					int wins = slotInfo[s].roundWins;
+					if (wins < 0) wins = 0;
+					char wb[8];
+					sprintf(wb, "%d", wins);
+					float ww = hudWidth("m_lobby_win", 15.0f);
+					drawHudImage("m_lobby_win", rx + rw - ww - 30.0f, ry + 15.0f, 15.0f);
+					drawGlyphText(wb, rx + rw - 24.0f, ry + 12.0f, 19.0f);
+				}
+			}
+
+			// 底部：房主能点开始（至少 2 人），其他人等房主
+			hudSetAdditive(true);
+			if (netIsHost()) {
+				bool can = (cnt >= 2);
+				drawButton(srvStartBtn, "m_lobby_start", 22.0f, can);
+				if (!can) {
+					float nh = 18.0f;
+					float nw = hudWidth("m_lobby_need2", nh);
+					drawHudImage("m_lobby_need2", (W - nw) * 0.5f, srvStartBtn.y - 26.0f, nh);
+				}
+			}
+			else {
+				float nh = 20.0f;
+				float nw = hudWidth("m_lobby_wait_host", nh);
+				drawHudImage("m_lobby_wait_host", (W - nw) * 0.5f, srvStartBtn.y + 12.0f, nh);
+			}
+
+			// 底部小字：怎么玩 / 规则
+			float th2 = 16.0f;
+			const char* tip = (cnt >= 2) ? "m_lobby_rule" : "m_lobby_tip";
+			float tw2 = hudWidth(tip, th2);
+			drawHudImage(tip, (W - tw2) * 0.5f, py + phh - 26.0f, th2);
 		}
 		else {
 			drawTitle("m_srv_title", NULL);
@@ -1151,6 +1287,13 @@ void menuDraw()
 			// 房间号（6 位）
 			drawHudImage("m_srv_code", srvBtn[1].x, srvBtn[1].y - labH - 8.0f, labH);
 			drawInputBox(srvBtn[1], srvFocus == 1, srvCode, srvFresh[1]);
+
+			// 赛制：建房前点它循环 单局 → 3局2胜 → 5局3胜 → 7局4胜
+			drawHudImage("m_lobby_bo", srvBoBtn.x, srvBoBtn.y - labH - 8.0f, labH);
+			const char* boTex = (srvBo == 1) ? "m_bo1"
+				: (srvBo == 3) ? "m_bo3"
+				: (srvBo == 5) ? "m_bo5" : "m_bo7";
+			drawButton(srvBoBtn, boTex, 20.0f, false);
 
 			// 创建 / 进入
 			bool srvWaiting = (netStatusCode() == 1 && netIsHost());
@@ -1455,6 +1598,25 @@ bool menuClick(double x, double y)
 		return true;
 	}
 	else if (menuPage == MP_SERVER) {
+		const char* rc = netRoomCode();
+		bool inLobby = (rc != NULL && rc[0] != '\0') || netReady();
+
+		if (inLobby) {
+			// 右上角：房主解散整个房间，其他人只退出自己
+			if (srvLeaveBtn.has(x, y)) {
+				netLeaveRoom();
+				audioPlay("bounce", 0.5f);
+				menuPage = MP_NET;
+				return true;
+			}
+			// 房主点「开始比赛」：至少 2 人才发得出去
+			if (netIsHost() && srvStartBtn.has(x, y) && netRoomMemberCount() >= 2) {
+				netRequestStart();
+				return true;
+			}
+			return true;
+		}
+
 		if (srvBtn[0].has(x, y)) {				// 点地址框 = 编辑（第一笔整体替换）
 			srvFocus = 0;
 			srvFresh[0] = true;
@@ -1469,22 +1631,24 @@ bool menuClick(double x, double y)
 			srvCursorT = 0.0f;
 			return true;
 		}
+		if (srvBoBtn.has(x, y)) {				// 赛制：单局 → 3 → 5 → 7 循环
+			srvBo = (srvBo == 1) ? 3 : (srvBo == 3) ? 5 : (srvBo == 5) ? 7 : 1;
+			audioPlay("bounce", 0.45f);
+			return true;
+		}
 		if (srvBtn[2].has(x, y)) {				// 创建房间 / 取消房间
 			if (netStatusCode() == 1 && netIsHost()) {
-				netShutdown();					// 正在等对手 → 取消（ngrok 那条连接一起断）
+				netShutdown();					// 正在等对手 → 取消
 				std::cout << "[联机] 已取消服务器房间" << std::endl;
 			}
 			else if (srvAddr[0] != '\0') {
 				srvFresh[0] = false;
-				netBeginServerHost(srvAddr);
+				netBeginServerHost(srvAddr, srvBo);
 			}
 			return true;
 		}
 		if (srvBtn[3].has(x, y)) {				// 进入房间
-			if (netReady()) {
-				netRequestStart();				// 对面已经在屋里 → 直接开局
-			}
-			else if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
+			if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
 				srvCodeBad = false;
 				srvFresh[1] = false;
 				netBeginServerJoin(srvAddr, srvCode);
@@ -1653,6 +1817,22 @@ bool menuKey(int key)
 	// 这一页要打字母（ngrok 域名），所以查的是 GLFW 的键值而不是字符回调；
 	// 没有单独的字符回调，':' 用分号键代替（地址里不会出现分号）。
 	if (menuPage == MP_SERVER) {
+		// 已经在房间里：输入框都收起来了，只认「房主开局」和「Esc 退出」
+		const char* rck = netRoomCode();
+		bool inLobbyK = (rck != NULL && rck[0] != '\0') || netReady();
+		if (inLobbyK) {
+			if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+				if (netIsHost() && netRoomMemberCount() >= 2) netRequestStart();
+				return true;
+			}
+			if (key == GLFW_KEY_ESCAPE) {
+				netLeaveRoom();
+				menuPage = MP_NET;
+				return true;
+			}
+			return true;
+		}
+
 		bool inCode = (srvFocus == 1);
 		char* buf = inCode ? srvCode : srvAddr;
 		size_t cap = inCode ? 6 : 63;
@@ -1707,10 +1887,7 @@ bool menuKey(int key)
 		}
 
 		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
-			if (netReady()) {
-				netRequestStart();				// 已经连上 → 开局
-			}
-			else if (srvFocus == 1) {			// 在房间号框按回车 = 进房
+			if (srvFocus == 1) {			// 在房间号框按回车 = 进房
 				if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
 					srvCodeBad = false;
 					srvFresh[1] = false;
@@ -1723,7 +1900,7 @@ bool menuKey(int key)
 			}
 			else if (srvAddr[0] != '\0') {		// 在地址框按回车 = 建房
 				srvFresh[0] = false;
-				netBeginServerHost(srvAddr);
+				netBeginServerHost(srvAddr, srvBo);
 			}
 			return true;
 		}

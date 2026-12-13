@@ -41,8 +41,15 @@ int matchBestOf = 5;			// 默认 5 局 3 胜，设置页可改 3 / 5 / 7
 bool keyDown[512] = { false };
 
 // ---- 玩家视角：略向下看一点，站在后脑勺后面
+// （第 40 轮：按用户要求整体上抬 5°，35.6 → 30.6，看球更平、天花板少一点）
 float playYaw = -0.6f;
-float playPitch = 35.6f;
+float playPitch = 30.6f;
+
+// ---- 观战（坐在椅子上）的环绕轨道相机 ----
+// specYaw 绕 Y 转、specPitch 抬降、specDist 离球桌中心的距离；鼠标拖动改前两个
+float specYaw = 0.0f;
+float specPitch = 16.0f;
+float specDist = 6.2f;
 
 // ---------------------------------------------------------------------------
 // 比赛相机相对玩家脚底的默认偏移

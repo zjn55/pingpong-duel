@@ -94,6 +94,8 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 // ---------------------------------------------------------------------------
 void drawNode(const SceneNode* node, const glm::mat4& parentWorld)
 {
+	if (!node->visible) return;
+
 	glm::mat4 world = parentWorld * localMatrix(node);
 
 	if (node->mesh != NULL) {
@@ -125,6 +127,8 @@ glm::mat4 buildShadowMatrix(const glm::vec3& light)
 // ---------------------------------------------------------------------------
 void drawShadowNode(const SceneNode* node, const glm::mat4& parentWorld)
 {
+	if (!node->visible) return;
+
 	glm::mat4 world = parentWorld * localMatrix(node);
 
 	if (node->mesh != NULL && node->castShadow == 1) {

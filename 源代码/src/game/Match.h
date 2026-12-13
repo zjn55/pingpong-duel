@@ -106,6 +106,8 @@ extern PlayerState playerState;
 extern PlayerState aiState;
 extern PersonRig playerRig;
 extern PersonRig aiRig;
+// 场下观战的两个小人（多人房间：输的人坐到长椅上）
+extern PersonRig benchRig[2];
 
 // 场景常数（其他模块也要用）
 extern const float TABLE_LENGTH;
