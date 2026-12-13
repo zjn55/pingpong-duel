@@ -440,6 +440,13 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			camera->rotateAngle = 22.0f;
 			camera->upAngle = 17.0f;
 		}
+		else if (gameState == GS_PLAYING) {
+			// 比赛中按空格 = 释放手上的道具（道具赛）
+			const char* used = itemHeldName();
+			if (playerUseItem()) {
+				std::cout << "[道具] 释放：" << used << std::endl;
+			}
+		}
 		break;
 
 	default:
@@ -667,10 +674,15 @@ int main(int argc, char** argv)
 	switchToExeDirectory();
 #endif
 
+	bool debugPick = false;			// --pick：自检时直接进「选道具」画面
+	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
+
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--auto") autoMode = true;
 		if (a == "--auto-game") { autoMode = true; autoGame = true; }
+		if (a == "--pick") { autoMode = true; autoGame = true; debugPick = true; }	// 自检：直接看选道具界面
+		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); }
 		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
 		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
 		if (a == "--shot" && i + 1 < argc) {
@@ -893,6 +905,13 @@ int main(int argc, char** argv)
 	if (autoGame) {
 		matchStart();
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 400;
+	}
+	if (debugPick) {
+		matchDebugPick();					// 自检：直接摆在「选道具」画面上
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
+	}
+	if (debugItem >= 0) {
+		matchDebugGiveItem(debugItem);		// 自检：立刻用掉一个道具，看拍子大小变化
 	}
 
 	lastFrameTime = glfwGetTime();

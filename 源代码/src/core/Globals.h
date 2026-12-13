@@ -72,6 +72,10 @@ extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
 extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
+// ---- 道具赛：对面台面上的三块道具板（左 / 中 / 右）----
+// 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡
+extern SceneNode* itemPad[3];		// 0 左（红）/ 1 中（黄）/ 2 右（蓝）
+
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球
 extern SceneNode* ballTrailNodes[BALL_TRAIL_COUNT];

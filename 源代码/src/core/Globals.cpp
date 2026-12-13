@@ -70,6 +70,7 @@ SceneNode* reachBoxNode = NULL;
 SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围盒
 int reachPreview = -1;
 SceneNode* ballShadowNode = NULL;		// 球的落地影子（Scene.cpp 里创建）
+SceneNode* itemPad[3] = { NULL, NULL, NULL };	// 道具赛三块道具板
 SceneNode* ballTrailNodes[BALL_TRAIL_COUNT] = { NULL };
 
 // ---- 自检 / 预览 ----

@@ -221,3 +221,16 @@ New-UiText "." "s_dot.png" 34 1 -Alpha
 New-UiText ":" "s_colon.png" 34 1 -Alpha
 New-UiText "-" "s_dash.png" 34 2 -Alpha
 
+
+# ---------------- 道具赛 ----------------
+New-UiText "发球选道具" "m_pick_title.png" 46 4 -Alpha
+New-UiText "把球打到哪块板子上，就拿哪个道具" "m_pick_tip.png" 26 4 -Alpha
+New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
+New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
+New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
+New-UiText "你选到" "m_item_got.png" 40 4 -Alpha
+New-UiText "对手选到" "m_item_foe.png" 32 4 -Alpha
+New-UiText "空格释放" "m_item_space.png" 26 4 -Alpha
+New-UiText "左" "m_item_l.png" 30 4 -Alpha
+New-UiText "中" "m_item_m.png" 30 4 -Alpha
+New-UiText "右" "m_item_r.png" 30 4 -Alpha

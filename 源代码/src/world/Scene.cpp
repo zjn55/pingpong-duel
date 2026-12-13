@@ -332,6 +332,31 @@ void buildScene()
 	// 两个盒子：0 号位（近端 / 自己）青色，1 号位（远端 / 对手）橙色，一眼能分开
 	reachBoxNode = buildReachBox(glm::vec3(0.15f, 1.00f, 1.00f));
 	reachBoxNode2 = buildReachBox(glm::vec3(1.00f, 0.55f, 0.15f));
+
+	// ======================= 道具赛：对面台面上的三块道具板 =======================
+	// 每局结束选道具时，玩家发球、球落在哪一块，就选到那一块对应的道具。
+	// 板子就贴在台面上（只高 1 厘米出头），平时藏起来，选中前才亮出来。
+	// 三块板的位置与 Ball.cpp 的 shotTarget 落点区间对齐：
+	//   左 zone=0 落点 x ∈ [-0.60, -0.28]，中 zone=1 ∈ [-0.24, +0.24]，右 zone=2 ∈ [+0.28, +0.60]
+	//   → 板宽 0.30、中心 x = -0.44 / 0 / +0.44，正好一块罩住一段区间
+	static const glm::vec3 PAD_COLOR[3] = {
+		glm::vec3(0.95f, 0.28f, 0.26f),		// 左（红）
+		glm::vec3(0.96f, 0.78f, 0.22f),		// 中（黄）
+		glm::vec3(0.26f, 0.62f, 0.96f)		// 右（蓝）
+	};
+	static const float PAD_X[3] = { -0.44f, 0.0f, 0.44f };
+	for (int i = 0; i < 3; i++) {
+		char nm[32];
+		sprintf_s(nm, "道具板%d", i);
+		itemPad[i] = addMeshNode(nm, rootNode,
+			glm::vec3(PAD_X[i], TABLE_HEIGHT + 0.012f, -0.80f), glm::vec3(0.0f),
+			glm::vec3(0.30f, 0.014f, 0.78f),			// 1×1×1 立方体压成薄板
+			newCube(), "",
+			PAD_COLOR[i], 0.0f, 1.0f, 1);				// unlit：不受光照，颜色更干净
+		itemPad[i]->alpha = 0.62f;
+		itemPad[i]->castShadow = 0;
+		itemPad[i]->visible = 0;
+	}
 }
 
 // ---------------------------------------------------------------------------

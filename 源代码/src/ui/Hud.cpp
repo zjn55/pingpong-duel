@@ -1,4 +1,4 @@
-// ===========================================================================
+﻿// ===========================================================================
 // ui/Hud.cpp —— 屏幕中文提示（预渲染贴图 + 正交投影 + 加色混合）
 // ===========================================================================
 #include "Angel.h"
@@ -1002,6 +1002,103 @@ static void drawRallyBadge(float cx, float cyCenter)
 // ---------------------------------------------------------------------------
 // 绘制整个 HUD 层（在场景画完之后调用，盖在最上面）
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 道具 → 文字贴图名（HUD 用）
+// 参数：kind —— int，ItemKind（ITEM_BIG_PADDLE / ITEM_SHRINK_FOE / ITEM_POWER）
+// 返回值：const char*，assets/ui 里对应的 png 文件名（没有道具返回空串）
+// ---------------------------------------------------------------------------
+static const char* itemTexName(int kind)
+{
+	switch (kind) {
+	case ITEM_BIG_PADDLE: return "m_item_big";
+	case ITEM_SHRINK_FOE: return "m_item_small";
+	case ITEM_POWER:      return "m_item_power";
+	}
+	return "";
+}
+
+// ---------------------------------------------------------------------------
+// 道具赛：选道具的浮层（标题 + 三块板的名字 + 选中的结果）
+// 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawItemPickHud(float cx, float hs)
+{
+	// 顶部压暗一条，把字衬出来（牌子上空是亮的房间背景，白字会糊）
+	float pw = 620.0f * hs, ph = 176.0f * hs;
+	float top = 64.0f * hs;
+	hudDrawRect(cx - pw * 0.5f, top, pw, ph, 0.03f, 0.05f, 0.09f, 0.60f);
+
+	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 40.0f * hs);
+	drawHudCenter("m_pick_tip", cx, top + 58.0f * hs, 21.0f * hs);
+
+	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与台面上的板子一一对应
+	static const char* NAME_TEX[3] = { "m_item_big", "m_item_small", "m_item_power" };
+	static const char* SIDE_TEX[3] = { "m_item_l", "m_item_m", "m_item_r" };
+	static const float COL[3][3] = {
+		{ 0.95f, 0.28f, 0.26f },
+		{ 0.96f, 0.78f, 0.22f },
+		{ 0.26f, 0.62f, 0.96f }
+	};
+
+	float y0 = top + 88.0f * hs;
+	float colW = 150.0f * hs, colH = 52.0f * hs;
+
+	for (int i = 0; i < 3; i++) {
+		float bx = cx + (float)(i - 1) * 180.0f * hs;		// 这一列的中心
+		// 选中的那一块高亮（phase 2 时玩家那一块亮起来）
+		float a = 0.24f;
+		if (match.pickPhase == 2 && match.pickZone == i) a = 0.62f;
+		hudDrawRect(bx - colW * 0.5f, y0, colW, colH, COL[i][0], COL[i][1], COL[i][2], a);
+		drawHudCenter(SIDE_TEX[i], bx, y0 + 2.0f * hs, 17.0f * hs);
+		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 24.0f * hs);
+	}
+
+	// 阶段 2：把「你选到 / 对手选到」写出来
+	if (match.pickPhase == 2) {
+		float y1 = top + ph + 8.0f * hs;
+
+		const char* mine = itemTexName(match.pickMine);
+		const char* foe  = itemTexName(match.pickFoe);
+
+		float h1 = 34.0f * hs;
+		float wGot = hudWidth("m_item_got", h1);
+		float wMine = hudWidth(mine, 26.0f * hs);
+		float total1 = wGot + 10.0f * hs + wMine;
+		float x1 = cx - total1 * 0.5f;
+		drawHudImage("m_item_got", x1, y1, h1);
+		drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 6.0f * hs, 26.0f * hs);
+
+		float h2 = 26.0f * hs;
+		float wFoe = hudWidth("m_item_foe", h2);
+		float wFoeItem = hudWidth(foe, 22.0f * hs);
+		float total2 = wFoe + 8.0f * hs + wFoeItem;
+		float x2 = cx - total2 * 0.5f;
+		drawHudImage("m_item_foe", x2, y1 + 40.0f * hs, h2);
+		drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 42.0f * hs, 22.0f * hs);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 道具赛：对局中「手上有道具」的角标（屏幕左下，提醒按空格用）
+// 参数：hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawItemBadge(float hs)
+{
+	if (playerState.itemHeld == ITEM_NONE) return;
+
+	float bh = 44.0f * hs;
+	float bx = 22.0f * hs, by = HEIGHT - 132.0f * hs;
+
+	float wKey = hudWidth("m_item_space", 18.0f * hs);
+	const char* nm = itemTexName(playerState.itemHeld);
+	float wNm = hudWidth(nm, 22.0f * hs);
+	float bw = wKey + wNm + 40.0f * hs;
+
+	hudDrawRect(bx, by, bw, bh, 0.05f, 0.09f, 0.14f, 0.58f);
+	drawHudImage("m_item_space", bx + 12.0f * hs, by + 13.0f * hs, 18.0f * hs);
+	drawHudImage(nm, bx + 12.0f * hs + wKey + 10.0f * hs, by + 9.0f * hs, 22.0f * hs);
+}
+
 void drawHud()
 {
 	if (gameState == GS_MENU) {
@@ -1037,11 +1134,16 @@ void drawHud()
 		// 不再占屏幕中间那块视野，抬头看比分、低头看球互不干扰）
 		drawMatchBar(cx, 23.0f * hs, hs);
 
+		// 道具赛：局间选道具的浮层（三块板 + 选中的结果）
+		if (match.pickPhase > 0) {
+			drawItemPickHud(cx, hs);
+		}
+
 		// 比分下面：发球时限进度条（条里写着到谁发球，超时不发球直接判这一分输）。
 		// 只在「球还在发球方手里、这一分正在进行」时出现——已经发出去就不该再催了。
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
-			&& ball.held) {
+			&& ball.held && match.pickPhase == 0) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
@@ -1107,6 +1209,11 @@ void drawHud()
 				HEIGHT * 0.30f + 152.0f * hs, 32.0f * hs);
 		}
 
+
+		// 道具赛：手上有道具时，左下角挂一个「空格释放 XXX」的角标
+		if (gameState == GS_PLAYING && match.pickPhase == 0) {
+			drawItemBadge(hs);
+		}
 
 		// 底部：按键提示（坐在椅子上观战时这些键都不生效，换成「拖动鼠标环绕球场」）
 		if (netInMatch() && !netAmPlaying())

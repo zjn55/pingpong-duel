@@ -25,6 +25,18 @@ extern const float ROUND_PAUSE;		// 每分之间停 2 秒
 extern const float ROUND_END_PAUSE;	// 一局打完停 10 秒
 extern const float SERVE_TIME;		// 发球时限（秒）：超时不发球就判这一分输
 
+// ---- 道具（道具赛）----
+// 只做三种，选法：每局（大比分）结束时玩家发球，球落到对面台面哪一块就选哪个
+enum ItemKind
+{
+	ITEM_NONE        = -1,
+	ITEM_BIG_PADDLE  = 0,		// 自己的球拍与判定框都放大 50%
+	ITEM_SHRINK_FOE  = 1,		// 对手的球拍与判定框都缩小 50%
+	ITEM_POWER       = 2,		// 自己击球力度 +30%
+	ITEM_KIND_COUNT  = 3
+};
+extern const char* itemName(int kind);			// 道具名（日志 / 提示用）
+
 // ---- 比分与发球权 ----
 struct MatchState
 {
@@ -56,6 +68,15 @@ struct MatchState
 	// 这一分直接判给对面（发球超时）。HUD 用它画那条递减的进度条。
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
+
+	// ---- 道具赛：每局结束后的「发球选道具」----
+	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
+	int pickPhase = 0;
+	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
+	int pickZone = -1;			// 玩家这一球落在了哪一块（0 左 / 1 中 / 2 右 / -1 还没落）
+	int pickMine = -1;			// 玩家手上的道具（ItemKind）
+	int pickFoe = -1;			// 对手（AI）选到的道具
+	bool pickShow = false;		// 三块道具板是否要显示
 };
 extern MatchState match;
 
@@ -101,6 +122,11 @@ struct PlayerState
 	float aiReact = 0.0f;				// 反应延迟倒计时（这段时间不跑位）
 	float aiErrX = 0.0f;				// 这一拍预判在左右方向上的误差（按难度给）
 	float aiErrZ = 0.0f;				// 这一拍预判在前后方向上的误差
+
+	// ---- 道具效果（每局开始清零，选完道具按空格释放才生效）----
+	int   itemHeld = ITEM_NONE;			// 手上还没用的道具
+	float paddleScale = 1.0f;			// 球拍视觉大小 + 判定框倍率（1.5 = 放大一半）
+	float powerMul = 1.0f;				// 击球力度倍率（1.3 = 快三成）
 };
 extern PlayerState playerState;
 extern PlayerState aiState;
@@ -127,6 +153,17 @@ void matchResetBall();				// 把球交到当前发球方手里
 // ---- 玩家操作 ----
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
+
+// ---- 道具赛 ----
+// 参数：无
+// 返回：bool，true = 真的用掉了（手上没道具 / 不在对局中都是 false）
+bool playerUseItem();						// 空格：释放手上的道具
+bool itemPickActive();						// 现在是不是正在「发球选道具」
+int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
+float itemPickClock();						// 当前阶段剩余秒数
+const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
+void matchDebugPick();						// 自检用：直接跳进「选道具」阶段（不开新局）
+void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立刻用掉
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----
 // 注意：这几个函数只「吃输入」，不知道输入是从键盘来的还是从网络来的
