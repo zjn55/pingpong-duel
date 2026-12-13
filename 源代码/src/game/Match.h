@@ -73,12 +73,28 @@ struct MatchState
 	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
 	int pickPhase = 0;
 	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 玩家这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
+	int pickZone = -1;			// 当前这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
-	int pickFoe = -1;			// 对手（AI）选到的道具
+	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
 	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
 	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
 	bool pickShow = false;		// 三格道具墙是否要显示
+
+	// ---- 轮流选：先 0 侧再 1 侧（两人对局，谁都躲不掉）----
+	int pickTurn = 0;					// 现在轮到哪一侧选（0 / 1）
+	int pickFirst = 0;					// 这一轮谁先选（输的人先选；开局是后发球的人先选）
+	int pickBroken = -1;				// 被先选走、已经碎掉的那一格（后手只能二选一）
+	float pickBreakT = 0.0f;			// 碎墙动画进度 0→1（1 = 已经收干净）
+	int pickGot[2] = { -1, -1 };		// 两侧各自选到的道具
+	bool pickHalfOf[2] = { false, false };	// 两侧这次是不是减半
+
+	// ---- 开局猜球：定谁先发球（和真实比赛开球一样，猜正反）----
+	int coinPhase = 0;					// 0 不用猜 / 1 等玩家猜 / 2 展示结果
+	float coinClock = 0.0f;				// 阶段倒计时
+	int coinFace = -1;					// 掷出来的面：0 正 / 1 反
+	int coinGuess = -1;					// 玩家猜的面
+	int coinServFirst = 0;				// 猜球结果：谁先发球（0 玩家 / 1 对手）
+	bool coinPlayerWon = false;			// 玩家猜中了没（HUD 显示用）
 };
 extern MatchState match;
 
@@ -130,6 +146,16 @@ struct PlayerState
 	bool  itemHalf = false;				// 这个道具是「上一局胜者的」→ 效果只有一半
 	float paddleScale = 1.0f;			// 球拍视觉大小 + 判定框倍率（1.5 = 放大一半）
 	float powerMul = 1.0f;				// 击球力度倍率（1.3 = 快三成）
+
+	// ---- 道具效果的寿命：释放后只吃 2 个得分回合 ----
+	// 三种效果各自记「还剩几个得分回合」，任意一方每得 1 分全体一起减 1，
+	// 减到 0 就撤掉（拍子缩回原大小、力度回 1.0）。
+	int   bigTurns = 0;					// 「球拍变大」还剩几回合
+	int   shrinkTurns = 0;				// 「球拍变小」（被别人砸的）还剩几回合
+	int   powerTurns = 0;				// 「力量 +30%」还剩几回合
+	bool  bigHalf = false;				// 上面这三种各自是不是减半版
+	bool  shrinkHalf = false;
+	bool  powerHalf = false;
 };
 extern PlayerState playerState;
 extern PlayerState aiState;
@@ -161,11 +187,19 @@ bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 参数：无
 // 返回：bool，true = 真的用掉了（手上没道具 / 不在对局中都是 false）
 bool playerUseItem();						// 空格：释放手上的道具
+bool aiUseItemTick(float dt);				// AI 的道具释放节奏（每帧调）
 bool itemPickActive();						// 现在是不是正在「发球选道具」
 int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
+int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
+int  itemPickFirst();						// 这一轮谁先选（0 / 1）
+int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）
+int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 猜 / 2 展示结果
+bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 0 正 / 1 反）
 float itemPickClock();						// 当前阶段剩余秒数
 const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
+int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
 void matchDebugPick();						// 自检用：直接跳进「选道具」阶段（不开新局）
+void matchDebugCoin();						// 自检用：直接跳进「猜球定发球」画面
 void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立刻用掉
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----

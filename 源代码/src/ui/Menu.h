@@ -32,6 +32,9 @@ bool menuClick(double x, double y);				// 鼠标左键
 // main.cpp 用它区分「点按钮」和「按空白处拖动看场景」。
 bool menuHitAny(double x, double y);
 bool menuKey(int key);							// 键盘
+// Ctrl+V：把剪贴板内容粘进当前输入框（IP / 服务器地址 / 房间号）
+// 返回：bool，true = 这次粘贴被菜单吃掉了
+bool menuPaste();
 
 // ---- 自检入口（--ip-type 用）：等价于「点一下输入框，再逐字符敲进去」----
 void menuTypeIP(const char* s);

@@ -1018,6 +1018,37 @@ static const char* itemTexName(int kind)
 }
 
 // ---------------------------------------------------------------------------
+// 猜球定发球：开局那一下（中间一块深色面板，猜完显示结果）
+// 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawCoinHud(float cx, float hs)
+{
+	float pw = 520.0f * hs, ph = 220.0f * hs;
+	float px = cx - pw * 0.5f, py = HEIGHT * 0.30f;
+
+	hudDrawRect(px, py, pw, ph, 0.02f, 0.05f, 0.09f, 0.86f);
+	drawHudCenter("m_coin_title", cx, py + 26.0f * hs, 40.0f * hs);
+
+	if (match.coinPhase == 1) {
+		drawHudCenter("m_coin_tip", cx, py + 104.0f * hs, 26.0f * hs);
+		// 倒计时的细条：6 秒猜完，越少越短
+		float w = 320.0f * hs;
+		float k = match.coinClock / 6.0f;
+		if (k < 0.0f) k = 0.0f;
+		if (k > 1.0f) k = 1.0f;
+		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
+		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+	}
+	else {
+		// 联机时「我」可能是 1 号位，输赢要按本机在哪一侧算
+		int myS = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+		bool won = (match.coinServFirst == myS);
+		drawHudCenter(won ? "m_coin_win" : "m_coin_lose",
+			cx, py + 108.0f * hs, 32.0f * hs);
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 道具赛：选道具的浮层（标题 + 三块板的名字 + 选中的结果）
 // 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
 // ---------------------------------------------------------------------------
@@ -1028,6 +1059,12 @@ static void drawItemPickHud(float cx, float hs)
 	float top = 68.0f * hs;
 	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.76f);
 	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 32.0f * hs);
+
+	// 轮到谁了：先选的人把那一格打碎之后，后手只剩两格
+	if (match.pickPhase == 1) {
+		const char* turnTex = (match.pickTurn == 0) ? "m_pick_you" : "m_pick_foe_turn";
+		drawHudCenter(turnTex, cx, top + 58.0f * hs, 24.0f * hs);
+	}
 
 	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与那面墙的三格一一对应
 	static const char* NAME_TEX[3] = { "m_item_big", "m_item_small", "m_item_power" };
@@ -1044,11 +1081,17 @@ static void drawItemPickHud(float cx, float hs)
 
 	for (int i = 0; i < 3; i++) {
 		float bx = cx + (float)(i - 1) * 172.0f * hs;
-		float a = 0.26f;
+		bool broken = (i == match.pickBroken);
+		float a = broken ? 0.10f : 0.26f;
 		if (match.pickPhase == 2 && match.pickZone == i) a = 0.68f;
 		hudDrawRect(bx - colW * 0.5f, y0, colW, colH, COL[i][0], COL[i][1], COL[i][2], a);
 		drawHudCenter(SIDE_TEX[i], bx, y0 + 4.0f * hs, 13.0f * hs);
 		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 20.0f * hs);
+		if (broken) {
+			// 已经被人选走：压一行小字，说明这格没了
+			hudDrawRect(bx - colW * 0.5f, y0, colW, colH, 0.02f, 0.03f, 0.05f, 0.45f);
+			drawHudCenter("m_pick_broken", bx, y0 + 20.0f * hs, 15.0f * hs);
+		}
 	}
 
 	// 阶段 2：把「你选到 / 对手选到」写出来（放在墙和球台之间那块空白）
@@ -1138,6 +1181,9 @@ void drawHud()
 		drawMatchBar(cx, 23.0f * hs, hs);
 
 		// 道具赛：局间选道具的浮层（三块板 + 选中的结果）
+		if (match.coinPhase > 0) {
+			drawCoinHud(cx, hs);
+		}
 		if (match.pickPhase > 0) {
 			drawItemPickHud(cx, hs);
 		}
@@ -1146,7 +1192,7 @@ void drawHud()
 		// 只在「球还在发球方手里、这一分正在进行」时出现——已经发出去就不该再催了。
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
-			&& ball.held && match.pickPhase == 0) {
+			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
@@ -1218,8 +1264,8 @@ void drawHud()
 			drawItemBadge(hs);
 		}
 
-		// 底部：按键提示（选道具阶段由上面的三列说明代替，不再重复画）
-		if (match.pickPhase == 0) {
+		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
+		if (match.pickPhase == 0 && match.coinPhase == 0) {
 			if (netInMatch() && !netAmPlaying())
 				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 			else

@@ -61,6 +61,7 @@ struct Rect
 static Rect panelRect;
 static Rect mainBtn[4];			// 人机对战 / 联机对战 / 设置 / 外观
 static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
+static Rect boBtn[4];			// 对战设置页：单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
 static Rect setBtn[11];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制
 static Rect netBtn[4];			// 建立房间 / 加入房间 / IP 输入框 / 返回
@@ -138,10 +139,10 @@ static void layout()
 		ph = H * 0.875f;
 		if (ph > 560.0f) ph = 560.0f;
 	}
-	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式两格 + 难度一排 + 返回，够用就行
-		pw = 500.0f;
+	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式 + 强度 + 赛制 + 返回，要够高
+		pw = 520.0f;
 		if (pw > W * 0.90f) pw = W * 0.90f;
-		ph = 386.0f;
+		ph = 424.0f;
 	}
 	panelRect.x = cx - pw * 0.5f;
 	panelRect.y = H * 0.5f - ph * 0.5f;
@@ -160,12 +161,12 @@ static void layout()
 		mainBtn[i].h = bh;
 	}
 
-	// 对战设置页：上面一行选模式（经典 / 道具），中间一排五个难度，最下面返回
+	// 对战设置页：第一行模式（经典 / 道具），第二段 AI 强度，第三段赛制，最后返回
 	float mw = 196.0f, mh = 50.0f, mgap = 16.0f;
 	float mx0 = cx - (mw * 2.0f + mgap) * 0.5f;
 	for (int i = 0; i < 2; i++) {
 		modeBtn[i].x = mx0 + i * (mw + mgap);
-		modeBtn[i].y = panelRect.y + 104.0f;
+		modeBtn[i].y = panelRect.y + 96.0f;
 		modeBtn[i].w = mw;
 		modeBtn[i].h = mh;
 	}
@@ -174,12 +175,22 @@ static void layout()
 	float dx0 = cx - (dw * 5.0f + dgap * 4.0f) * 0.5f;
 	for (int i = 0; i < 5; i++) {
 		diffBtn[i].x = dx0 + i * (dw + dgap);
-		diffBtn[i].y = panelRect.y + 214.0f;
+		diffBtn[i].y = panelRect.y + 188.0f;
 		diffBtn[i].w = dw;
 		diffBtn[i].h = dh;
 	}
+
+	float bw4 = 96.0f, bh4 = 44.0f, bgap4 = 10.0f;
+	float bx4 = cx - (bw4 * 4.0f + bgap4 * 3.0f) * 0.5f;
+	for (int i = 0; i < 4; i++) {
+		boBtn[i].x = bx4 + i * (bw4 + bgap4);
+		boBtn[i].y = panelRect.y + 276.0f;
+		boBtn[i].w = bw4;
+		boBtn[i].h = bh4;
+	}
+
 	diffBtn[5].x = cx - 70.0f;
-	diffBtn[5].y = panelRect.y + 288.0f;
+	diffBtn[5].y = panelRect.y + 340.0f;
 	diffBtn[5].w = 140.0f;
 	diffBtn[5].h = 40.0f;
 
@@ -817,7 +828,10 @@ static float measureGlyphText(const char* s, float h)
 		else if (c == ':')                  snprintf(name, sizeof(name), "s_colon");
 		else if (c == '-')                  snprintf(name, sizeof(name), "s_dash");
 		else continue;
-		cur += hudWidth(name, h) + h * 0.06f;
+		float w = hudWidth(name, h);
+		if (c >= '0' && c <= '9') w -= h * 0.10f;		// 数字贴图自带留白，收紧一点才像个数字串
+		else if (c == '.')        w -= h * 0.04f;
+		cur += w + h * 0.04f;
 	}
 	return cur;
 }
@@ -849,7 +863,10 @@ static float drawGlyphText(const char* s, float x, float y, float h, bool keepCa
 		else if (c == '-')                  snprintf(name, sizeof(name), "s_dash");
 		else continue;											// 不认识的字符直接跳过，别画出方块
 		drawHudImage(name, cur, y, h);
-		cur += hudWidth(name, h) + h * 0.06f;
+		float w = hudWidth(name, h);
+		if (c >= '0' && c <= '9') w -= h * 0.10f;		// 同 measureGlyphText，数字收紧
+		else if (c == '.')        w -= h * 0.04f;
+		cur += w + h * 0.04f;
 	}
 	return cur - x;
 }
@@ -1037,11 +1054,22 @@ void menuDraw()
 		hudSetAdditive(true);
 		float lh = 24.0f;
 		float lw = hudWidth("m_lv_label", lh);
-		drawHudImage("m_lv_label", (W - lw) * 0.5f, panelRect.y + 172.0f, lh);
+		drawHudImage("m_lv_label", (W - lw) * 0.5f, panelRect.y + 158.0f, lh);
 
 		const char* names[5] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3", "m_lv4" };
 		for (int i = 0; i < 5; i++) {
 			drawButton(diffBtn[i], names[i], 22.0f, aiLevel == i);
+		}
+
+		// 第三行：赛制（单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜）
+		float bh = 24.0f;
+		float bwid = hudWidth("m_bo_label", bh);
+		drawHudImage("m_bo_label", (W - bwid) * 0.5f, panelRect.y + 246.0f, bh);
+
+		static const int boVals[4] = { 1, 3, 5, 7 };
+		const char* boNames[4] = { "m_bo1", "m_bo3", "m_bo5", "m_bo7" };
+		for (int i = 0; i < 4; i++) {
+			drawButton(boBtn[i], boNames[i], 19.0f, matchBestOf == boVals[i]);
 		}
 		drawButton(diffBtn[5], "m_back", 20.0f, false);
 	}
@@ -1154,57 +1182,45 @@ void menuDraw()
 		hudSetAdditive(true);
 		drawHudImage("m_ip", netBtn[2].x, netBtn[2].y - labH - 10.0f, labH);
 
-		bool focus = netIPFocus;
-		hudSetAdditive(false);
-		hudDrawRect(netBtn[2].x, netBtn[2].y, netBtn[2].w, netBtn[2].h,
-			0.10f, 0.13f, 0.18f, 0.95f);
-		float bb = 2.0f;
-		float cr = focus ? 0.45f : 0.32f, cg = focus ? 0.85f : 0.60f, cb = focus ? 0.95f : 0.75f;
-		hudDrawRect(netBtn[2].x, netBtn[2].y, netBtn[2].w, bb, cr, cg, cb, 0.95f);
-		hudDrawRect(netBtn[2].x, netBtn[2].y + netBtn[2].h - bb, netBtn[2].w, bb, cr, cg, cb, 0.95f);
-		hudDrawRect(netBtn[2].x, netBtn[2].y, bb, netBtn[2].h, cr, cg, cb, 0.95f);
-		hudDrawRect(netBtn[2].x + netBtn[2].w - bb, netBtn[2].y, bb, netBtn[2].h, cr, cg, cb, 0.95f);
-
-		float ipW = drawIPText(netIP, netBtn[2].x + 18.0f, netBtn[2].y + 10.0f, 32.0f);
-
-		// 光标：只在编辑态画，一秒里亮 0.62 秒
-		// 刚点进框（还没敲键）时贴在框最左边，表示"下一笔输入从第一位开始覆盖"
-		if (focus && fmod(netCursorT, 1.0f) < 0.62f) {
-			float cxp = netBtn[2].x + 18.0f + (netIPFresh ? 0.0f : ipW) + 2.0f;
-			hudSetAdditive(false);
-			hudDrawRect(cxp, netBtn[2].y + 8.0f, 2.0f, netBtn[2].h - 16.0f, 0.70f, 0.92f, 1.0f, 0.90f);
-		}
+		// IP 输入框：和「远程联机」页用同一套细笔画字体（原来那套七段数字贴图太像计算器）
+		float ipH = netBtn[2].h;
+		drawInputBox(netBtn[2], netIPFocus, netIP, netIPFresh, true);
+		(void)ipH;
 
 		// 本机地址：房主照着念给对方就行，不用去控制台翻（最多列两个，多了太挤）
 		if (netMyIPCount > 0) {
-			float ih = 22.0f;
-			float iy = netBtn[2].y + netBtn[2].h + 4.0f;
+			float ih = 24.0f;
+			float iy = netBtn[2].y + netBtn[2].h + 6.0f;
 			hudSetAdditive(true);
 			float lw = hudWidth("m_myip", ih);
 			drawHudImage("m_myip", netBtn[2].x + 4.0f, iy, ih);
-			float ix = netBtn[2].x + 4.0f + lw + 14.0f;
+			float ix = netBtn[2].x + 4.0f + lw + 16.0f;
 			for (int i = 0; i < netMyIPCount && i < 2; i++) {
-				ix += drawIPText(netMyIP[i], ix, iy, ih) + 30.0f;
+				ix += drawGlyphText(netMyIP[i], ix, iy, ih, true) + 34.0f;
 			}
 		}
 
-		// 状态行：格式不对优先于网络状态
+		// 状态行：先铺一条半透明横条，字压在场地背景上也能一眼看清
 		const char* st = "m_net_idle";
 		int code = netStatusCode();
 		if (netIPBad) st = "m_ip_bad";
 		else if (code == 1) st = netIsHost() ? "m_net_host_wait" : "m_net_wait";
 		else if (code == 2) st = netReady() ? "m_net_ok" : "m_net_wait";
 		else if (code == 3) st = "m_net_fail";
-		float sh = 24.0f;
-		hudSetAdditive(true);
+		float sh = 28.0f;
 		float sw2 = hudWidth(st, sh);
-		drawHudImage(st, (W - sw2) * 0.5f, netBtn[2].y + 84.0f, sh);
+		float sy = netBtn[2].y + 82.0f;
+		hudSetAdditive(false);
+		hudDrawRect((W - sw2) * 0.5f - 18.0f, sy - 3.0f, sw2 + 36.0f, sh + 8.0f,
+			0.05f, 0.08f, 0.12f, 0.62f);
+		hudSetAdditive(true);
+		drawHudImage(st, (W - sw2) * 0.5f, sy, sh);
 
 		// 输入框下面的操作提示
-		float th2 = 20.0f;
+		float th2 = 22.0f;
 		hudSetAdditive(true);
 		float tw2 = hudWidth("m_ip_tip", th2);
-		drawHudImage("m_ip_tip", (W - tw2) * 0.5f, netBtn[2].y + 118.0f, th2);
+		drawHudImage("m_ip_tip", (W - tw2) * 0.5f, netBtn[2].y + 120.0f, th2);
 
 		drawButton(netBtn[3], "m_back", 24.0f, false);
 
@@ -1510,6 +1526,7 @@ bool menuHitAny(double x, double y)
 	}
 	else if (menuPage == MP_DIFFICULTY) {
 		for (int i = 0; i < 2; i++) if (modeBtn[i].has(x, y)) return true;
+		for (int i = 0; i < 4; i++) if (boBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
@@ -1570,6 +1587,10 @@ bool menuClick(double x, double y)
 	else if (menuPage == MP_DIFFICULTY) {
 		if (modeBtn[0].has(x, y)) { itemMode = false; audioPlay("bounce", 0.4f); return true; }
 		if (modeBtn[1].has(x, y)) { itemMode = true; audioPlay("bounce", 0.4f); return true; }
+		static const int boVals[4] = { 1, 3, 5, 7 };
+		for (int i = 0; i < 4; i++) {
+			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("bounce", 0.4f); return true; }
+		}
 		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;
@@ -1767,6 +1788,65 @@ bool menuClick(double x, double y)
 // ---------------------------------------------------------------------------
 // 键盘：返回 true 表示这个键被菜单吃掉了（不要再传给比赛逻辑）
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Ctrl+V：把剪贴板里的地址粘进「当前哪个框」
+// 返回：bool，true = 这次粘贴被菜单吃掉了（不在输入页 / 剪贴板是空的返回 false）
+// 说明：剪贴板里常混着空格、换行、http:// 前缀和中文说明，这里按目标框的字符集
+//       逐个筛一遍再写进去，粘完光标照常闪，用户还能继续用键盘改。
+// ---------------------------------------------------------------------------
+bool menuPaste()
+{
+	if (menuPage != MP_NET && menuPage != MP_SERVER) return false;
+
+	const char* raw = glfwGetClipboardString(gWindow);
+	if (raw == NULL || raw[0] == '\0') return false;
+
+	char buf[128];
+	int n = 0;
+
+	if (menuPage == MP_NET) {
+		// IP 框：只要数字和点，最长 15 位（255.255.255.255）
+		for (const char* p = raw; *p != '\0' && n < 15; ++p)
+			if ((*p >= '0' && *p <= '9') || *p == '.') buf[n++] = *p;
+		buf[n] = '\0';
+		if (n == 0) return false;
+		snprintf(netIP, sizeof(netIP), "%s", buf);
+		netIPFocus = true;
+		netIPFresh = false;					// 粘进来的内容不该被下一次按键整体替换
+		netIPBad = false;
+		return true;
+	}
+
+	// 服务器页：看焦点在地址框还是房间号框
+	if (srvFocus == 0) {
+		for (const char* p = raw; *p != '\0' && n < 63; ++p) {
+			char c = *p;
+			bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+				|| c == '.' || c == ':' || c == '-' || c == '_';
+			if (ok) buf[n++] = c;
+		}
+		buf[n] = '\0';
+		if (n == 0) return false;
+		snprintf(srvAddr, sizeof(srvAddr), "%s", buf);
+		srvFresh[0] = false;
+		return true;
+	}
+
+	// 房间号：字母数字，统一转大写，最多 6 位
+	for (const char* p = raw; *p != '\0' && n < 6; ++p) {
+		char c = *p;
+		if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+		bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+		if (ok) buf[n++] = c;
+	}
+	buf[n] = '\0';
+	if (n == 0) return false;
+	snprintf(srvCode, sizeof(srvCode), "%s", buf);
+	srvFresh[1] = false;
+	srvCodeBad = false;
+	return true;
+}
+
 bool menuKey(int key)
 {
 	if (menuPage == MP_NONE) return false;
