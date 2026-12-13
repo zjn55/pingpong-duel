@@ -56,6 +56,10 @@ extern bool keyDown[512];
 // ---- 玩家视角（鼠标拖动改这两个值）----
 extern float playYaw;				// 水平偏航角（度）
 extern float playPitch;				// 俯仰角（度，正数向下看）
+// 观战（坐椅子上）的环绕轨道相机：鼠标拖动改 yaw/pitch，dist 固定
+extern float specYaw;
+extern float specPitch;
+extern float specDist;
 
 // ---- 比赛相机相对玩家脚底的位置偏移（米，世界坐标）----
 // 按住 Shift + 方向键 / W S 可以现场调试，Backspace 复位

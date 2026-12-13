@@ -23,12 +23,28 @@ bool netBeginJoin(const char* ip);		// 加入（对方 IP）
 void netShutdown();						// 断开、释放会话
 
 // ---- 服务器联机（中继 + 房间号；ngrok 只转 TCP，所以走 NetTcp）----
-// 参数 serverAddr —— const char*，形如 "x.tcp.ap.ngrok.io:34567" 或 "127.0.0.1:45679"，缺端口按 45679
+// 参数 serverAddr —— const char*，形如 "x.tcp.cp<br>:34567" 或 "127.0.0.1:45679"，缺端口按 45679
+//       bo         —— int，几局几胜：1 / 2 / 3（房主建房时定的，客机以房主为准）
 // 返回 bool：true = 已经在连（还没握完手，状态看 netStatusCode）
-bool netBeginServerHost(const char* serverAddr);						// 建房：连服务器 → 分配房间号
+bool netBeginServerHost(const char* serverAddr, int bo = 2);
 bool netBeginServerJoin(const char* serverAddr, const char* roomCode);	// 进房：连服务器 → 报房间号
 const char* netRoomCode();				// 服务器给本机的 6 位房间号；局域网 UDP 模式返回 ""
 int  netServerErrorKind();				// 0 网络/隧道问题 · 1 房间号不存在或已满 · 2 不是服务器模式
+
+// ---- 多人房间（重写后的服务器联机）----
+int  netMySlot();						// 我坐几号位（0..3）；还没分到座位是 -1
+int  netLocalPlaySide();				// 我在球台哪一侧：0 近端 / 1 远端 / -1 观战（坐椅子）
+bool netAmPlaying();					// 我现在是不是在场上打球
+int  netRoomBo();						// 房间赛制（1 一局制 / 2 三局两胜 / 3 五局三胜）
+int  netRoomMemberCount();				// 厅里现在几个人
+// 取第 idx 个在座成员的信息（按座位号升序）
+// 参数：idx —— int，0 .. netRoomMemberCount()-1；out —— NetMemberInfo&，取到就写进去
+// 返回：bool，true = 这个位置有人
+bool netRoomMemberAt(int idx, NetMemberInfo& out);
+int  netRttMs();						// 到中继的往返毫秒数，-1 = 还没测出来（信号格用）
+int  netRoomPhase();					// NetRoomPhase：0 等待 / 1 比赛 / 2 轮换
+// 离开房间：客机/观战者调用 = 退出，房间继续；房主调用 = 解散整个房间
+void netLeaveRoom();
 
 // ---- 状态（菜单用）----
 int  netStatusCode();					// 0 未连接 / 1 连接中 / 2 已连接 / 3 出错

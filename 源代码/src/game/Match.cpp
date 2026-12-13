@@ -13,6 +13,7 @@
 #include "../world/Person.h"
 #include "../world/Scoreboard.h"
 #include "../audio/Audio.h"
+#include "../net/NetGame.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -77,6 +78,7 @@ PlayerState aiState;
 int aiHitCount = 0;			// AI 成功回球次数（自检统计用）
 PersonRig playerRig;
 PersonRig aiRig;
+PersonRig benchRig[2];		// 场下观战（坐长椅）的两个人
 
 // ---------------------------------------------------------------------------
 // 三个小工具：按「阵营编号」取状态 / 取姿势 / 取位置
@@ -711,16 +713,33 @@ static void updatePlayerMove(float dt)
 }
 
 // ---------------------------------------------------------------------------
-// 联机移动：主机这一侧（0 号位）还是键盘，1 号位吃「客机发来的输入帧」
+// 联机移动：我在球台的那一侧读键盘，另一侧吃「客机发来的输入帧」
+// 多人房里我可能坐近端、也可能坐远端，甚至不在场上（观战，netSide = -1）；
+// 所以不能再写死「0 号位 = 键盘、1 号位 = 网络」。
 // 参数：dt —— float，固定 tick 时长
 // ---------------------------------------------------------------------------
 static void updateNetMove(float dt)
 {
-	updatePlayerMove(dt);						// 0 号位：本机键盘
+	for (int side = 0; side < 2; side++) {
+		PlayerState& ps = stateOf(side);
+		if (ps.swing > 0.0f) continue;				// 挥拍中交给自动滑步
+		if (match.pointPause > 0.0f) continue;
 
-	if (aiState.swing > 0.0f) return;			// 1 号位挥拍中交给自动滑步
-	if (match.pointPause > 0.0f) return;
-	moveBy(1, tickMX[1], tickMZ[1], dt);
+		if (side == netSide) {
+			// 我这一侧：键盘。Shift 按住是调试相机，人不许动
+			int mx = 0, mz = 0;
+			if (!keyDown[GLFW_KEY_LEFT_SHIFT] && !keyDown[GLFW_KEY_RIGHT_SHIFT]) {
+				if (keyDown[GLFW_KEY_A]) mx -= 1;
+				if (keyDown[GLFW_KEY_D]) mx += 1;
+				if (keyDown[GLFW_KEY_W]) mz -= 1;
+				if (keyDown[GLFW_KEY_S]) mz += 1;
+			}
+			moveBy(side, mx, mz, dt);
+		}
+		else {
+			moveBy(side, tickMX[side], tickMZ[side], dt);		// 网络输入
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1431,6 +1450,33 @@ void matchUpdate(float dt)
 // 说明：位置/球位/比分已经由网络快照写好了，这里只负责「把动作演出来」，
 //       否则客机会看到两个僵在原地的小人和一个不动的球拍。
 // ---------------------------------------------------------------------------
+// 场下观战：把房间成员表里「不在场上」的人摆到两条长椅的空位上
+// 说明：场上永远是 2 人，第 3、4 个人坐在椅子上等；单人/双人房里干脆藏起来。
+// ---------------------------------------------------------------------------
+static void benchUpdate()
+{
+	for (int i = 0; i < 2; i++) {
+		if (benchRig[i].root != NULL) benchRig[i].root->visible = 0;
+	}
+
+#ifndef NET_DISABLED
+	if (!netInMatch()) return;
+
+	int cnt = netRoomMemberCount();
+	int seat = 0;
+	for (int k = 0; k < cnt && seat < 2; k++) {
+		NetMemberInfo mi;
+		if (!netRoomMemberAt(k, mi)) continue;
+		if (mi.flags & NET_MB_PLAYING) continue;		// 正在打球的人不坐椅子
+		if (benchRig[seat].root == NULL) { seat++; continue; }
+		benchRig[seat].root->visible = 1;
+		poseSit(benchRig[seat], 1.0f);
+		seat++;
+	}
+#endif
+}
+
+// ---------------------------------------------------------------------------
 void matchVisualTick(float dt)
 {
 	if (playerState.swing > 0.0f) animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
@@ -1456,6 +1502,7 @@ void matchVisualTick(float dt)
 		reachBoxNode2->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
 	}
 
+	benchUpdate();
 	updatePlayCamera();
 }
 
@@ -1468,6 +1515,22 @@ void matchVisualTick(float dt)
 // ---------------------------------------------------------------------------
 void updatePlayCamera()
 {
+	// ---- 观战：坐在椅子上，绕球桌中心环绕（多人房间的第 3、4 人）----
+	// 不挂在任何小人身后，而是以球桌中心为圆心转一圈，鼠标拖动就能从任意角度看清对局。
+	if (netMode && netSide < 0) {
+		float cy = glm::radians(specYaw);
+		float cp = glm::radians(specPitch);
+		glm::vec3 center(0.0f, 0.85f, 0.0f);
+		float d = specDist;
+		glm::vec3 eye(center.x + sinf(cy) * cosf(cp) * d,
+			center.y + sinf(cp) * d,
+			center.z + cosf(cy) * cosf(cp) * d);
+		camera->eye = glm::vec4(eye, 1.0f);
+		camera->at = glm::vec4(center, 1.0f);
+		camera->up = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+		return;
+	}
+
 	float yaw = glm::radians(playYaw);
 	float pitch = glm::radians(playPitch);
 

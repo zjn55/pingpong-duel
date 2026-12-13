@@ -28,6 +28,10 @@ static const int NET_MAX_ENTRIES = 4;
 // 每个 tick 固定推进多少秒（两边必须完全一致，不能改）
 static const float NET_TICK_DT = 1.0f / 120.0f;
 
+// 一个房间最多几个座位（和 服务器/relay_server.py 的 MAX_MEMBERS 必须一致）
+// 座位 0 固定是房主；2 个人在场上打，其余坐椅子
+static const int NET_MAX_MEMBERS = 4;
+
 // ---------------------------------------------------------------------------
 // 一 tick 的输入（4 字节）
 // 说明：4 个 int8/uint8 拼起来，正好 4 字节，不需要考虑字节序对齐问题。
@@ -51,11 +55,12 @@ enum NetPktType
 {
 	NETPKT_HELLO   = 1,		// 客机 → 主机：我要进来
 	NETPKT_WELCOME = 2,		// 主机 → 客机：进来吧，你是 1 号位
-	NETPKT_INPUTS  = 3,		// 客机 → 主机：最近几帧的按键
+	NETPKT_INPUTS  = 3,		// 客户端 → 主机：最近几帧的按键
 	NETPKT_BEGIN   = 4,		// 双向：开局（谁按 Enter 谁发，双方同时 matchStart）
 	NETPKT_BYE     = 5,		// 双向：我走了
-	NETPKT_SNAP    = 6,		// 主机 → 客机：一份世界快照（球位、两人、比分）
-	NETPKT_REMATCH = 7		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
+	NETPKT_SNAP    = 6,		// 主机 → 全员：一份世界快照（球位、两人、比分）
+	NETPKT_REMATCH = 7,		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
+	NETPKT_ROOM    = 8		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
 };
 
 // ---------------------------------------------------------------------------
@@ -154,6 +159,54 @@ struct NetSnapshotPkt
 
 	// 主机自己的外观（客机要拿它贴「对面」小人的脸、染对面打过来的球）
 	uint8_t  look[8];		// 同 NetInput::look，见 game/Appearance.h
+
+	// ---- 多人房：场上这两侧分别坐的是几号位 ----
+	// side[0] / side[1] 只是「球台近端 / 远端」，跟座位号是两回事：
+	// 2 号位可能坐在近端，也可能坐在远端，得由主机说了算。
+	// 观战者靠这两个字节知道该给谁贴谁的脸、谁的名字。
+	uint8_t  playing[2];	// playing[0] = 近端座位号, playing[1] = 远端座位号
+	uint8_t  pad2[2];		// 对齐，别让 sizeof 变奇数
+};
+
+// ---------------------------------------------------------------------------
+// 房间成员表（主机 → 全员）
+// 为什么由主机发而不是服务器发：谁在场上打球、谁坐椅子、各自赢了几局，
+// 这些是「玩法」层面的判断，只有跑规则的主机知道；服务器只管谁连着线。
+// ---------------------------------------------------------------------------
+struct NetMemberInfo
+{
+	uint8_t  slot;			// 座位号 0..3
+	uint8_t  flags;			// bit0 = 在座 · bit1 = 场上 · bit2 = 房主
+	uint8_t  look[8];		// 头像 / 球色 / 拖尾色
+	int16_t  roundWins;		// 本场 BO 已经赢了几局
+	uint8_t  pad[3];
+};
+
+// 成员标志位
+enum NetMemberFlag
+{
+	NET_MB_PRESENT = 1,		// 这个座位有人
+	NET_MB_PLAYING = 2,		// 这个人现在在场上打球
+	NET_MB_HOST    = 4		// 这个人是房主（座位 0）
+};
+
+// 房间阶段
+enum NetRoomPhase
+{
+	NET_ROOM_WAIT   = 0,	// 人还没凑齐 / 还没开局
+	NET_ROOM_PLAY   = 1,	// 正在打
+	NET_ROOM_ROTATE = 2		// 一场打完，正在轮换（输家下场、队首顶上）
+};
+
+struct NetRoomPkt
+{
+	NetPktHeader h;			// type = NETPKT_ROOM, side = 主机座位号（0）
+	uint8_t  count;			// 房间里一共几个人
+	uint8_t  bo;			// 几局几胜：1 = 一局定胜负 / 2 = 三局两胜 / 3 = 五局三胜
+	uint8_t  phase;			// NetRoomPhase
+	uint8_t  pad;
+	uint8_t  playing[2];	// 场上两个座位号（和快照里的含义一致）
+	NetMemberInfo m[NET_MAX_MEMBERS];
 };
 
 // ---------------------------------------------------------------------------
