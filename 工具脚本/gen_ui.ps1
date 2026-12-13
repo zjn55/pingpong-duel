@@ -69,10 +69,14 @@ for ($i = 0; $i -le 9; $i++) {
 # 主菜单（单机 / 联机 / 设置）用到的文字
 # ---------------------------------------------------------------------------
 New-UiText "乒乓对决" "m_title.png" 76
-New-UiText "OpenGL 3D 乒乓球 · 单机 / 联机对战" "m_sub.png" 30
-New-UiText "单机" "m_single.png" 48
-New-UiText "联机" "m_online.png" 48
+New-UiText "OpenGL 3D 乒乓球 · 经典模式 / 道具赛" "m_sub.png" 30
+New-UiText "人机对战" "m_single.png" 48
+New-UiText "联机对战" "m_online.png" 48
 New-UiText "设置" "m_settings.png" 48
+New-UiText "对战设置" "m_setup.png" 52
+New-UiText "经典模式" "m_mode_classic.png" 40
+New-UiText "道具模式" "m_mode_item.png" 40
+New-UiText "AI 强度" "m_lv_label.png" 30
 New-UiText "选择 AI 强度" "m_choose.png" 52
 New-UiText "入门" "m_lv0.png" 44
 New-UiText "简单" "m_lv1.png" 44

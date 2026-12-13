@@ -681,8 +681,9 @@ int main(int argc, char** argv)
 		std::string a = argv[i];
 		if (a == "--auto") autoMode = true;
 		if (a == "--auto-game") { autoMode = true; autoGame = true; }
-		if (a == "--pick") { autoMode = true; autoGame = true; debugPick = true; }	// 自检：直接看选道具界面
-		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); }
+		if (a == "--pick") { autoMode = true; autoGame = true; debugPick = true; itemMode = true; }	// 自检：直接看选道具界面
+		if (a == "--item-mode") { itemMode = true; }						// 自检：按道具模式跑整局
+		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); itemMode = true; }
 		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
 		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
 		if (a == "--shot" && i + 1 < argc) {

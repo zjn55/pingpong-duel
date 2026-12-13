@@ -59,7 +59,8 @@ struct Rect
 
 // 布局结果（每帧算一次）
 static Rect panelRect;
-static Rect mainBtn[4];			// 单机 / 联机 / 设置 / 外观
+static Rect mainBtn[4];			// 人机对战 / 联机对战 / 设置 / 外观
+static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
 static Rect setBtn[11];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制
 static Rect netBtn[4];			// 建立房间 / 加入房间 / IP 输入框 / 返回
@@ -137,6 +138,11 @@ static void layout()
 		ph = H * 0.875f;
 		if (ph > 560.0f) ph = 560.0f;
 	}
+	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式两格 + 难度一排 + 返回，够用就行
+		pw = 500.0f;
+		if (pw > W * 0.90f) pw = W * 0.90f;
+		ph = 386.0f;
+	}
 	panelRect.x = cx - pw * 0.5f;
 	panelRect.y = H * 0.5f - ph * 0.5f;
 	panelRect.w = pw;
@@ -154,16 +160,28 @@ static void layout()
 		mainBtn[i].h = bh;
 	}
 
-	// 难度五个按钮 + 返回（多一档「大师」，所以按钮压矮、行距收紧，保证不出面板）
-	bh = 44.0f;
-	gap = 8.0f;
-	by = panelRect.y + ph * 0.24f;
-	for (int i = 0; i < 6; i++) {
-		diffBtn[i].x = cx - bw * 0.5f;
-		diffBtn[i].y = by + i * (bh + gap);
-		diffBtn[i].w = bw;
-		diffBtn[i].h = (i == 5) ? 40.0f : bh;
+	// 对战设置页：上面一行选模式（经典 / 道具），中间一排五个难度，最下面返回
+	float mw = 196.0f, mh = 50.0f, mgap = 16.0f;
+	float mx0 = cx - (mw * 2.0f + mgap) * 0.5f;
+	for (int i = 0; i < 2; i++) {
+		modeBtn[i].x = mx0 + i * (mw + mgap);
+		modeBtn[i].y = panelRect.y + 104.0f;
+		modeBtn[i].w = mw;
+		modeBtn[i].h = mh;
 	}
+
+	float dw = 84.0f, dh = 46.0f, dgap = 10.0f;
+	float dx0 = cx - (dw * 5.0f + dgap * 4.0f) * 0.5f;
+	for (int i = 0; i < 5; i++) {
+		diffBtn[i].x = dx0 + i * (dw + dgap);
+		diffBtn[i].y = panelRect.y + 214.0f;
+		diffBtn[i].w = dw;
+		diffBtn[i].h = dh;
+	}
+	diffBtn[5].x = cx - 70.0f;
+	diffBtn[5].y = panelRect.y + 288.0f;
+	diffBtn[5].w = 140.0f;
+	diffBtn[5].h = 40.0f;
 
 	// 设置页：六行 + 返回（多了「赛制」，行距收到 50，起点上提到 0.22）
 	float rowH = 44.0f;
@@ -1009,13 +1027,23 @@ void menuDraw()
 		drawHudImage("m_hint", (W - hw) * 0.5f, panelRect.y + panelRect.h + 16.0f, hintH);
 	}
 	else if (menuPage == MP_DIFFICULTY) {
-		drawTitle("m_choose", NULL);
+		drawTitle("m_setup", NULL);
+
+		// 第一行：模式（经典 / 道具），当前选中的那个变绿
+		drawButton(modeBtn[0], "m_mode_classic", 24.0f, !itemMode);
+		drawButton(modeBtn[1], "m_mode_item", 24.0f, itemMode);
+
+		// 第二行小标题：AI 强度
+		hudSetAdditive(true);
+		float lh = 24.0f;
+		float lw = hudWidth("m_lv_label", lh);
+		drawHudImage("m_lv_label", (W - lw) * 0.5f, panelRect.y + 172.0f, lh);
 
 		const char* names[5] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3", "m_lv4" };
 		for (int i = 0; i < 5; i++) {
-			drawButton(diffBtn[i], names[i], 26.0f, aiLevel == i);
+			drawButton(diffBtn[i], names[i], 22.0f, aiLevel == i);
 		}
-		drawButton(diffBtn[5], "m_back", 22.0f, false);
+		drawButton(diffBtn[5], "m_back", 20.0f, false);
 	}
 	else if (menuPage == MP_SETTINGS) {
 		drawTitle("m_settings", NULL);
@@ -1481,6 +1509,7 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 4; i++) if (mainBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_DIFFICULTY) {
+		for (int i = 0; i < 2; i++) if (modeBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
@@ -1539,6 +1568,8 @@ bool menuClick(double x, double y)
 		if (mainBtn[3].has(x, y)) { menuPage = MP_LOOKS; return true; }
 	}
 	else if (menuPage == MP_DIFFICULTY) {
+		if (modeBtn[0].has(x, y)) { itemMode = false; audioPlay("bounce", 0.4f); return true; }
+		if (modeBtn[1].has(x, y)) { itemMode = true; audioPlay("bounce", 0.4f); return true; }
 		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;

@@ -1,4 +1,4 @@
-// ===========================================================================
+﻿// ===========================================================================
 // game/Match.cpp —— 比赛规则 + 双方控制 + 击球解算
 //
 // 本文件只做「玩法」，不碰 OpenGL：
@@ -424,7 +424,7 @@ static void updateItemPick(float dt)
 bool playerUseItem()
 {
 	if (gameState != GS_PLAYING) return false;
-	if (netMode) return false;					// 道具赛只在单机 / 打 AI 时可用
+	if (netMode || !itemMode) return false;		// 只有「单机 + 道具模式」才有道具可放
 	if (match.pickPhase > 0) return false;
 	if (match.over || match.pointPause > 0.0f) return false;
 	if (playerState.itemHeld == ITEM_NONE) return false;
@@ -1470,8 +1470,8 @@ void matchStart()
 
 	updatePlayCamera();
 
-	// 道具赛：整场开局先让双方各选一个道具（联机不启用，仍按原来的直接开球）
-	if (!netMode) {
+	// 道具赛：整场开局先让双方各选一个道具（经典模式 / 联机都不启用，直接开球）
+	if (!netMode && itemMode) {
 		startItemPick();
 	}
 }
@@ -1639,9 +1639,9 @@ void matchUpdate(float dt)
 			if (!match.over) {
 				if (match.roundEnded) {
 					startNextRound();			// 小分先清零、定好下一局谁先发
-					// 道具赛只在单机 / 打 AI 时启用：联机两边都要同步选道具太容易出岔，
-					// 这里直接跳过，联机仍是原来的「局间 10 秒后开下一局」
-					if (!netMode) {
+					// 道具赛只在「单机 + 选了道具模式」时启用：联机两边同步选道具容易出岔，
+					// 经典模式下也跳过，仍是原来的「局间 10 秒后开下一局」
+					if (!netMode && itemMode) {
 						startItemPick();		// 再进「发球选道具」，选完才真正开下一局
 					}
 					else {
