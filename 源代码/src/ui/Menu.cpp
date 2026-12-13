@@ -60,7 +60,7 @@ struct Rect
 // 布局结果（每帧算一次）
 static Rect panelRect;
 static Rect mainBtn[4];			// 单机 / 联机 / 设置 / 外观
-static Rect diffBtn[5];			// 入门 / 简单 / 普通 / 困难 / 返回
+static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
 static Rect setBtn[11];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制
 static Rect netBtn[4];			// 建立房间 / 加入房间 / IP 输入框 / 返回
 static Rect netSrvBtn;			// 联机页里「服务器联机」的入口
@@ -154,15 +154,15 @@ static void layout()
 		mainBtn[i].h = bh;
 	}
 
-	// 难度四个按钮 + 返回
-	bh = 50.0f;
-	gap = 10.0f;
-	by = panelRect.y + ph * 0.26f;
-	for (int i = 0; i < 5; i++) {
+	// 难度五个按钮 + 返回（多一档「大师」，所以按钮压矮、行距收紧，保证不出面板）
+	bh = 44.0f;
+	gap = 8.0f;
+	by = panelRect.y + ph * 0.24f;
+	for (int i = 0; i < 6; i++) {
 		diffBtn[i].x = cx - bw * 0.5f;
 		diffBtn[i].y = by + i * (bh + gap);
 		diffBtn[i].w = bw;
-		diffBtn[i].h = (i == 4) ? 42.0f : bh;
+		diffBtn[i].h = (i == 5) ? 40.0f : bh;
 	}
 
 	// 设置页：六行 + 返回（多了「赛制」，行距收到 50，起点上提到 0.22）
@@ -1011,11 +1011,11 @@ void menuDraw()
 	else if (menuPage == MP_DIFFICULTY) {
 		drawTitle("m_choose", NULL);
 
-		const char* names[4] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3" };
-		for (int i = 0; i < 4; i++) {
-			drawButton(diffBtn[i], names[i], 28.0f, aiLevel == i);
+		const char* names[5] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3", "m_lv4" };
+		for (int i = 0; i < 5; i++) {
+			drawButton(diffBtn[i], names[i], 26.0f, aiLevel == i);
 		}
-		drawButton(diffBtn[4], "m_back", 24.0f, false);
+		drawButton(diffBtn[5], "m_back", 22.0f, false);
 	}
 	else if (menuPage == MP_SETTINGS) {
 		drawTitle("m_settings", NULL);
@@ -1481,7 +1481,7 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 4; i++) if (mainBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_DIFFICULTY) {
-		for (int i = 0; i < 5; i++) if (diffBtn[i].has(x, y)) return true;
+		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
 		for (int i = 0; i < 11; i++) if (setBtn[i].has(x, y)) return true;
@@ -1539,14 +1539,14 @@ bool menuClick(double x, double y)
 		if (mainBtn[3].has(x, y)) { menuPage = MP_LOOKS; return true; }
 	}
 	else if (menuPage == MP_DIFFICULTY) {
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;
 				menuStartMatch();
 				return true;
 			}
 		}
-		if (diffBtn[4].has(x, y)) { menuPage = MP_MAIN; return true; }
+		if (diffBtn[5].has(x, y)) { menuPage = MP_MAIN; return true; }
 	}
 	else if (menuPage == MP_SETTINGS) {
 		if (setBtn[0].has(x, y)) volumeMaster -= 0.05f;

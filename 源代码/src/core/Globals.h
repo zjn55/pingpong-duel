@@ -43,7 +43,7 @@ enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER };
 extern GameState gameState;
 
 // ---- 菜单里的可调项 ----
-extern int aiLevel;				// AI 强度：0 入门 / 1 简单 / 2 普通 / 3 困难
+extern int aiLevel;				// AI 强度：0 入门 / 1 简单 / 2 普通 / 3 困难 / 4 大师
 extern float volumeMaster;		// 主音量 0~1（设置页可调）
 extern float camSens;			// 鼠标转视角灵敏度倍率（0.3~2.0）
 extern bool fullscreenOn;		// 当前是不是全屏
