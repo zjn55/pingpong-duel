@@ -52,7 +52,7 @@ static const float REACH_FORWARD = 0.22f;		// 判定盒整体往身前挪这么�
 // ---------------------------------------------------------------------------
 static const float AI_SPEED_TABLE[5] = { 1.15f, 1.55f, 1.90f, 2.30f, 2.90f };
 static const float AI_MISS_TABLE[5] = { 0.58f, 0.42f, 0.28f, 0.15f, 0.03f };
-static const float AI_REACH_TABLE[5] = { 1.25f, 1.42f, 1.60f, 1.80f, 2.00f };
+static const float AI_REACH_TABLE[5] = { 1.25f, 1.42f, 1.60f, 1.75f, 1.85f };
 static const float AI_REACT_TABLE[5] = { 0.55f, 0.40f, 0.26f, 0.14f, 0.05f };
 static const float AI_AIM_ERR_TABLE[5] = { 0.55f, 0.36f, 0.20f, 0.08f, 0.03f };
 static const float AI_PLAN_TABLE[5] = { 0.25f, 0.25f, 0.22f, 0.18f, 0.10f };
@@ -1036,29 +1036,51 @@ static void updateAI(float dt)
 		aiState.pos = np;
 	}
 
-	// ---- 4) 选挥拍方式：高球扣、低球挑、中间正常 ----
-	// 先按球的高度定首选，再用这个动作对应的范围去判「够不够得着」，
-	// 因为扣杀的范围整体偏上、放高球的范围偏下
-	int aiAction = 1;
-	if (ball.pos.y > 1.15f) aiAction = 2;
-	else if (ball.pos.y < 0.90f) aiAction = 0;
+	// ---- 4) 选挥拍方式：看「挥到击球点那一刻球会有多高」，不是看现在 ----
+	// 这里踩过坑：球刚从台面弹起时只有 0.6 米，如果拿「当前高度」判断，
+	// AI 每一拍都会判成低球去挑，看起来就是从头到尾只会放高球。
+	// 所以先用 predictBallPos 推出挥拍命中那一瞬间球的高度，再决定用哪种动作。
+	glm::vec3 contact = predictBallPos(SWING_TIME * SWING_IMPACT_T);
+	float cy = contact.y;
 
-	// 大师档：首选动作够不着，就换一种挥拍方式再试一遍
-	// （球比预想的高、拍面够不到扣杀的位置，就改成正常挥或往上挑）
-	// 这是「接球更稳」的关键：普通 AI 这时候已经挥空/看着球过去了
-	if (aiIsMaster() && !ballInReach(1, ball.pos, aiAction, aiReachGrow())) {
-		const int alt[3] = { 1, 0, 2 };
+	int aiAction = 1;
+	if (cy >= 1.05f) {
+		// 球到击球点还够高：四成扣杀、六成平击，别让它从头到尾只会一种球
+		aiAction = (rand01() < 0.40f) ? 2 : 1;
+	}
+	else if (cy < TABLE_HEIGHT + 0.10f && ball.vel.y < 0.0f) {
+		aiAction = 0;									// 贴着台面还在往下掉 → 只能挑起来
+	}
+	else {
+		aiAction = 1;									// 中间段 → 正常平击
+	}
+
+	// 够不着就按「进攻优先」换一种挥拍方式：扣杀 → 正常 → 高球
+	// （以前是 正常→高球→扣杀，结果球一高就退成挑球，越打越软）
+	bool canNow = ballInReach(1, ball.pos, aiAction, aiReachGrow());
+	bool canSoon = ballInReach(1, contact, aiAction, aiReachGrow() * 0.85f);
+	if (aiIsMaster() && !canNow && !canSoon) {
+		const int alt[3] = { 2, 1, 0 };
 		for (int i = 0; i < 3; i++) {
-			if (ballInReach(1, ball.pos, alt[i], aiReachGrow())) {
+			if (alt[i] == aiAction) continue;
+			if (ballInReach(1, ball.pos, alt[i], aiReachGrow())
+				|| ballInReach(1, contact, alt[i], aiReachGrow() * 0.85f)) {
 				aiAction = alt[i];
+				canNow = ballInReach(1, ball.pos, alt[i], aiReachGrow());
 				break;
 			}
 		}
 	}
 
-	// AI 也提前半拍起挥拍（预判范围放大 2 倍左右），靠判定窗去追球
+	// 起挥时机：球现在就在盒子里，或者（大师档）预判它会飞进盒子——都提前起拍，
+	// 判定窗会一直开着等球过来
+	bool readyNow = ballInReach(1, ball.pos, aiAction, aiReachGrow());
+	bool readySoon = aiIsMaster()
+		&& ballInReach(1, contact, aiAction, aiReachGrow() * 0.85f)
+		&& contact.z < aiState.pos.z + 0.10f;			// 只对朝我飞过来的球提前挥
+
 	if (!aiState.aiTried && aiState.swing <= 0.0f && ball.bouncedOn[1]
-		&& ballInReach(1, ball.pos, aiAction, aiReachGrow())) {
+		&& (readyNow || readySoon)) {
 		int action = aiAction;
 
 		// 落点：普通 AI 三块随机；大师档专打玩家站位的反方向（玩家偏右就压他左边）
@@ -1080,7 +1102,16 @@ static void updateAI(float dt)
 			aiState.aiTried = true;
 			return;
 		}
-		if (tryHitAt(1, ball.pos, action, zone)) aiState.aiTried = true;
+		if (tryHitAt(1, ball.pos, action, zone)) {
+			aiState.aiTried = true;
+			// 排错用：设了环境变量 AI_ACT_DBG=1 才会打印每一拍用的是哪种动作
+			static int actDbg = -1;
+			if (actDbg < 0) { const char* e = getenv("AI_ACT_DBG"); actDbg = (e && e[0] == '1') ? 1 : 0; }
+			if (actDbg) {
+				printf("[AI动作] %s  现在y=%.2f  接触y=%.2f\n",
+					   action == 2 ? "扣杀" : (action == 0 ? "高球" : "正常"), ball.pos.y, cy);
+			}
+		}
 	}
 }
 
