@@ -1,0 +1,1075 @@
+// ===========================================================================
+// main.cpp —— 入口：窗口 / 回调 / 主循环
+//
+// 这个文件只负责「把各模块串起来」：
+//   init()     → 编译着色器、注册 uniform、buildScene()
+//   display()  → 设相机、递归绘制场景图、投影阴影、叠 HUD
+//   回调       → 把键盘鼠标事件翻译成玩法调用
+//
+// 各模块分工见 代码结构说明.md
+// ===========================================================================
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include "Angel.h"
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <cstring>
+#include <cstdio>
+#include <cmath>
+
+#include "TriMesh.h"
+#include "Camera.h"
+#include "stb_image.h"
+
+#include "core/Globals.h"
+#include "core/Renderer.h"
+#include "core/SceneGraph.h"
+#include "world/Person.h"
+#include "world/Scene.h"
+#include "world/Scoreboard.h"
+#include "game/Ball.h"
+#include "game/Match.h"
+#include "game/Appearance.h"
+#include "ui/Hud.h"
+#include "ui/Menu.h"
+#include "audio/Audio.h"
+#include "net/NetGame.h"
+
+// ---------------------------------------------------------------------------
+// 初始化：着色器 + uniform + 场景
+// ---------------------------------------------------------------------------
+// 出图用：--rounds 记下来的大比分，等场景建好（牌子存在了）再写上去
+static bool debugRoundsPending = false;
+
+// 出图用：--rally N 把相持回合数按在 N，方便截「5 回合」「10 回合冒火」的图
+static int debugRally = -1;
+
+// 出图用：--netwait 停在联机页并直接开一个房间，检查「取消房间」按钮
+static bool netWaitPreview = false;
+static bool netCancelPreview = false;	// --netcancel：再模拟点一下「取消房间」，看是否回到未连接
+static bool helpPreview = false;		// --help：主菜单展开「?」操作说明，出图用
+
+void init()
+{
+	std::string vshader, fshader;
+#ifdef __APPLE__
+	vshader = "shaders/vshader_mac.glsl";
+	fshader = "shaders/fshader_mac.glsl";
+#else
+	vshader = "shaders/vshader_win.glsl";
+	fshader = "shaders/fshader_win.glsl";
+#endif
+
+	program = Angel::InitShader(vshader.c_str(), fshader.c_str());
+	glUseProgram(program);
+
+	uni.model = glGetUniformLocation(program, "model");
+	uni.view = glGetUniformLocation(program, "view");
+	uni.projection = glGetUniformLocation(program, "projection");
+	uni.normalMatrix = glGetUniformLocation(program, "normalMatrix");
+	uni.eyePosition = glGetUniformLocation(program, "eye_position");
+	uni.lightPos = glGetUniformLocation(program, "lightPos");
+	uni.lightColor = glGetUniformLocation(program, "lightColor");
+	uni.ambientColor = glGetUniformLocation(program, "ambientColor");
+	uni.lightConstant = glGetUniformLocation(program, "lightConstant");
+	uni.lightLinear = glGetUniformLocation(program, "lightLinear");
+	uni.lightQuadratic = glGetUniformLocation(program, "lightQuadratic");
+	uni.baseColor = glGetUniformLocation(program, "baseColor");
+	uni.specularStrength = glGetUniformLocation(program, "specularStrength");
+	uni.shininess = glGetUniformLocation(program, "shininess");
+	uni.useTexture = glGetUniformLocation(program, "useTexture");
+	uni.useTexAlpha = glGetUniformLocation(program, "useTexAlpha");
+	uni.unlit = glGetUniformLocation(program, "unlit");
+	uni.isShadow = glGetUniformLocation(program, "isShadow");
+	uni.texture0 = glGetUniformLocation(program, "texture0");
+	uni.alpha = glGetUniformLocation(program, "alpha");
+
+	// 光源与环境光
+	glUniform3fv(uni.lightPos, 1, &lightPos[0]);
+	glUniform3fv(uni.lightColor, 1, &lightColor[0]);
+	glUniform3fv(uni.ambientColor, 1, &ambientColor[0]);
+	glUniform1f(uni.lightConstant, 1.0f);
+	glUniform1f(uni.lightLinear, 0.035f);
+	glUniform1f(uni.lightQuadratic, 0.012f);
+	glUniform1i(uni.isShadow, 0);
+	glUniform1i(uni.useTexAlpha, 0);		// 默认不用纹理 alpha（只有画不透明彩色字时才开）
+
+	// 外观（头像 / 球色 / 拖尾色）必须在建场景之前初始化：
+	// Scene 建球和拖影时就要读 lookLocal 的颜色，Person 建完还要靠 lookApplyFaces() 贴脸
+	lookInit();
+
+	buildScene();
+
+	// 音效：读 assets/sounds/*.wav，起 waveOut 混音线程（没声卡就静音跑）
+	audioInit("assets/sounds");
+	audioSetMaster(volumeMaster);
+
+	glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
+}
+
+// ---------------------------------------------------------------------------
+// 自由浏览时把相机夹在房间内部，绝不允许跑到墙外（否则会穿过墙看到外面）
+// 参数：eye —— glm::vec3&，相机世界坐标，原地修改
+// 说明：房间是 ±ROOM_HALF 的方盒、层高 ROOM_HEIGHT；留 0.35 米余量，
+//       保证近裁剪面也碰不到墙面和天花板
+// ---------------------------------------------------------------------------
+static void clampCameraInRoom(glm::vec3& eye)
+{
+	const float margin = 0.35f;
+	const float lim = ROOM_HALF - margin;
+
+	if (eye.x > lim) eye.x = lim;
+	if (eye.x < -lim) eye.x = -lim;
+	if (eye.z > lim) eye.z = lim;
+	if (eye.z < -lim) eye.z = -lim;
+
+	float top = ROOM_HEIGHT - margin;
+	if (eye.y > top) eye.y = top;
+	if (eye.y < margin) eye.y = margin;		// 也不许钻到地板下面去
+}
+
+// ---------------------------------------------------------------------------
+// 每帧绘制
+// ---------------------------------------------------------------------------
+void display()
+{
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+	camera->aspect = (HEIGHT > 0) ? (float)WIDTH / (float)HEIGHT : 1.0f;
+
+	glm::vec3 eye3, at3;
+	if (gameState == GS_PLAYING || gameState == GS_OVER) {
+		// 比赛视角：贴在玩家后脑勺后面（身临其境），由 Match 模块算好
+		updatePlayCamera();
+		eye3 = glm::vec3(camera->eye.x, camera->eye.y, camera->eye.z);
+		at3 = glm::vec3(camera->at.x, camera->at.y, camera->at.z);
+	}
+	else {
+		// 自由浏览：绕球桌的轨道相机
+		camera->updateCamera();
+		eye3 = glm::vec3(camera->eye.x, camera->eye.y, camera->eye.z);
+		clampCameraInRoom(eye3);				// ★夹在房间内部，转不出去
+		at3 = viewTarget;
+	}
+
+	camera->viewMatrix = glm::lookAt(eye3, at3, glm::vec3(0.0f, 1.0f, 0.0f));
+	camera->projMatrix = glm::perspective(glm::radians(camera->fov), camera->aspect,
+		camera->near, camera->far);
+
+	glUseProgram(program);
+	glUniformMatrix4fv(uni.view, 1, GL_FALSE, &camera->viewMatrix[0][0]);
+	glUniformMatrix4fv(uni.projection, 1, GL_FALSE, &camera->projMatrix[0][0]);
+	glUniform3fv(uni.eyePosition, 1, &eye3[0]);
+
+	// 递归绘制整个场景图
+	glm::mat4 identity(1.0f);
+	drawNode(rootNode, identity);
+
+	// ---- 阴影 pass：把物体沿光线方向投到地面上 ----
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDepthMask(GL_TRUE);
+	glUniform1i(uni.isShadow, 1);
+	drawShadowNode(rootNode, shadowMatrix);
+	glUniform1i(uni.isShadow, 0);
+	glDepthMask(GL_TRUE);
+	glDisable(GL_BLEND);
+
+	// ---- 球的落地影子：半透明叠在台面 / 地板上，帮玩家判断球的高度和远近 ----
+	// 单独画一遍（开混合、不写深度），这样它既不会被台面挡住，也不会挡住后面的东西
+	if (ballShadowNode != NULL) {
+		updateBallShadow(ball.pos, !ball.held);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glDepthMask(GL_FALSE);
+		drawNode(ballShadowNode, glm::mat4(1.0f));
+		glDepthMask(GL_TRUE);
+		glDisable(GL_BLEND);
+	}
+
+	// ---- 球的运动拖影：把「一帧一跳」的点连成一条淡出的线 ----
+	// 球速快的时候单帧位移有十几厘米，只画一个球在屏幕上就是几个分离的点；
+	// 沿最近半秒的轨迹按 4.5 厘米间距补一圈半透明小球，轨迹看起来才连续。
+	{
+		bool trailOn = ball.active && !ball.held &&
+			(gameState == GS_PLAYING || gameState == GS_OVER);
+		updateBallTrail(ball.pos, trailOn);
+		if (trailOn) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			glDepthMask(GL_FALSE);
+			for (int i = 0; i < BALL_TRAIL_COUNT; ++i)
+				if (ballTrailNodes[i] != NULL)
+					drawNode(ballTrailNodes[i], glm::mat4(1.0f));
+			glDepthMask(GL_TRUE);
+			glDisable(GL_BLEND);
+		}
+	}
+
+	// ---- 击球范围盒：两侧各一个，半透明叠加在最后，能看见里面的拍子和球（F1 开关）----
+	if (showReach && (gameState == GS_PLAYING || gameState == GS_OVER)) {
+		if (reachBoxNode != NULL || reachBoxNode2 != NULL) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			glDepthMask(GL_FALSE);				// 不写深度，避免挡住后面的东西
+			if (reachBoxNode != NULL)  drawNode(reachBoxNode, glm::mat4(1.0f));
+			if (reachBoxNode2 != NULL) drawNode(reachBoxNode2, glm::mat4(1.0f));
+			glDepthMask(GL_TRUE);
+			glDisable(GL_BLEND);
+		}
+	}
+
+	// ---- 屏幕提示层 ----
+	drawHud();
+
+	// ---- 联机赛末「再来一局」的商量浮层（谁在等谁）----
+	drawRematchOverlay(netRematchState(), netRematchTimer());
+
+	// ---- 主菜单（单机 / 联机 / 设置）：盖在场景与 HUD 之上 ----
+	if (gameState == GS_MENU) {
+		menuDraw();
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 帮助
+// ---------------------------------------------------------------------------
+void printHelp()
+{
+	std::cout << "================ 乒乓对决 ================" << std::endl;
+	std::cout << "【主菜单】  鼠标点「单机」→ 选 AI 强度（入门/简单/普通/困难）→ 开局" << std::endl;
+	std::cout << "            「联机」→ 建立房间（自己是主机）/ 点 IP 框改地址后加入房间" << std::endl;
+	std::cout << "              IP 框：点一下就能打字（第一笔输入直接替换旧地址）" << std::endl;
+	std::cout << "                      Backspace 逐位删，Delete 清空，回车连接" << std::endl;
+	std::cout << "              端口固定 45678，两端必须在同一个局域网；连上后按 Enter 开局" << std::endl;
+	std::cout << "            「设置」里调音量、相机灵敏度、窗口/全屏、分辨率、帧率上限" << std::endl;
+	std::cout << "            Enter 按当前强度快速开局，Esc 主菜单退出 / 子页返回" << std::endl;
+	std::cout << "【自由浏览】鼠标左/右键拖动 → 旋转视角；滚轮 → 缩放" << std::endl;
+	std::cout << "            u/U 左右环绕，i/I 抬高降低，o/O 拉近拉远" << std::endl;
+	std::cout << "            空格 复位视角，F12 保存截图，q/ESC 退出" << std::endl;
+	std::cout << "【比赛】    Tab 回主菜单（比赛中随时可回）" << std::endl;
+	std::cout << "            W/A/S/D 移动小人，鼠标拖动微调视角" << std::endl;
+	std::cout << "            F1 显示/隐藏「击球范围盒」（拍面前方的长方体判定区）" << std::endl;
+	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
+	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
+	std::cout << "            发球：R 左 / F 中 / V 右（发球前可以用 WASD 挪位置）" << std::endl;
+	std::cout << "            击球 3x3 键盘：" << std::endl;
+	std::cout << "                    U  J  M      ← 放高球（左/中/右）" << std::endl;
+	std::cout << "                    I  K  ,      ← 正常击球（左/中/右）" << std::endl;
+	std::cout << "                    O  L  .      ← 扣杀（左/中/右）" << std::endl;
+	std::cout << "【音效】    击球「啪」、球落台、脚步、回合开始提示音" << std::endl;
+	std::cout << "【联机】    局域网：一方「创建房间」显示 IP，另一方填这个 IP 进" << std::endl;
+	std::cout << "            异地：「服务器联机」——先双击 服务器\\启动中继.bat，两人都填同一个服务器地址，" << std::endl;
+	std::cout << "            一方创建房间拿到 6 位房间号，另一方填房间号进；地址不互通时先做组网/隧道" << std::endl;
+	std::cout << "            赛末按 Enter = 提议「再来一局」，对方按 Y 同意才一起开下一场" << std::endl;
+	std::cout << "            （谁都不能单边重开；对面退出会立刻显示「对方已离开」并回主菜单）" << std::endl;
+	std::cout << "【规则】    11 分制，必须领先 2 分；每 2 分换发球，10:10 后每 1 分换发球" << std::endl;
+	std::cout << "            球必须先在自己半场弹一下才能击打；每得一分停 2 秒并回到中间站位" << std::endl;
+	std::cout << "==========================================" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 相机调试：把「相机相对人物的偏移」打到控制台，方便记录最佳位置
+// 参数：tag —— const char*，这次是「调整」还是「复位」
+// ---------------------------------------------------------------------------
+static void printCamOffset(const char* tag)
+{
+	char buf[256];
+	sprintf_s(buf, sizeof(buf),
+		"[相机] %s → 相对人物偏移 (x=%.2f, y=%.2f, z=%.2f)  偏航 %.1f°  俯仰 %.1f°",
+		tag, camOffset.x, camOffset.y, camOffset.z, playYaw, playPitch);
+	std::cout << buf << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 键盘回调
+// ---------------------------------------------------------------------------
+void key_callback(GLFWwindow* window, int key, int scancode, int action, int mode)
+{
+	// WASD 这类要「按住持续生效」的键，单独记状态
+	if (key >= 0 && key < 512) {
+		if (action == GLFW_PRESS || action == GLFW_REPEAT) keyDown[key] = true;
+		if (action == GLFW_RELEASE) keyDown[key] = false;
+	}
+
+	if (action != GLFW_PRESS) {
+		return;
+	}
+
+	// ---- 菜单里：菜单先吃按键（Esc 退出/返回、Enter 开局）----
+	if (gameState == GS_MENU) {
+		if (menuKey(key)) return;
+		if (key == GLFW_KEY_F12) {
+			saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
+			return;
+		}
+		if (key == GLFW_KEY_Q) {				// 菜单里 Q 也退出
+			glfwSetWindowShouldClose(window, GL_TRUE);
+			return;
+		}
+		return;									// 菜单里不响应移动 / 击球 / 相机
+	}
+
+	// ---- 相机调试模式（只在比赛中生效）----
+	// 按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下；Backspace 复位
+	bool inPlay = (gameState == GS_PLAYING || gameState == GS_OVER);
+	bool shiftDown = keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT];
+
+	if (inPlay && key == GLFW_KEY_BACKSPACE) {
+		camOffset = cameraDefaultOffset();
+		playYaw = -0.6f;
+		playPitch = 35.6f;
+		printCamOffset("已复位");
+		return;
+	}
+
+	if (inPlay && shiftDown) {
+		const float step = 0.05f;
+		bool handled = true;
+		switch (key) {
+		case GLFW_KEY_UP:    camOffset.z -= step; break;	// 往前（靠近球桌）
+		case GLFW_KEY_DOWN:  camOffset.z += step; break;	// 往后（离人物更远）
+		case GLFW_KEY_LEFT:  camOffset.x -= step; break;	// 往左
+		case GLFW_KEY_RIGHT: camOffset.x += step; break;	// 往右
+		case GLFW_KEY_W:     camOffset.y += step; break;	// 抬高
+		case GLFW_KEY_S:     camOffset.y -= step; break;	// 降低
+		default: handled = false; break;
+		}
+		if (handled) {
+			printCamOffset("调整");
+			return;			// 调试期间不要顺带触发移动 / 击球
+		}
+	}
+
+	// 3x3 击球键：上排高球、中排正常、下排扣杀；左/中/右三列
+	// ---- 联机客机：这一拍由主机算，但本地也要立刻演出来 ----
+	// 两件事一起做：
+	//   1) netPushSwing / netPushServe：把按键送给主机，由主机做判定和物理；
+	//   2) sideSwing / sideServe：本地也起同一个动作，这样按下去小人马上挥拍，
+	//      不用等一个来回的快照（客机不跑 matchUpdate，本地这一下只演动画、不结算）。
+	if (netInMatch() && !netIsHost()) {
+		switch (key) {
+		case GLFW_KEY_U: netPushSwing(1); sideSwing(1, 0, 0); return;
+		case GLFW_KEY_J: netPushSwing(2); sideSwing(1, 0, 1); return;
+		case GLFW_KEY_M: netPushSwing(3); sideSwing(1, 0, 2); return;
+		case GLFW_KEY_I: netPushSwing(4); sideSwing(1, 1, 0); return;
+		case GLFW_KEY_K: netPushSwing(5); sideSwing(1, 1, 1); return;
+		case GLFW_KEY_COMMA: netPushSwing(6); sideSwing(1, 1, 2); return;
+		case GLFW_KEY_O: netPushSwing(7); sideSwing(1, 2, 0); return;
+		case GLFW_KEY_L: netPushSwing(8); sideSwing(1, 2, 1); return;
+		case GLFW_KEY_PERIOD: netPushSwing(9); sideSwing(1, 2, 2); return;
+		case GLFW_KEY_R: netPushServe(0); sideServe(1, 0); return;
+		case GLFW_KEY_F: netPushServe(1); sideServe(1, 1); return;
+		case GLFW_KEY_V: netPushServe(2); sideServe(1, 2); return;
+		default: break;
+		}
+	}
+
+	// ---- 联机赛末：对面在问「要不要再来一局」，Y 同意 / N 拒绝 ----
+	// 这两个键只在被问的时候才吃掉，平时还是走相机/其它逻辑
+	if (netInMatch() && netRematchState() == 2) {
+		if (key == GLFW_KEY_Y) { netRematchAnswer(true); return; }
+		if (key == GLFW_KEY_N) { netRematchAnswer(false); return; }
+	}
+
+	switch (key)
+	{
+	case GLFW_KEY_U: playerSwing(0, 0); break;		// 高球 · 左
+	case GLFW_KEY_J: playerSwing(0, 1); break;		// 高球 · 中
+	case GLFW_KEY_M: playerSwing(0, 2); break;		// 高球 · 右
+	case GLFW_KEY_I: playerSwing(1, 0); break;		// 正常 · 左
+	case GLFW_KEY_K: playerSwing(1, 1); break;		// 正常 · 中
+	case GLFW_KEY_COMMA: playerSwing(1, 2); break;	// 正常 · 右
+	case GLFW_KEY_O: playerSwing(2, 0); break;		// 扣杀 · 左
+	case GLFW_KEY_L: playerSwing(2, 1); break;		// 扣杀 · 中
+	case GLFW_KEY_PERIOD: playerSwing(2, 2); break;	// 扣杀 · 右
+
+	case GLFW_KEY_R: playerServe(0); break;			// 发球 · 左
+	case GLFW_KEY_F: playerServe(1); break;			// 发球 · 中
+	case GLFW_KEY_V: playerServe(2); break;			// 发球 · 右
+
+	case GLFW_KEY_ENTER:
+		// 联机赛末：Enter 不再「自己开一局」（那样只有本机重开、两边状态错位），
+		// 而是发一个「要不要再来一局」的请求，等对面点头才真的开（见 net/NetGame.cpp）
+		if (netRematchEnter()) break;
+		matchStart();								// 单机：重开一局
+		break;
+
+	case GLFW_KEY_TAB:								// 回主菜单（比赛不销毁，停下来而已）
+		menuOpen();
+		std::cout << "[提示] 已回到主菜单（Enter 或点「单机」重开一局）" << std::endl;
+		break;
+
+	case GLFW_KEY_ESCAPE:
+		// 联机里正等对面点头：Esc 只收回请求，不退出游戏
+		if (netInMatch() && netRematchState() == 1) {
+			netRematchCancel();
+			break;
+		}
+	case GLFW_KEY_Q:
+		glfwSetWindowShouldClose(window, GL_TRUE);
+		break;
+
+	case GLFW_KEY_F12:
+		saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
+		break;
+
+	case GLFW_KEY_F1:								// 击球范围可视化开关
+		showReach = !showReach;
+		std::cout << (showReach ? "[提示] 击球范围盒：显示" : "[提示] 击球范围盒：隐藏") << std::endl;
+		break;
+
+	case GLFW_KEY_F2:								// 帧率上限：跟随显示器 → 60 → 120 → 144 → 不限
+		fpsMode = (fpsMode + 1) % 5;
+		applyFpsMode();
+		{
+			const char* names[5] = { "跟随显示器（垂直同步）", "60 帧", "120 帧", "144 帧", "不限" };
+			std::cout << "[提示] 帧率上限：" << names[fpsMode] << std::endl;
+		}
+		break;
+
+	case GLFW_KEY_SPACE:
+		if (gameState == GS_IDLE) {					// 未开局时空格复位自由视角
+			camera->radius = 7.0f;
+			camera->rotateAngle = 22.0f;
+			camera->upAngle = 17.0f;
+		}
+		break;
+
+	default:
+		camera->keyboard(key, action, mode);
+		break;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 鼠标：比赛中拖动 = 转头（改 playYaw / playPitch）；自由浏览 = 绕场旋转
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 鼠标像素坐标 → 帧缓冲像素坐标
+// 为什么要换：HUD 与菜单是按帧缓冲尺寸（WIDTH/HEIGHT）画的，
+// 而 glfwGetCursorPos 返回的是「窗口坐标」。高 DPI（125%、150% 缩放）下两者差一个倍数，
+// 不换算的话鼠标看着在按钮上，实际点偏了。
+// 参数：window —— GLFWwindow*，窗口；x / y —— double，窗口坐标（会被原地改成帧缓冲坐标）
+// ---------------------------------------------------------------------------
+static void cursorToFramebuffer(GLFWwindow* window, double& x, double& y)
+{
+	int ww = 0, wh = 0;
+	glfwGetWindowSize(window, &ww, &wh);
+	if (ww <= 0 || wh <= 0) return;
+	x *= (double)WIDTH / (double)ww;
+	y *= (double)HEIGHT / (double)wh;
+}
+
+void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
+{
+	// ---- 菜单里：点在按钮上 = 点按钮；点在空白处按下 = 拖动转场景视角 ----
+	if (gameState == GS_MENU) {
+		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT
+			|| button == GLFW_MOUSE_BUTTON_RIGHT)) {
+			double rx = 0.0, ry = 0.0;
+			glfwGetCursorPos(window, &rx, &ry);
+			double mx = rx, my = ry;
+			cursorToFramebuffer(window, mx, my);
+			if (menuHitAny(mx, my)) {
+				if (button == GLFW_MOUSE_BUTTON_LEFT) menuClick(mx, my);
+				dragging = false;
+			}
+			else {
+				// 空白处：不点按钮，改成按住拖动看场景（菜单背后那间球室可以随便转）
+				dragging = true;
+				lastMouseX = rx;			// 这里存窗口坐标，和 cursor_pos_callback 里的 dx 对齐
+				lastMouseY = ry;
+			}
+			return;
+		}
+		if (action == GLFW_RELEASE) dragging = false;
+		return;
+	}
+
+	if (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT) {
+		dragging = (action == GLFW_PRESS);
+		if (action == GLFW_PRESS) {
+			glfwGetCursorPos(window, &lastMouseX, &lastMouseY);
+		}
+	}
+}
+
+void cursor_pos_callback(GLFWwindow* window, double x, double y)
+{
+	if (!dragging) {
+		lastMouseX = x;
+		lastMouseY = y;
+		return;
+	}
+
+	double dx = x - lastMouseX;
+	double dy = y - lastMouseY;
+	lastMouseX = x;
+	lastMouseY = y;
+
+	if (gameState == GS_PLAYING || gameState == GS_OVER) {
+		// 比赛时相机始终挂在玩家脑后，拖动只改「转头」的角度
+		// camSens 是设置页里的灵敏度倍率（默认 1.0）
+		playYaw -= (float)dx * 0.30f * camSens;
+		playPitch += (float)dy * 0.20f * camSens;
+		if (playYaw > 75.0f) playYaw = 75.0f;
+		if (playYaw < -75.0f) playYaw = -75.0f;
+		if (playPitch > 55.0f) playPitch = 55.0f;
+		if (playPitch < -5.0f) playPitch = -5.0f;
+		return;
+	}
+
+	camera->rotateAngle -= (float)dx * 0.35f * camSens;
+	camera->upAngle += (float)dy * 0.25f * camSens;
+	if (camera->upAngle > 88.0f) camera->upAngle = 88.0f;
+	if (camera->upAngle < -10.0f) camera->upAngle = -10.0f;
+}
+
+void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
+{
+	camera->radius -= (float)yoffset * 0.25f;
+	if (camera->radius < 1.2f) camera->radius = 1.2f;
+	if (camera->radius > 15.0f) camera->radius = 15.0f;
+}
+
+void framebuffer_size_callback(GLFWwindow* window, int width, int height)
+{
+	WIDTH = width;
+	HEIGHT = height;
+	glViewport(0, 0, width, height);
+}
+
+// ---------------------------------------------------------------------------
+// 释放
+// ---------------------------------------------------------------------------
+void cleanData()
+{
+	audioShutdown();					// 先停混音线程，再拆显卡资源
+
+	for (size_t i = 0; i < allNodes.size(); i++) {
+		if (allNodes[i]->gpu != NULL) {
+			glDeleteVertexArrays(1, &allNodes[i]->gpu->vao);
+			glDeleteBuffers(1, &allNodes[i]->gpu->vbo);
+			if (allNodes[i]->gpu->texture != 0) {
+				glDeleteTextures(1, &allNodes[i]->gpu->texture);
+			}
+			delete allNodes[i]->gpu;
+		}
+		delete allNodes[i];
+	}
+	allNodes.clear();
+
+	for (size_t i = 0; i < allMeshes.size(); i++) {
+		delete allMeshes[i];
+	}
+	allMeshes.clear();
+	rootNode = NULL;
+}
+
+// ---------------------------------------------------------------------------
+// 环境自检
+// ---------------------------------------------------------------------------
+void printEnvironmentInfo()
+{
+	const GLubyte* renderer = glGetString(GL_RENDERER);
+	const GLubyte* version = glGetString(GL_VERSION);
+	const GLubyte* glsl = glGetString(GL_SHADING_LANGUAGE_VERSION);
+
+	std::cout << "[自检] OpenGL 渲染器：" << (renderer ? (const char*)renderer : "未知") << std::endl;
+	std::cout << "[自检] OpenGL 版本：" << (version ? (const char*)version : "未知") << std::endl;
+	std::cout << "[自检] GLSL 版本：" << (glsl ? (const char*)glsl : "未知") << std::endl;
+
+	const char* files[] = {
+		"shaders/vshader_win.glsl",
+		"shaders/fshader_win.glsl",
+		"assets/floor.png"
+	};
+	int missing = 0;
+	for (int i = 0; i < (int)(sizeof(files) / sizeof(files[0])); i++) {
+		std::ifstream f(files[i], std::ios::binary);
+		if (!f.good()) {
+			std::cout << "[自检] 缺少资源文件：" << files[i] << std::endl;
+			missing++;
+		}
+	}
+	std::cout << "[自检] 资源文件检查：" << (missing == 0 ? "全部存在" : "有文件缺失") << std::endl;
+
+#ifdef _WIN32
+	std::cout << "[自检] 控制台输出代码页：" << GetConsoleOutputCP() << "（65001 = UTF-8）" << std::endl;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 把工作目录切到 exe 所在目录，保证相对路径资源都能找到
+// ---------------------------------------------------------------------------
+void switchToExeDirectory()
+{
+#ifdef _WIN32
+	char buffer[2048];
+	unsigned int n = GetModuleFileNameA(NULL, buffer, (unsigned int)sizeof(buffer));
+	if (n == 0) {
+		return;
+	}
+	std::string path(buffer, n);
+	size_t pos = path.find_last_of("\\/");
+	if (pos != std::string::npos) {
+		SetCurrentDirectoryA(path.substr(0, pos).c_str());
+	}
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 主函数
+// ---------------------------------------------------------------------------
+int main(int argc, char** argv)
+{
+	// 联机自检参数（--host / --join / --netbot / --netframes）
+	int netAutoArgs = 0;			// 0 无 / 1 主机 / 2 客机
+	std::string netJoinIP;
+	bool netAutoBot = false;
+	bool netAutoRematch = false;	// --rematch：自检里跑一遍「再来一局」的双方同意流程
+	int netDebugShot = -1;			// --rm N：出图用，把重赛浮层强行按在第 N 种状态
+	int netAutoFrames = 0;
+	std::string netShotName = "screenshot.bmp";
+	std::string netSrvAddr;			// --srvhost/--srvjoin：中继服务器地址（host:port）
+	std::string netSrvCode;			// --srvjoin：6 位房间号
+
+#ifdef _WIN32
+	SetConsoleOutputCP(65001);
+	SetConsoleCP(65001);
+	switchToExeDirectory();
+#endif
+
+	for (int i = 1; i < argc; i++) {
+		std::string a = argv[i];
+		if (a == "--auto") autoMode = true;
+		if (a == "--auto-game") { autoMode = true; autoGame = true; }
+		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
+		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
+		if (a == "--shot" && i + 1 < argc) {
+			autoShotType = atoi(argv[i + 1]);
+			if (autoShotType < 0) autoShotType = 0;
+			if (autoShotType > 2) autoShotType = 2;
+		}
+		if (a == "--pose" && i + 1 < argc) {
+			posePreview = atoi(argv[i + 1]);
+			if (posePreview < 0) posePreview = 0;
+			if (posePreview > 2) posePreview = 2;
+			autoMode = true;
+		}
+		if (a == "--walk") { walkPreview = true; autoMode = true; }
+		if (a == "--idle") {					// 出图用：跳过菜单，直接看空闲全景（比分牌、场景细节）
+			menuPage = MP_NONE;
+			gameState = GS_IDLE;
+			autoMode = true;
+		}
+		if (a == "--rounds" && i + 1 < argc) {	// 出图用：把大比分设成 "1:0"，检查牌子下排数字
+			int rp = 0, ra = 0;
+			if (sscanf_s(argv[i + 1], "%d:%d", &rp, &ra) == 2) {
+				// 注意：场景还没建（buildScene 在后面），这里只记下来，
+				// 等第一帧渲染前再写牌子，否则会被 buildScoreboard 里的 0:0 盖掉
+				match.roundsPlayer = rp;
+				match.roundsAI = ra;
+				debugRoundsPending = true;
+			}
+		}
+		if (a == "--reach" && i + 1 < argc) {	// 强制按某个动作显示击球范围（出图用）
+			reachPreview = atoi(argv[i + 1]);
+			if (reachPreview < 0) reachPreview = 0;
+			if (reachPreview > 2) reachPreview = 2;
+			showReach = true;					// 判定框默认隐藏，自检出图要显式打开
+		}
+		if (a == "--rally" && i + 1 < argc) {	// 出图用：把相持回合数按在 N（≥5 才显示，≥10 冒火）
+			debugRally = atoi(argv[i + 1]);
+			if (debugRally < 0) debugRally = -1;
+		}
+		if (a == "--size" && i + 1 < argc) {	// 出图用：指定窗口尺寸，写成 "1920x1080"
+			int w = 0, h = 0;
+			if (sscanf_s(argv[i + 1], "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) {
+				WIDTH = w;
+				HEIGHT = h;
+			}
+		}
+		if (a == "--netwait") {				// 出图用：停在联机页并直接建房间（看「取消房间」按钮）
+			menuPage = MP_NET;
+			autoMode = true;
+			netWaitPreview = true;
+		}
+		if (a == "--netcancel") {			// 出图用：建房间后第 60 帧模拟点「取消房间」
+			menuPage = MP_NET;
+			autoMode = true;
+			netWaitPreview = true;
+			netCancelPreview = true;
+		}
+		if (a == "--help") {				// 出图用：停主菜单并展开「?」操作说明
+			menuPage = MP_MAIN;
+			autoMode = true;
+			helpPreview = true;
+		}
+		if (a == "--menu" && i + 1 < argc) {		// 出图用：0 主页 / 1 难度 / 2 设置 / 3 联机 / 4 外观 / 5 服务器联机
+			int p = atoi(argv[i + 1]);
+			if (p < 0) p = 0;
+			if (p > 5) p = 5;
+			menuPage = (MenuPage)(p + 1);			// MP_NONE=0，所以 +1 对上 MP_MAIN
+			autoMode = true;
+		}
+		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~3
+			aiLevel = atoi(argv[i + 1]);
+			if (aiLevel < 0) aiLevel = 0;
+			if (aiLevel > 3) aiLevel = 3;
+		}
+		if (a == "--ip-type" && i + 1 < argc) {	// 出图用：模拟在联机页输入一串 IP
+			menuTypeIP(argv[i + 1]);
+			autoMode = true;
+		}
+
+		// ---- 联机自检：--host 开房间 / --join IP 加入 ----
+		// 配合 --netbot（双方机器人对打）和 --netframes N（跑够 N 帧退出）做连通与同步验证
+		if (a == "--host") { netAutoArgs = 1; autoMode = false; menuPage = MP_NET; }
+		if (a == "--join" && i + 1 < argc) { netAutoArgs = 2; netJoinIP = argv[i + 1]; autoMode = false; menuPage = MP_NET; }
+		// 服务器联机（中继 + 房间号）自检：--srvhost 地址 / --srvjoin 地址 房间号
+		// 配合 --netbot --netframes N 可以两个进程隔着中继打完整局，验证异地这条路
+		if (a == "--srvhost" && i + 1 < argc) {
+			netAutoArgs = 3;
+			netSrvAddr = argv[i + 1];
+			autoMode = false;
+			menuPage = MP_SERVER;
+			i++;
+		}
+		if (a == "--srvjoin" && i + 2 < argc) {
+			netAutoArgs = 4;
+			netSrvAddr = argv[i + 1];
+			netSrvCode = argv[i + 2];
+			autoMode = false;
+			menuPage = MP_SERVER;
+			i += 2;
+		}
+		if (a == "--netbot") { netAutoBot = true; }
+		if (a == "--netframes" && i + 1 < argc) { netAutoFrames = atoi(argv[i + 1]); }
+		// --rematch：自检专用，跑到一半假装比赛结束，然后主机按「提议再来一局」、
+		// 客机自动点同意，用来验证两边都重开（不这么做要真打满三局才能看到结算画面）
+		if (a == "--rematch") { netAutoRematch = true; }
+		// --rm N：出图用，把「再来一局」浮层强行按在第 N 种状态（1 等对方 / 2 被问 / 3 被拒 / 4 对方走了）
+		if (a == "--rm" && i + 1 < argc) { netDebugShot = atoi(argv[i + 1]); }
+		if (a == "--shotname" && i + 1 < argc) { netShotName = argv[i + 1]; }
+	}
+
+	glfwInit();
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_SAMPLES, 4);
+#ifdef __APPLE__
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
+
+	GLFWwindow* window = glfwCreateWindow(WIDTH, HEIGHT, WINDOW_TITLE, NULL, NULL);
+	if (window == NULL) {
+		std::cout << "[自检] 创建 GLFW 窗口失败" << std::endl;
+		glfwTerminate();
+		return -1;
+	}
+	glfwMakeContextCurrent(window);
+	gWindow = window;
+
+	// ---- 垂直同步（帧率节拍）----
+	// 原来没开垂直同步，实测 300~400 帧/秒还在往上冲：画面会被撕裂成几条，
+	// 帧间隔也在 1.4 ms ~ 7.6 ms 之间乱跳（p50 1.4 / p95 5.1），看着就是"发卡"。
+	// 默认开自适应垂直同步（掉帧时才撕裂，平时锁在刷新率），F2 可以随时关掉。
+	applyFpsMode();
+	// 自检模式要的是"尽快跑完 N 帧"，限速会把 3000 帧拖成 50 秒，所以自检一律放开
+	if (autoMode) {
+		vsyncOn = false;
+		applyVsync(false);
+	}
+	std::cout << (vsyncOn ? "[自检] 帧率：跟随显示器（垂直同步）" : "[自检] 帧率：已关闭垂直同步") << std::endl;
+	glfwSetKeyCallback(window, key_callback);
+	glfwSetMouseButtonCallback(window, mouse_button_callback);
+	glfwSetCursorPosCallback(window, cursor_pos_callback);
+	glfwSetScrollCallback(window, scroll_callback);
+	glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
+
+	if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
+		std::cout << "[自检] GLAD 初始化失败" << std::endl;
+		return -1;
+	}
+
+	printEnvironmentInfo();
+
+	// 自由浏览相机初始参数
+	camera->radius = 7.0f;
+	camera->rotateAngle = 22.0f;
+	camera->upAngle = 17.0f;
+	camera->near = 0.05f;
+	camera->far = 100.0f;
+
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_MULTISAMPLE);
+
+	init();
+
+	GLenum err = glGetError();
+	if (err != GL_NO_ERROR) {
+		std::cout << "[自检] 初始化后存在 OpenGL 错误：" << err << std::endl;
+	}
+	else {
+		std::cout << "[自检] 场景与着色器初始化完成，无 OpenGL 错误" << std::endl;
+	}
+
+	printHelp();
+
+	// 出图用：--netwait 先开一个房间，这样联机页会停在「等待对手」并显示「取消房间」
+	if (netWaitPreview) netBeginHost();
+	if (helpPreview) menuShowHelp();		// 放在 init 之后，免得被菜单初始化覆盖掉
+
+	// 动作预览：只摆姿势不跑玩法，方便截图检查
+	if (posePreview >= 0 || walkPreview) {
+		camera->radius = 2.8f;
+		camera->rotateAngle = 78.0f;
+		camera->upAngle = 8.0f;
+		viewTarget = playerState.pos + glm::vec3(0.0f, 0.85f, 0.0f);
+	}
+	if (posePreview >= 0) {
+		float u = 0.12f;
+		const ArmPose& b = SWING_KEYS[posePreview][1];
+		const ArmPose& c = SWING_KEYS[posePreview][2];
+		poseArm(playerRig,
+			b.shoulder + (c.shoulder - b.shoulder) * u,
+			b.elbow + (c.elbow - b.elbow) * u,
+			b.wrist + (c.wrist - b.wrist) * u,
+			b.shoulderZ + (c.shoulderZ - b.shoulderZ) * u);
+	}
+	if (walkPreview) {
+		camera->radius = 4.4f;
+		camera->rotateAngle = 40.0f;
+		camera->upAngle = 10.0f;
+		viewTarget = playerState.pos + glm::vec3(0.0f, 0.55f, 0.0f);
+		playerRig.walkPhase = 3.14159265f * 0.5f;
+		playerRig.walkLateral = 1.0f;
+		poseLegs(playerRig, 1.0f, 1.0f);
+	}
+
+	// 自检模式：自动开局，跑够帧数后截图退出
+	float autoServeDelay = 0.6f;
+	int autoPlayerHits = 0;			// 自检统计：玩家成功挥拍次数
+	bool frameDbg = (getenv("FRAME_DBG") != NULL);	// 临时：帧时采样开关
+	if (autoGame) {
+		matchStart();
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 400;
+	}
+
+	lastFrameTime = glfwGetTime();
+
+	// ---- 联机自检：命令行直接建/加房间，连上就自动开局 ----
+	if (netAutoArgs == 1) netBeginHost();
+	if (netAutoArgs == 2) netBeginJoin(netJoinIP.c_str());
+	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str());
+	if (netAutoArgs == 4) netBeginServerJoin(netSrvAddr.c_str(), netSrvCode.c_str());
+	if (netAutoBot) {
+		netSetBot(true);
+		if (netAutoFrames > 0) netSetAutoExitFrames(netAutoFrames);
+	}
+	if (netAutoRematch) netSetRematchBot(true);
+	if (netDebugShot > 0) {
+		// 只有「等对方」那种状态有等待条，其它的计时器给 0（给大了会被当成已经过期）
+		netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
+	}
+
+	while (!glfwWindowShouldClose(window))
+	{
+		double dbgT0 = glfwGetTime();
+		double now = glfwGetTime();
+		float dt = (float)(now - lastFrameTime);
+		lastFrameTime = now;
+		if (dt > 0.05f) dt = 0.05f;
+		if (autoMode) dt = 1.0f / 60.0f;
+
+		// ---- 联机：菜单里也要轮询（握手、收开局通知都靠它）----
+		netPoll(dt);
+
+		// ---- 联机里对方退出了：立刻收拾干净回主菜单，别让人对着一个不再更新的画面 ----
+		// （收到 BYE 才知道；等待重赛时对面直接关窗就是这条路径）
+		if (netTakePeerGone()) {
+			netShutdown();
+			menuOpen();
+			menuShowNotice("m_rm_back", 4.5f);
+			std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
+		}
+
+		// 自检：连上之后自动开局（不用手动按 Enter）
+		if (netAutoBot && netReady() && !netInMatch()) {
+			netRequestStart();
+		}
+
+		// ---- 菜单：更新悬浮位置、提示条倒计时 ----
+		if (gameState == GS_MENU) {
+			double mx = 0.0, my = 0.0;
+			glfwGetCursorPos(window, &mx, &my);
+			cursorToFramebuffer(window, mx, my);
+			menuUpdate(dt, mx, my);
+		}
+
+		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----
+			// （matchUpdate 内部也会检查状态，这里显式跳过更清楚）
+
+		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
+		if (autoGame && gameState == GS_PLAYING) {
+			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
+				autoServeDelay -= dt;
+				if (autoServeDelay <= 0.0f) { playerServe(1); autoServeDelay = 0.6f; }
+			}
+			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
+			if (ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+				&& playerState.swing <= 0.0f) {
+				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
+				if (ballInReach(0, ball.pos, act)) {
+
+					playerSwing(act, 1);
+					autoPlayerHits++;
+				}
+			}
+
+			// 自检专用：让玩家按正常速度横向走到球的位置附近，模拟真人站位
+			// （自动模式下没人按键，不这样跑就没法验证「拍面附近才接得住」）
+			if (ball.active && ball.lastHitter == 1) {
+				float step = PLAYER_SPEED * dt;
+				float dx = ball.pos.x - playerState.pos.x;
+				if (dx > step) dx = step;
+				if (dx < -step) dx = -step;
+				playerState.pos.x += dx;
+
+				// 前后也跟一下：让拍面大致停在球的 z 上（拍面在身前约 0.42 米）
+				float dz = (ball.pos.z + 0.42f) - playerState.pos.z;
+				if (dz > step) dz = step;
+				if (dz < -step) dz = -step;
+				playerState.pos.z += dz;
+				if (playerState.pos.z < 0.95f) playerState.pos.z = 0.95f;	// 与 Match.cpp 的 PLAYER_Z_MIN 一致
+				if (playerState.pos.z > 2.90f) playerState.pos.z = 2.90f;	// 与 Match.cpp 的 PLAYER_Z_MAX 一致
+				// ★自检模式直接改坐标，必须自己补一次球桌碰撞，
+				//   否则球一靠近球网，这里就把人挪到球台里面去了
+				playerState.pos = resolveTableCollision(playerState.pos);
+			}
+		}
+
+
+		// ---- 自检：定时打印球与比赛状态，便于确认玩法真的在跑 ----
+
+		if (autoGame && frameCount > 0 && (frameCount % 60) == 0) {
+			std::cout << "[自检] 帧 " << frameCount
+				<< " 球(激活=" << ball.active << " 持球=" << ball.held
+				<< ") 位置=(" << ball.pos.x << "," << ball.pos.y << "," << ball.pos.z << ")"
+				<< " 玩家x=" << playerState.pos.x << " 玩家z=" << playerState.pos.z
+				<< " AIx=" << aiState.pos.x << " AIz=" << aiState.pos.z << " 停顿=" << match.pointPause
+				<< " 比分=" << match.scorePlayer << ":" << match.scoreAI
+				<< " 第" << match.roundNo << "局 大局=" << match.roundsPlayer << ":" << match.roundsAI
+				<< " 相持=" << match.rally << " 发球分=" << (match.servePoint ? 1 : 0) << std::endl;
+		}
+
+		if (debugRoundsPending) {		// --rounds：场景建好了，把大比分写到牌子上
+			debugRoundsPending = false;
+			setRoundDisplay(match.roundsPlayer, match.roundsAI);
+		}
+
+		if (netInMatch()) {
+			netStep(dt);			// 联机：主机推进物理并发快照 / 客机发按键收快照
+		}
+		else if (posePreview < 0 && !walkPreview) {
+			matchUpdate(dt);
+		}
+
+		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
+		if (debugRally >= 0) match.rally = debugRally;
+
+		// 出图用：--netcancel 跑到第 60 帧就模拟一次「取消房间」
+		if (netCancelPreview && frameCount == 60) {
+			netShutdown();
+			netCancelPreview = false;
+			std::cout << "[自检] 已模拟点「取消房间」，状态码=" << netStatusCode() << std::endl;
+		}
+
+		// 出图用：--rm N 时每帧都重新按一下（否则「被拒绝」那种 3 秒就自动消失了，截不到）
+		if (netDebugShot > 0) {
+			netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
+		}
+
+		display();
+		glfwSwapBuffers(window);
+		glfwPollEvents();
+
+		// ---- 帧率限制器（设置里选了 60/120/144 时才生效）----
+		// 先睡掉大部分空余时间（粗睡，不占 CPU），最后几百微秒自旋补齐，
+		// 这样既不会忙等烧 CPU，也不会因为 Sleep 精度不够而抖。
+		{
+			float targetFps = autoMode ? 0.0f : fpsTargetFps();
+			if (targetFps > 0.0f) {
+				double budget = 1.0 / (double)targetFps;
+				double used = glfwGetTime() - dbgT0;
+				double left = budget - used;
+				if (left > 0.0) {
+					if (left > 0.0015) {				// 还剩 1.5 ms 以上：先粗睡
+						Sleep((DWORD)((left - 0.0012) * 1000.0));
+					}
+					while (glfwGetTime() - dbgT0 < budget) { /* 自旋补齐 */ }
+				}
+			}
+		}
+
+		// ---- 性能探针：设了环境变量 FRAME_DBG=1 才会生效，每 600 帧打一次帧时分位数 ----
+		// 平时完全不影响游戏（一次 push_back），想量化"顺不顺"时用它看 p50/p95/p99。
+		if (frameDbg) {
+			static std::vector<float> fms;
+			fms.push_back((float)((glfwGetTime() - dbgT0) * 1000.0));
+			if (fms.size() >= 600) {
+				std::vector<float> s = fms;
+				std::sort(s.begin(), s.end());
+				float sum = 0.0f;
+				for (size_t i = 0; i < s.size(); i++) sum += s[i];
+				std::cout << "[帧时] 平均 " << (sum / s.size()) << " ms  p50 " << s[s.size() / 2]
+					<< "  p95 " << s[s.size() * 95 / 100] << "  p99 " << s[s.size() * 99 / 100]
+					<< "  最大 " << s.back() << " ms" << std::endl;
+				fms.clear();
+			}
+		}
+
+		// ---- 联机自检跑完了就退出（顺便存一张图，方便对照两端的画面）----
+		if (netShouldQuit()) {
+			int fbW = WIDTH, fbH = HEIGHT;
+			glfwGetFramebufferSize(window, &fbW, &fbH);
+			saveScreenshotBMP(netShotName.c_str(), fbW, fbH);
+			glfwSetWindowShouldClose(window, GL_TRUE);
+		}
+
+		if (autoMode) {
+			frameCount++;
+			if (frameCount >= AUTO_MODE_FRAMES) {
+				int fbWidth = WIDTH, fbHeight = HEIGHT;
+				glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
+				saveScreenshotBMP(netShotName.c_str(), fbWidth, fbHeight);
+				std::cout << "[自检] 共渲染 " << frameCount << " 帧，程序正常结束" << std::endl;
+				std::cout << "[自检] 撞网次数：" << netHits << std::endl;
+				if (autoGame) std::cout << "[自检] 玩家成功挥拍次数：" << autoPlayerHits << std::endl;
+				if (gameState == GS_PLAYING || gameState == GS_OVER) std::cout << "[自检] AI 成功回球次数：" << aiHitCount << std::endl;
+				if (gameState == GS_PLAYING || gameState == GS_OVER) {
+					std::cout << "[自检] 比赛模式比分：玩家 " << match.scorePlayer
+						<< " : " << match.scoreAI << " AI" << std::endl;
+				}
+				glfwSetWindowShouldClose(window, GL_TRUE);
+			}
+		}
+	}
+
+	// 联机：退出前先跟对面打个招呼，它会立刻显示「对方已离开」并回主菜单，
+	// 不用干等 4 秒的心跳超时（心跳只是进程被强杀时的兜底）
+	netShutdown();
+
+	cleanData();
+	glfwTerminate();
+	return 0;
+}

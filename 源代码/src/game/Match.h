@@ -1,0 +1,177 @@
+#pragma once
+// ===========================================================================
+// game/Match.h —— 比赛：规则 + 玩家/AI 控制 + 击球解算
+//
+// 这个模块是「玩法大脑」：它不认识 OpenGL，也不认识网格，
+// 只通过下面三样东西和世界打交道：
+//   PersonRig（world/Person.h）  —— 摆姿势、取拍面世界坐标
+//   Ball（game/Ball.h）          —— 读球的位置速度、给它新速度
+//   setScoreDisplay()（world/Scoreboard.h） —— 把比分写到牌子上
+//
+// 对外接口：
+//   matchStart()      开局 / 重开
+//   matchUpdate()     每帧推进（发球、移动、自动接球、判分、回合间隔）
+//   playerServe()     玩家按 R/F/V 发球（指定落点区域）
+//   tryHitAt()        ★核心：让某个小人去击打指定位置的球
+// ===========================================================================
+
+#include "Angel.h"
+#include <glm/glm.hpp>
+#include "Ball.h"
+#include "../world/Person.h"
+
+extern const int WIN_SCORE;			// 11 分制
+extern const float ROUND_PAUSE;		// 每分之间停 2 秒
+extern const float ROUND_END_PAUSE;	// 一局打完停 10 秒
+extern const float SERVE_TIME;		// 发球时限（秒）：超时不发球就判这一分输
+
+// ---- 比分与发球权 ----
+struct MatchState
+{
+	int scorePlayer = 0;
+	int scoreAI = 0;
+	int serveSide = 0;			// 0 = 玩家发球，1 = AI 发球
+	int firstServer = 0;		// 本局第一个发球的人
+	float pointPause = 0.0f;	// 得分后的停顿倒计时
+	int lastPointWinner = -1;	// 上一分谁得的（0 玩家 / 1 AI / -1 还没打）
+	bool over = false;
+
+	// ---- 大比分（局分）：11 分一局，赢下 (matchBestOf+1)/2 局拿下整场 ----
+	int roundsPlayer = 0;		// 玩家已经赢了几局
+	int roundsAI = 0;			// AI 已经赢了几局
+	int roundNo = 1;			// 现在是第几局（从 1 开始）
+	bool roundEnded = false;	// 这一局刚打完，正在局间 2 秒停顿里（还没开下一局）
+	int roundWinner = -1;		// 刚打完这局谁赢的（0 玩家 / 1 AI / -1 没结束）
+
+	// ---- 相持（一来一回算 1 个回合）----
+	int rally = 0;				// 回合数；≥ 5 才在屏幕左侧显示
+	int rallyCross = 0;			// 本分球过网的次数（发球那次不算），2 次过网 = 1 回合
+	bool rallyOppHit = false;	// 本分对手有没有碰到过球（判「发球得分」用）
+	float rallyPopT = 0.0f;		// 数字弹跳动画剩余时间（每次 +1 重新弹一下）
+	int pointServer = 0;		// 这一分是谁发的球（判「发球得分」用）
+	bool servePoint = false;	// 这一分是发球方发球、对手一拍没碰到就拿下的（发球得分）
+
+	// ---- 发球时限 ----
+	// 球在发球方手里（ball.held）时倒数；倒数到 0 说明他没发球，
+	// 这一分直接判给对面（发球超时）。HUD 用它画那条递减的进度条。
+	float serveClock = 0.0f;	// 还剩几秒必须发出去
+	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
+};
+extern MatchState match;
+
+// 一整场要赢几局（= (matchBestOf + 1) / 2）
+int matchRoundsToWin();
+
+// ---- 一名选手的运行时状态 ----
+struct PlayerState
+{
+	glm::vec3 pos = glm::vec3(0.0f);	// 脚底位置
+	float swing = 0.0f;					// 挥拍剩余时间（>0 表示正在挥）
+	int swingType = 1;					// 当前挥拍用的动作（0 高球 / 1 正常 / 2 扣杀）
+	bool hitPending = false;			// 已经起挥拍，等挥到击球点再给球速度
+	int pendingAction = 1;
+	int pendingZone = 1;
+	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
+	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
+	float slideFrom = 0.0f;				// 自动够球：起始 x
+	float slideTo = 0.0f;				// 自动够球：目标 x
+	float slideFromZ = 0.0f;			// 自动够球：起始 z（够身前/身后的球用）
+	float slideToZ = 0.0f;				// 自动够球：目标 z
+	float slideT = 0.0f;				// 自动够球：已经滑了多久
+	float slideTime = 0.0f;
+	glm::vec3 contactPoint = glm::vec3(0.0f);	// 这一拍预推出来的「球会被打到」的位置
+	bool contactValid = false;			// 上面这个点有效（球在附近起挥拍才会置 true）
+	float bodyBaseX = 0.0f;				// 起挥拍时的站位 x（够不着时挪身体的上限从这里算）
+	float bodyBaseZ = 0.0f;				// 起挥拍时的站位 z
+	float chaseUsed = 0.0f;				// 这一拍为了够球，身体已经挪了多少米
+	float contactT = 0.0f;				// 这一拍预计在挥拍的第几秒真正碰到球
+	bool aiTried = false;				// AI 这一拍是否已经尝试过
+	float serveTimer = 0.0f;			// AI 发球前的等待
+
+	// ---- 局间休息：走去长椅坐下（一局结束的那 10 秒）----
+	float sit = 0.0f;					// 0 = 站着，1 = 坐好（中间是坐下/起身的过程）
+	glm::vec3 seatFrom = glm::vec3(0.0f);	// 走向椅子时的出发位置
+	float seatYaw0 = 0.0f;				// 出发时的朝向（度）
+	bool seatInit = false;				// 这一局的休息动画是否已经初始化过
+
+	// ---- AI 跑位（预判球路，前后左右都动）----
+	glm::vec3 aiAim = glm::vec3(0.0f);	// 预判出来的接球站位（脚下位置）
+	bool aiAimValid = false;			// 上面这个站位有效（球正朝我飞过来）
+	float aiAimTimer = 0.0f;			// 隔多久重算一次预判（0.25 秒）
+	float aiReact = 0.0f;				// 反应延迟倒计时（这段时间不跑位）
+	float aiErrX = 0.0f;				// 这一拍预判在左右方向上的误差（按难度给）
+	float aiErrZ = 0.0f;				// 这一拍预判在前后方向上的误差
+};
+extern PlayerState playerState;
+extern PlayerState aiState;
+extern PersonRig playerRig;
+extern PersonRig aiRig;
+
+// 场景常数（其他模块也要用）
+extern const float TABLE_LENGTH;
+extern const float TABLE_WIDTH;
+extern const float TABLE_HEIGHT;
+extern const float TABLE_THICK;
+extern const float NET_HEIGHT;
+extern const float PERSON_RADIUS;
+extern const float PLAYER_SPEED;
+
+// ---- 生命周期 ----
+void matchInitPositions();			// 建场景时把两个人放到起始站位
+void matchStart();					// 开一局（Enter）
+void matchUpdate(float dt);			// 每帧推进
+void matchResetBall();				// 把球交到当前发球方手里
+
+// ---- 玩家操作 ----
+void playerServe(int zone);					// R/F/V：发球到左/中/右
+bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
+
+// ---- 任意一方操作（联机用：1 号位也要能由人控制）----
+// 注意：这几个函数只「吃输入」，不知道输入是从键盘来的还是从网络来的
+void sideServe(int side, int zone);				// side 0 近端 / 1 远端
+bool sideSwing(int side, int action, int zone);
+
+// ---- 联机模式：两人都由人控制，AI 不参与；移动来自「这一 tick 的输入帧」----
+// 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机）
+void matchSetNetMode(bool on, int localSide);
+bool matchIsNetMode();
+// 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
+void matchSetTickInput(int side, int mx, int mz);
+
+// ---- 客机专用：只推进动画，不跑玩法 ----
+// 参数：dt —— float，本帧时间
+// 说明：联机 A 方案里客机不跑物理，但两个小人的挥拍、走路动画得继续演，
+//       否则画面会僵住。位置与球位由网络快照写好，这里只负责「演出」。
+void matchVisualTick(float dt);
+
+// ---- ★核心接口（第 11 条需求）----
+// 让 side 这一方的小人去击打 ballPosition 这个位置的球。
+//   side        —— 0 = 玩家小人，1 = AI 小人
+//   ballPosition—— 球当前的世界坐标
+//   action      —— 0 高球 / 1 正常 / 2 扣杀
+//   zone        —— 0 左 / 1 中 / 2 右（回球想落在对面哪一块）
+// 返回 true 表示「够得着、规则允许、已经开始挥拍」，false 表示这一拍打不到。
+bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone);
+
+// 球拍/手能覆盖的范围（判定用）
+extern const float REACH_RADIUS;		// 拍心到球心的最大距离（正常击球）
+bool ballInReach(int side, const glm::vec3& ballPosition, int action = 1, float grow = 1.0f);
+
+// 不同动作的有效范围盒子：盒心相对拍面的偏移 / 三向半边长（扣杀上抬、放高球下沉）
+glm::vec3 reachCenterOffset(int action);
+glm::vec3 reachHalfExtents(int action, bool isPlayer);
+glm::vec3 reachBoxCenter(int side, int action);		// 判定盒盒心（判定与显示共用）
+
+// 用于发球时把球托在手上
+glm::vec3 handWorldPos(int side);
+
+// 圆 vs 球桌（俯视）：把人从球桌里推出来，禁止穿桌
+// 参数：p —— glm::vec3，想去的脚底位置（y 原样保留）
+// 返回：glm::vec3，修正后不会穿进球桌的位置（幂等：没穿就原样返回）
+glm::vec3 resolveTableCollision(const glm::vec3& p);
+
+// 相机：开局后贴到玩家后脑勺后面
+void updatePlayCamera();
+
+// AI 这一局到目前为止成功回球的次数（自检日志用，纯统计，不参与玩法）
+extern int aiHitCount;

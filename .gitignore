@@ -1,0 +1,32 @@
+# ---- 编译产物（cmake --build 会重新生成）----
+build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# ---- 打包产物（打包.ps1 生成）----
+乒乓对决/
+乒乓对决.zip
+可执行文件/
+*.zip
+
+# ---- 作业/调试素材（不属于项目本身）----
+交付截图/
+素材音效_原始/
+试听音效/
+tests/out/
+*.bmp
+*.log
+
+# ---- Python ----
+__pycache__/
+*.pyc
+
+# ---- 编辑器 / 系统 ----
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

@@ -1,0 +1,1785 @@
+// ===========================================================================
+// ui/Menu.cpp —— 主菜单（单机 / 联机 / 设置）
+//
+// 画法：全部用 ui/Hud.cpp 提供的 2D 原语
+//   1) hudDrawRect()  画暗色遮罩、面板底、按钮底（普通 alpha 混合）
+//   2) drawHudImage() 贴预渲染的中文文字（加色混合，黑底透明）
+// 交互：每一帧先算一遍按钮矩形（layout()），画和点用同一份矩形，
+//       所以窗口大小变了也不会点错位置。
+// ===========================================================================
+#include "Angel.h"
+#include "Menu.h"
+#include "Hud.h"
+#include "../core/Globals.h"
+#include "../game/Match.h"
+#include "../game/Appearance.h"
+#include "../audio/Audio.h"
+#include "../net/NetGame.h"
+
+#include <string>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+// ---------------------------------------------------------------------------
+// 菜单状态
+// ---------------------------------------------------------------------------
+MenuPage menuPage = MP_MAIN;		// 一启动就是主菜单（gameState 初值也是 GS_MENU）
+
+// ---------------------------------------------------------------------------
+// 虚拟画布：整个菜单按「640 高」设计（跟 HUD 的基准一致），画的时候投影再缩放到
+// 真实窗口。这样 1080 全屏下按钮、字号、键盘示意图一起变大，小窗口里也不会挤成一团。
+// 鼠标坐标进来时也要按同一个比例换算，不然点击位置会整体偏。
+// ---------------------------------------------------------------------------
+static float menuVW()
+{
+	float H = (float)HEIGHT;
+	if (H < 1.0f) return 1000.0f;
+	float vw = 640.0f * (float)WIDTH / H;
+	if (vw < 640.0f) vw = 640.0f;		// 太窄的窗口别把面板挤扁
+	return vw;
+}
+static const float MENU_VH = 640.0f;
+// 真实帧缓冲像素 → 虚拟画布像素
+static double vx(double x) { return (HEIGHT > 0) ? x * (double)MENU_VH / (double)HEIGHT : x; }
+static double hoverX = -1.0;			// 鼠标位置（悬浮高亮用）
+static double hoverY = -1.0;
+static float toastTimer = 0.0f;			// 底部提示条剩余时间
+static const char* toastTex = "m_toast";	// 提示条显示哪张文字贴图（联机异常时会被换掉）
+
+// 一个矩形（按钮 / 行）
+struct Rect
+{
+	float x, y, w, h;
+	bool has(double px, double py) const
+	{
+		return px >= x && px <= x + w && py >= y && py <= y + h;
+	}
+};
+
+// 布局结果（每帧算一次）
+static Rect panelRect;
+static Rect mainBtn[4];			// 单机 / 联机 / 设置 / 外观
+static Rect diffBtn[5];			// 入门 / 简单 / 普通 / 困难 / 返回
+static Rect setBtn[11];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制
+static Rect netBtn[4];			// 建立房间 / 加入房间 / IP 输入框 / 返回
+static Rect netSrvBtn;			// 联机页里「服务器联机」的入口
+static Rect srvBtn[5];			// 服务器页：地址框 / 房间号框 / 创建 / 进入 / 返回
+static Rect lookBtn[8];			// 8 个表情头像
+static Rect ballSw[6];			// 球色色块
+static Rect trailSw[6];			// 拖尾色色块
+static Rect lookBack;			// 外观页的返回
+static Rect helpBtn;			// 右上角「?」操作说明按钮
+
+// 左上角「我的头像」：头像 + 一颗球从脸前滚过去（球色 / 拖尾色都用玩家自己选的）
+static const float BADGE_X = 22.0f;
+static const float BADGE_Y = 18.0f;
+static const float BADGE_S = 84.0f;
+
+// 操作说明面板（点「?」展开，Esc 或再点一下收起来）
+static bool helpOpen = false;
+
+// 联机页的 IP 输入（点一下输入框就能改，Esc 返回）
+// 编辑规则：点进输入框之后的第一笔输入会整体替换旧地址（不用先按一堆 Backspace）
+//           之后 Backspace 逐位删、Delete 一键清空、主键盘和小键盘的数字都认
+static char netIP[32] = "127.0.0.1";
+static bool netIPFocus = false;		// true = 输入框在编辑态（边框高亮、光标闪烁）
+static bool netIPFresh = false;		// true = 下一笔输入整体替换（刚点进框 / 刚敲第一个键）
+static bool netIPBad = false;		// true = 地址格式不对（状态行显示红字）
+static float netCursorT = 0.0f;		// 光标闪烁计时（秒）
+
+// 本机地址缓存（联机页显示用）：每 2 秒刷一次，别每帧都去解析主机名
+static char netMyIP[4][32];
+static int  netMyIPCount = 0;
+static float netMyIPTimer = 10.0f;	// 初值给大一点，进页面第一帧就取一次
+
+// ---- 服务器联机页的输入（地址 + 房间号）----
+// 地址形如 "2.tcp.ap.ngrok.io:34567"：要能打字母、数字、'.'、':'、'-'，
+// 所以单独写一套字形贴图（s_d0.. / s_a..z / s_dot..），不走 HUD 的数字贴图。
+// 默认填本机地址，方便先在本机开 relay_server.py 自测。
+static char srvAddr[64] = "";			// 服务器地址，第一次用是空的（默认填 127.0.0.1 会误导别人以为能直接连）
+static char srvCode[8] = "";			// 6 位房间号（大写字母 + 数字）
+static int  srvFocus = 0;				// 0 = 地址框，1 = 房间号框（进页面默认落在地址框）
+static bool srvFresh[2] = { false, false };	// true = 下一笔输入整体替换旧内容
+static bool srvCodeBad = false;			// true = 房间号不是 6 位
+static float srvCursorT = 0.0f;			// 光标闪烁计时
+
+// ---------------------------------------------------------------------------
+// 算布局：所有按钮的位置都从当前窗口尺寸推出来，窗口缩放后照常能点
+// ---------------------------------------------------------------------------
+static void layout()
+{
+	float W = menuVW();
+	float H = MENU_VH;
+	float cx = W * 0.5f;
+
+	// 面板
+	// 「小一点、透明一点」：原来 0.62W × 0.74H、不透明度 0.92，整块把球台盖死了。
+	// 现在收到 0.46W × 0.60H、不透明度 0.55，后面的场地（球桌、两个人）能透出来。
+	float pw = W * 0.44f;
+	if (pw > 460.0f) pw = 460.0f;
+	if (pw < 360.0f) pw = 360.0f;
+	float ph = H * 0.74f;
+	if (ph > 470.0f) ph = 470.0f;
+	if (menuPage == MP_MAIN) {					// 主菜单就四个按钮，面板矮一点，别挡住球台
+		ph = H * 0.60f;
+		if (ph > 400.0f) ph = 400.0f;
+	}
+	if (menuPage == MP_SERVER) {				// 服务器页多两行输入框，面板要高一点
+		ph = H * 0.875f;
+		if (ph > 560.0f) ph = 560.0f;
+	}
+	panelRect.x = cx - pw * 0.5f;
+	panelRect.y = H * 0.5f - ph * 0.5f;
+	panelRect.w = pw;
+	panelRect.h = ph;
+
+	// 主菜单四个按钮
+	float bw = pw * 0.52f;
+	float bh = 48.0f;
+	float gap = 10.0f;
+	float by = panelRect.y + ph * 0.30f;
+	for (int i = 0; i < 4; i++) {
+		mainBtn[i].x = cx - bw * 0.5f;
+		mainBtn[i].y = by + i * (bh + gap);
+		mainBtn[i].w = bw;
+		mainBtn[i].h = bh;
+	}
+
+	// 难度四个按钮 + 返回
+	bh = 50.0f;
+	gap = 10.0f;
+	by = panelRect.y + ph * 0.26f;
+	for (int i = 0; i < 5; i++) {
+		diffBtn[i].x = cx - bw * 0.5f;
+		diffBtn[i].y = by + i * (bh + gap);
+		diffBtn[i].w = bw;
+		diffBtn[i].h = (i == 4) ? 42.0f : bh;
+	}
+
+	// 设置页：六行 + 返回（多了「赛制」，行距收到 50，起点上提到 0.22）
+	float rowH = 44.0f;
+	float rowY = panelRect.y + ph * 0.22f;
+	float stepY = 50.0f;
+	float rightX = panelRect.x + pw - 40.0f;
+	float smallW = 46.0f;
+
+	for (int i = 0; i < 2; i++) {				// 音量 / 灵敏度两行
+		float y = rowY + i * stepY - rowH * 0.5f;
+		setBtn[i * 2 + 0].x = rightX - 250.0f;
+		setBtn[i * 2 + 0].y = y;
+		setBtn[i * 2 + 0].w = smallW;
+		setBtn[i * 2 + 0].h = rowH;
+
+		setBtn[i * 2 + 1].x = rightX - smallW;
+		setBtn[i * 2 + 1].y = y;
+		setBtn[i * 2 + 1].w = smallW;
+		setBtn[i * 2 + 1].h = rowH;
+	}
+
+	// 显示：切换窗口/全屏
+	setBtn[4].x = rightX - 170.0f;
+	setBtn[4].y = rowY + 2.0f * stepY - rowH * 0.5f;
+	setBtn[4].w = 170.0f;
+	setBtn[4].h = rowH;
+
+	// 分辨率
+	setBtn[5].x = rightX - 170.0f;
+	setBtn[5].y = rowY + 3.0f * stepY - rowH * 0.5f;
+	setBtn[5].w = 170.0f;
+	setBtn[5].h = rowH;
+
+	// 帧率上限：－ 数值 ＋
+	{
+		float y = rowY + 4.0f * stepY - rowH * 0.5f;
+		setBtn[6].x = rightX - 250.0f;
+		setBtn[6].y = y;
+		setBtn[6].w = smallW;
+		setBtn[6].h = rowH;
+
+		setBtn[7].x = rightX - smallW;
+		setBtn[7].y = y;
+		setBtn[7].w = smallW;
+		setBtn[7].h = rowH;
+
+		// 数值本身也是一块可点的区域（点一下就直接切下一档）
+		setBtn[9].x = setBtn[6].x + smallW;
+		setBtn[9].y = y;
+		setBtn[9].w = (setBtn[7].x - setBtn[6].x - smallW);
+		setBtn[9].h = rowH;
+	}
+
+	// 赛制：整块按钮，点一下在 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜之间循环
+	setBtn[10].x = rightX - 170.0f;
+	setBtn[10].y = rowY + 5.0f * stepY - rowH * 0.5f;
+	setBtn[10].w = 170.0f;
+	setBtn[10].h = rowH;
+
+	// 返回
+	setBtn[8].x = cx - 90.0f;
+	setBtn[8].y = panelRect.y + ph - 72.0f;
+	setBtn[8].w = 180.0f;
+	setBtn[8].h = 46.0f;
+
+	// ---- 联机页：建立房间 / 加入房间 / IP 输入框 / 返回 ----
+	{
+		float bw = 200.0f;
+		float by = panelRect.y + 110.0f;
+		netBtn[0].x = cx - bw - 8.0f; netBtn[0].y = by; netBtn[0].w = bw; netBtn[0].h = 50.0f;
+		netBtn[1].x = cx + 8.0f;      netBtn[1].y = by; netBtn[1].w = bw; netBtn[1].h = 50.0f;
+
+		netBtn[2].x = panelRect.x + 40.0f;
+		netBtn[2].y = by + 90.0f;
+		netBtn[2].w = pw - 80.0f;
+		netBtn[2].h = 50.0f;
+
+		// 跨网/异地走服务器中继：单独一个窄条按钮，放在返回上面
+		netSrvBtn.x = cx - 150.0f;
+		netSrvBtn.y = panelRect.y + ph - 120.0f;
+		netSrvBtn.w = 300.0f;
+		netSrvBtn.h = 38.0f;
+
+		netBtn[3].x = cx - 90.0f;
+		netBtn[3].y = panelRect.y + ph - 72.0f;
+		netBtn[3].w = 180.0f;
+		netBtn[3].h = 46.0f;
+	}
+
+	// ---- 服务器联机页：地址框 / 房间号框 / 创建 / 进入 / 返回 ----
+	{
+		srvBtn[0].x = panelRect.x + 40.0f;
+		srvBtn[0].y = panelRect.y + 120.0f;
+		srvBtn[0].w = pw - 56.0f;		// 地址框做宽一点，长域名少缩字
+		srvBtn[0].h = 46.0f;
+
+		srvBtn[1].x = cx - 110.0f;
+		srvBtn[1].y = panelRect.y + 206.0f;
+		srvBtn[1].w = 220.0f;
+		srvBtn[1].h = 46.0f;
+
+		float by = panelRect.y + 280.0f;
+		srvBtn[2].x = cx - 206.0f; srvBtn[2].y = by; srvBtn[2].w = 200.0f; srvBtn[2].h = 46.0f;
+		srvBtn[3].x = cx + 6.0f;   srvBtn[3].y = by; srvBtn[3].w = 200.0f; srvBtn[3].h = 46.0f;
+
+		srvBtn[4].x = cx - 90.0f;
+		srvBtn[4].y = panelRect.y + ph - 68.0f;
+		srvBtn[4].w = 180.0f;
+		srvBtn[4].h = 44.0f;
+	}
+
+	// 右上角「?」：所有菜单页都在同一个位置，顺手就能点到
+	{
+		float s = (H < 700.0f) ? 44.0f : 56.0f;
+		helpBtn.w = s;
+		helpBtn.h = s;
+		helpBtn.x = W - s - 24.0f;
+		helpBtn.y = 20.0f;
+	}
+
+	// ---- 外观页：4×2 头像 + 两排色块 + 返回 ----
+	{
+		float cell = 58.0f;
+		float cgap = 9.0f;
+		float gw = 4.0f * cell + 3.0f * cgap;
+		float gx = cx - gw * 0.5f;
+		float gy = panelRect.y + 112.0f;
+		for (int i = 0; i < 8; i++) {
+			lookBtn[i].x = gx + (i % 4) * (cell + cgap);
+			lookBtn[i].y = gy + (i / 4) * (cell + cgap);
+			lookBtn[i].w = cell;
+			lookBtn[i].h = cell;
+		}
+
+		float sw = 42.0f;
+		float sgap = 10.0f;
+		float swTotal = 6.0f * sw + 5.0f * sgap;
+		float sx = cx - swTotal * 0.5f;
+		float syB = gy + 2.0f * cell + cgap + 30.0f;		// 球色
+		float syT = syB + sw + 34.0f;						// 拖尾
+		for (int i = 0; i < 6; i++) {
+			ballSw[i].x = sx + i * (sw + sgap);
+			ballSw[i].y = syB;
+			ballSw[i].w = sw;
+			ballSw[i].h = sw;
+
+			trailSw[i].x = sx + i * (sw + sgap);
+			trailSw[i].y = syT;
+			trailSw[i].w = sw;
+			trailSw[i].h = sw;
+		}
+
+		lookBack.x = cx - 90.0f;
+		lookBack.y = panelRect.y + ph - 58.0f;
+		lookBack.w = 180.0f;
+		lookBack.h = 42.0f;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 画一个按钮：底色 + 边框 + 居中的文字
+// 参数：
+//   r      —— const Rect&，按钮矩形
+//   label  —— const char*，assets/ui 里的文字贴图名
+//   textH  —— float，文字高度（像素）
+//   active —— bool，true = 这一项是当前选中（难度按钮用）
+// ---------------------------------------------------------------------------
+static void drawButton(const Rect& r, const char* label, float textH, bool active)
+{
+	bool hover = r.has(hoverX, hoverY);
+	hudSetAdditive(false);
+
+	// 底色：悬浮变亮；选中项偏绿
+	if (active)      hudDrawRect(r.x, r.y, r.w, r.h, 0.16f, 0.46f, 0.30f, 0.92f);
+	else if (hover)  hudDrawRect(r.x, r.y, r.w, r.h, 0.24f, 0.42f, 0.52f, 0.92f);
+	else             hudDrawRect(r.x, r.y, r.w, r.h, 0.13f, 0.16f, 0.21f, 0.88f);
+
+	// 边框（细四条）
+	float b = 2.0f;
+	float br = hover ? 0.55f : 0.34f;
+	float bg = hover ? 0.82f : 0.62f;
+	float bb = hover ? 0.95f : 0.78f;
+	hudDrawRect(r.x, r.y, r.w, b, br, bg, bb, 0.9f);
+	hudDrawRect(r.x, r.y + r.h - b, r.w, b, br, bg, bb, 0.9f);
+	hudDrawRect(r.x, r.y, b, r.h, br, bg, bb, 0.9f);
+	hudDrawRect(r.x + r.w - b, r.y, b, r.h, br, bg, bb, 0.9f);
+
+	// 文字
+	hudSetAdditive(true);
+	float tw = hudWidth(label, textH);
+	drawHudImage(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - textH) * 0.5f, textH);
+}
+
+// ---------------------------------------------------------------------------
+// 键盘示意图：画一颗键帽
+// 参数：
+//   ox, oy —— float，键盘左上角（像素）
+//   unit   —— float，一个键距 = 键宽 + 缝
+//   kw     —— float，一颗标准键的宽度（像素）
+//   x, y   —— float，这颗键在键盘里的「单位坐标」（x 每 +1 前进一个键距）
+//   w, h   —— float，键宽 / 键高，单位同上（1 = 标准键）
+//   tex    —— const char*，键面文字贴图（NULL = 空白键帽）
+//   textK  —— float，文字高度占键高的比例
+// 说明：本局真正用得到的键画成亮青色（hot），其余键压暗，一眼就能看出该按哪儿。
+// ---------------------------------------------------------------------------
+static bool keyIsHot(const char* tex)
+{
+	if (tex == NULL) return false;
+
+	// 一个一个比对，别用 strstr —— "m_k_l" 会误命中 "m_k_lb"
+	static const char* hot[] = {
+		"m_k_w", "m_k_a", "m_k_s", "m_k_d",						// 移动
+		"m_k_r", "m_k_f", "m_k_v",								// 发球
+		"m_k_u", "m_k_i", "m_k_o",								// 击球：左
+		"m_k_j", "m_k_k", "m_k_l",								// 击球：中
+		"m_k_m", "m_k_comma", "m_k_dot",						// 击球：右
+		"m_k_enter", "m_k_esc", "m_k_tab",						// 开局 / 退出 / 回菜单
+		"m_k_shift", "m_k_bksp",								// 相机微调 / 复位
+		"m_k_f1", "m_k_f2", "m_k_f12",							// 判定框 / 帧率 / 截图
+		"m_k_up", "m_k_down", "m_k_left", "m_k_right"			// 相机微调方向
+	};
+	for (int i = 0; i < (int)(sizeof(hot) / sizeof(hot[0])); i++) {
+		if (strcmp(hot[i], tex) == 0) return true;
+	}
+	return false;
+}
+
+static void drawKeyCap(float ox, float oy, float unit, float kw,
+	float x, float y, float w, float h, const char* tex, float textK)
+{
+	float px = ox + x * unit;
+	float py = oy + y * unit;
+	float cw = w * unit - (unit - kw);		// w 个单位宽 → 实际像素宽
+	float ch = h * unit - (unit - kw);
+	bool hot = keyIsHot(tex);
+
+	// 键帽底：热键偏蓝绿，普通键压暗
+	hudSetAdditive(false);
+	if (hot) hudDrawRect(px, py, cw, ch, 0.11f, 0.36f, 0.48f, 0.96f);
+	else     hudDrawRect(px, py, cw, ch, 0.09f, 0.11f, 0.15f, 0.92f);
+
+	// 边框：热键亮青，普通键灰
+	float b = 1.5f;
+	float br = hot ? 0.35f : 0.24f;
+	float bg = hot ? 0.92f : 0.28f;
+	float bb = hot ? 1.00f : 0.34f;
+	hudDrawRect(px, py, cw, b, br, bg, bb, 0.95f);
+	hudDrawRect(px, py + ch - b, cw, b, br, bg, bb, 0.95f);
+	hudDrawRect(px, py, b, ch, br, bg, bb, 0.95f);
+	hudDrawRect(px + cw - b, py, b, ch, br, bg, bb, 0.95f);
+
+	// 键面文字：太长就按比例压扁，保证不出键帽
+	if (tex != NULL) {
+		float th = ch * textK;
+		float tw = hudWidth(tex, th);
+		float maxw = cw - 8.0f;
+		if (tw > maxw && tw > 0.0f) {
+			th *= maxw / tw;
+			tw = maxw;
+		}
+		hudSetAdditive(true);
+		drawHudImage(tex, px + (cw - tw) * 0.5f, py + (ch - th) * 0.5f, th);
+	}
+}
+
+// 整块键盘（不含方向键右侧留白），单位坐标范围 x∈[0,18.6]、y∈[0,5]
+static void drawKeyMap(float ox, float oy, float kw)
+{
+	float gap = kw * 0.10f;
+	float unit = kw + gap;
+
+	// ---- 第 0 行：Esc + F1~F12（半高）----
+	drawKeyCap(ox, oy, unit, kw, 0.00f, 0.00f, 1.00f, 0.62f, "m_k_esc", 0.46f);
+	for (int i = 1; i <= 12; i++) {
+		char nm[16];
+		sprintf(nm, "m_k_f%d", i);
+		drawKeyCap(ox, oy, unit, kw, 1.40f + (i - 1) * 1.05f, 0.00f, 1.00f, 0.62f, nm, 0.54f);
+	}
+
+	// ---- 第 1 行：Tab + QWERTYUIOP + [ ] \ ----
+	drawKeyCap(ox, oy, unit, kw, 0.00f, 1.00f, 1.50f, 1.00f, "m_k_tab", 0.38f);
+	static const char* r1[10] = {
+		"m_k_q", "m_k_w", "m_k_e", "m_k_r", "m_k_t",
+		"m_k_y", "m_k_u", "m_k_i", "m_k_o", "m_k_p"
+	};
+	for (int i = 0; i < 10; i++) {
+		drawKeyCap(ox, oy, unit, kw, 1.60f + i, 1.00f, 1.00f, 1.00f, r1[i], 0.62f);
+	}
+	drawKeyCap(ox, oy, unit, kw, 11.60f, 1.00f, 1.00f, 1.00f, "m_k_lb", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 12.60f, 1.00f, 1.00f, 1.00f, "m_k_rb", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 13.60f, 1.00f, 1.40f, 1.00f, "m_k_bslash", 0.62f);
+
+	// ---- 第 2 行：Caps + ASDFGHJKL + ; ' + Enter ----
+	drawKeyCap(ox, oy, unit, kw, 0.00f, 2.00f, 1.75f, 1.00f, "m_k_caps", 0.36f);
+	static const char* r2[9] = {
+		"m_k_a", "m_k_s", "m_k_d", "m_k_f", "m_k_g",
+		"m_k_h", "m_k_j", "m_k_k", "m_k_l"
+	};
+	for (int i = 0; i < 9; i++) {
+		drawKeyCap(ox, oy, unit, kw, 1.85f + i, 2.00f, 1.00f, 1.00f, r2[i], 0.62f);
+	}
+	drawKeyCap(ox, oy, unit, kw, 10.85f, 2.00f, 1.00f, 1.00f, "m_k_semi", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 11.85f, 2.00f, 1.00f, 1.00f, "m_k_quote", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 12.85f, 2.00f, 2.15f, 1.00f, "m_k_enter", 0.38f);
+
+	// ---- 第 3 行：Shift + ZXCVBNM + , . + / + Shift ----
+	drawKeyCap(ox, oy, unit, kw, 0.00f, 3.00f, 2.15f, 1.00f, "m_k_shift", 0.38f);
+	static const char* r3[7] = {
+		"m_k_z", "m_k_x", "m_k_c", "m_k_v", "m_k_b", "m_k_n", "m_k_m"
+	};
+	for (int i = 0; i < 7; i++) {
+		drawKeyCap(ox, oy, unit, kw, 2.25f + i, 3.00f, 1.00f, 1.00f, r3[i], 0.62f);
+	}
+	drawKeyCap(ox, oy, unit, kw, 9.25f, 3.00f, 1.00f, 1.00f, "m_k_comma", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 10.25f, 3.00f, 1.00f, 1.00f, "m_k_dot", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 11.25f, 3.00f, 1.00f, 1.00f, "m_k_slash", 0.62f);
+	drawKeyCap(ox, oy, unit, kw, 12.25f, 3.00f, 2.75f, 1.00f, "m_k_shift", 0.38f);
+
+	// ---- 第 4 行：Ctrl Alt Space Alt Ctrl ----
+	drawKeyCap(ox, oy, unit, kw, 1.60f, 4.00f, 1.30f, 1.00f, "m_k_ctrl", 0.38f);
+	drawKeyCap(ox, oy, unit, kw, 2.90f, 4.00f, 1.30f, 1.00f, "m_k_alt", 0.38f);
+	drawKeyCap(ox, oy, unit, kw, 4.20f, 4.00f, 6.20f, 1.00f, "m_k_space", 0.48f);
+	drawKeyCap(ox, oy, unit, kw, 10.40f, 4.00f, 1.30f, 1.00f, "m_k_alt", 0.38f);
+	drawKeyCap(ox, oy, unit, kw, 11.70f, 4.00f, 1.30f, 1.00f, "m_k_ctrl", 0.38f);
+
+	// ---- 右下角方向键：↑ 上面，← ↓ → 下面 ----
+	drawKeyCap(ox, oy, unit, kw, 15.60f, 3.00f, 1.00f, 1.00f, "m_k_up", 0.54f);
+	drawKeyCap(ox, oy, unit, kw, 15.60f, 4.00f, 1.00f, 1.00f, "m_k_left", 0.54f);
+	drawKeyCap(ox, oy, unit, kw, 16.60f, 4.00f, 1.00f, 1.00f, "m_k_down", 0.54f);
+	drawKeyCap(ox, oy, unit, kw, 17.60f, 4.00f, 1.00f, 1.00f, "m_k_right", 0.54f);
+}
+
+// ---------------------------------------------------------------------------
+// 画「操作说明」面板（点右上角「?」弹出来）
+// 版式：上面一整块键盘示意图（用得到的键亮起来），下面五行文字补上每个键的含义。
+// 键盘是程序画的（不是贴图），所以窗口缩放时键帽、字号一起等比变化。
+// ---------------------------------------------------------------------------
+static void drawHelpPanel()
+{
+	float W = menuVW();
+	float H = MENU_VH;
+
+	static const char* rows[5] = { "m_hkE", "m_hkF", "m_hkG", "m_hkH", "m_hkI" };
+	int rowCount = 5;
+	// 字号随窗口微微放大（1080 全屏看着不费劲），上限 1.15 倍免得撑出面板
+	float hs = H / 640.0f;
+	if (hs < 1.0f) hs = 1.0f;
+	if (hs > 1.15f) hs = 1.15f;
+
+	float rowH = 23.0f * hs;
+	float lineH = rowH + 11.0f * hs;
+	float titleH = 34.0f * hs;
+
+	// 面板宽：键盘一共 18.6 个单位宽，一并算进去
+	float maxTextW = 0.0f;
+	for (int i = 0; i < rowCount; i++) {
+		float w = hudWidth(rows[i], rowH);
+		if (w > maxTextW) maxTextW = w;
+	}
+	float tw = hudWidth("m_help_title", titleH);
+	if (tw > maxTextW) maxTextW = tw;
+
+	float pw = maxTextW + 90.0f;
+	if (pw < 780.0f) pw = 780.0f;			// 键盘至少要有这么宽才画得开
+	if (pw > 980.0f) pw = 980.0f;
+	if (pw > W * 0.92f) pw = W * 0.92f;
+
+	// 面板高度按「内容真实高度」算，不再跟着菜单面板走：
+	// 菜单面板为了不挡场地已经缩到 400 高，而键盘 + 五行说明要 450 多，
+	// 跟着它走文字就会顶出边框（第 37 轮出图时发现的）。
+	float unit = (pw - 60.0f) / 19.0f;
+	float kw = unit * 0.90f;					// 键宽，剩下 10% 当缝
+	float gap = unit - kw;
+	float kmapH = 5.0f * unit;
+
+	float contentH = titleH + 14.0f + kmapH + 18.0f + (float)rowCount * lineH;
+	float ph = contentH + 40.0f;
+	if (ph > H * 0.94f) ph = H * 0.94f;
+	float px = (W - pw) * 0.5f;
+	float py = (H - ph) * 0.5f;
+
+	float startY = py + (ph - contentH) * 0.5f;
+	if (startY < py + 8.0f) startY = py + 8.0f;
+
+	// 整屏再压一层，把底下的菜单压暗
+	hudSetAdditive(false);
+	hudDrawRect(0.0f, 0.0f, W, H, 0.0f, 0.0f, 0.0f, 0.86f);
+
+	// 面板底 + 边框
+	hudDrawRect(px, py, pw, ph, 0.07f, 0.09f, 0.13f, 0.97f);
+	float b = 2.0f;
+	hudDrawRect(px, py, pw, b, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(px, py + ph - b, pw, b, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(px, py, b, ph, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(px + pw - b, py, b, ph, 0.40f, 0.72f, 0.88f, 0.95f);
+
+	// 标题居中
+	hudSetAdditive(true);
+	if (tw > pw - 40.0f) tw = pw - 40.0f;
+	drawHudImage("m_help_title", px + (pw - tw) * 0.5f, startY, titleH);
+
+	// 键盘（左右居中；整块宽 18.6 个单位）
+	float mapW = 18.6f * unit - gap;
+	drawKeyMap(px + (pw - mapW) * 0.5f, startY + titleH + 14.0f, kw);
+
+	// 五行补充说明（在键盘下面，居中排）
+	float y = startY + titleH + 14.0f + kmapH + 16.0f;
+	for (int i = 0; i < rowCount; i++) {
+		float h = rowH;
+		float w = hudWidth(rows[i], h);
+		float limit = pw - 40.0f;
+		if (w > limit && w > 0.0f) {
+			h *= limit / w;
+			w = limit;
+		}
+		hudSetAdditive(true);
+		drawHudImage(rows[i], px + (pw - w) * 0.5f, y, h);
+		y += lineH;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 画标题 + 副标题
+// ---------------------------------------------------------------------------
+static void drawTitle(const char* title, const char* sub)
+{
+	hudSetAdditive(true);
+	float cx = menuVW() * 0.5f;
+	float th = 56.0f;
+	float tw = hudWidth(title, th);
+	drawHudImage(title, cx - tw * 0.5f, panelRect.y + 24.0f, th);
+	if (sub != NULL) {
+		float sh = 22.0f;
+		float sw = hudWidth(sub, sh);
+		drawHudImage(sub, cx - sw * 0.5f, panelRect.y + 24.0f + th + 6.0f, sh);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 打开菜单
+// ---------------------------------------------------------------------------
+void menuOpen()
+{
+	menuPage = MP_MAIN;
+	gameState = GS_MENU;
+	toastTimer = 0.0f;
+	toastTex = "m_toast";
+	helpOpen = false;					// 回菜单时操作说明一律收起
+	audioLoop("step", 0.0f);			// 回菜单要停掉脚步循环
+}
+
+// ---------------------------------------------------------------------------
+// 按当前 AI 强度开局
+// ---------------------------------------------------------------------------
+void menuStartMatch()
+{
+	if (netStatusCode() != 0) netShutdown();	// 之前挂着的联机会话先断掉，免得两套逻辑打架
+	menuPage = MP_NONE;
+	helpOpen = false;
+	matchStart();						// 里面会把 gameState 置成 GS_PLAYING
+	audioPlay("round", 0.8f);
+}
+
+// ---------------------------------------------------------------------------
+// 自检用：直接把「?」操作说明展开（等价于点一下右上角按钮），出图时用
+// ---------------------------------------------------------------------------
+void menuShowHelp()
+{
+	helpOpen = true;
+}
+
+// ---------------------------------------------------------------------------
+// 底部提示条：临时说一句（联机里对方跑了之类）
+// 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png）
+//       sec —— float，挂多少秒；≤0 就当 3 秒
+// 说明：要在 menuOpen() 之后调 —— menuOpen 会把提示条清掉（它是「新页面」的意思）
+// ---------------------------------------------------------------------------
+void menuShowNotice(const char* tex, float sec)
+{
+	if (tex == NULL || tex[0] == '\0') return;
+	toastTex = tex;
+	toastTimer = (sec > 0.0f) ? sec : 3.0f;
+}
+
+// ---------------------------------------------------------------------------
+// 每帧推进：记住鼠标位置、提示条倒计时
+// 参数：dt —— float，本帧时间；mx/my —— double，鼠标像素坐标
+// ---------------------------------------------------------------------------
+void menuUpdate(float dt, double mx, double my)
+{
+	// 鼠标是真实帧缓冲像素，先换算到虚拟画布，才能和按钮矩形对上
+	hoverX = vx(mx);
+	hoverY = vx(my);
+	if (toastTimer > 0.0f) toastTimer -= dt;
+	if (toastTimer < 0.0f) toastTimer = 0.0f;
+
+	netCursorT += dt;					// 输入框光标闪烁
+	if (netCursorT > 1000.0f) netCursorT = 0.0f;
+	srvCursorT += dt;					// 服务器页两个输入框的光标
+	if (srvCursorT > 1000.0f) srvCursorT = 0.0f;
+
+	// 本机地址：每 2 秒重取一次（插拔网线、开虚拟网卡后能自己更新）
+	netMyIPTimer += dt;
+	if (netMyIPTimer > 2.0f) {
+		netMyIPTimer = 0.0f;
+		netMyIPCount = netLocalIPv4(netMyIP, 4);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 自检：把一串字符当作「用户点进输入框后逐个按键」喂给 menuKey
+// 参数：s —— const char*，只能含数字和点，例如 "192.168.1.7"
+// 说明：走的是真实按键分支，所以能验证「第一笔输入整体替换旧地址」有没有生效
+// ---------------------------------------------------------------------------
+void menuTypeIP(const char* s)
+{
+	menuPage = MP_NET;
+	netIPFocus = true;			// 等价于点了一下输入框
+	netIPFresh = true;
+	netIPBad = false;
+
+	for (const char* p = s; p != NULL && *p != '\0'; ++p) {
+		if (*p >= '0' && *p <= '9') {
+			menuKey(GLFW_KEY_0 + (*p - '0'));
+		}
+		else if (*p == '.') {
+			menuKey(GLFW_KEY_PERIOD);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 离开联机页时调用：只要还挂着会话（正在等对手 / 已经连上）就把它关掉
+// 说明：不关的话 socket 会一直在后台监听，界面上就成了「取消不掉的匹配」
+// ---------------------------------------------------------------------------
+static void dropNetSession()
+{
+	if (netStatusCode() != 0) netShutdown();
+}
+
+// ---------------------------------------------------------------------------
+// 判断一个字符串是不是合法的 IPv4 地址
+// 参数：s —— const char*，待检查的字符串，例如 "192.168.1.7"
+// 返回：bool，true = 4 段齐全、每段 0~255、没有多余字符，可以直接拿去连接
+// ---------------------------------------------------------------------------
+static bool ipValid(const char* s)
+{
+	if (s == NULL || *s == '\0') return false;
+
+	int seg = 0;			// 已经数完的段数
+	int digits = 0;			// 当前段的位数
+	int val = 0;			// 当前段的数值
+	for (const char* p = s; ; ++p) {
+		if (*p >= '0' && *p <= '9') {
+			val = val * 10 + (*p - '0');
+			if (++digits > 3 || val > 255) return false;
+		}
+		else if (*p == '.' || *p == '\0') {
+			if (digits == 0) return false;		// 空段，例如 "1..2"、".1.2.3"、末尾是点
+			++seg;
+			if (*p == '\0') break;
+			if (seg >= 4) return false;			// 点太多
+			digits = 0;
+			val = 0;
+		}
+		else {
+			return false;						// 混进了数字和点以外的字符
+		}
+	}
+	return seg == 4;
+}
+
+// ---------------------------------------------------------------------------
+// 画 IP 字符串：HUD 只有数字贴图，所以数字用贴图、小数点用一个小方块
+// 参数：s —— const char*，例如 "192.168.1.5"
+//       x / y —— float，左上角；h —— float，字高
+// 返回：float，这段文字占的宽度
+// ---------------------------------------------------------------------------
+static float drawIPText(const char* s, float x, float y, float h)
+{
+	float cur = x;
+	for (const char* p = s; *p != '\0'; ++p) {
+		if (*p >= '0' && *p <= '9') {
+			int d = *p - '0';
+			hudSetAdditive(true);
+			drawHudNumber(d, cur, y, h);
+			cur += hudNumberWidth(d, h) - 6.0f;	// 数字贴图自带一点留白，这里往回减一点更紧
+		}
+		else if (*p == '.') {
+			float dot = h * 0.16f;
+			hudSetAdditive(false);
+			hudDrawRect(cur + 2.0f, y + h - dot - 2.0f, dot, dot, 0.85f, 0.92f, 1.0f, 0.95f);
+			hudSetAdditive(true);
+			cur += dot + 9.0f;
+		}
+	}
+	return cur - x;
+}
+
+// ---------------------------------------------------------------------------
+// 只量宽度不画：地址框要按框宽自动缩字号（cpolar 那种域名二十多个字符，硬画会溢出去）
+// 参数：s —— const char*，要量的串；h —— float，字高
+// 返回：float，这串按字高 h 画出来会有多宽
+// ---------------------------------------------------------------------------
+static float measureGlyphText(const char* s, float h)
+{
+	char name[16];
+	float cur = 0.0f;
+	for (const char* p = s; *p != '\0'; ++p) {
+		char c = *p;
+		if (c >= '0' && c <= '9')           snprintf(name, sizeof(name), "s_d%c", c);
+		else if (c >= 'A' && c <= 'Z')      snprintf(name, sizeof(name), "s_%c", (char)(c - 'A' + 'a'));
+		else if (c >= 'a' && c <= 'z')      snprintf(name, sizeof(name), "sl_%c", c);
+		else if (c == '.')                  snprintf(name, sizeof(name), "s_dot");
+		else if (c == ':')                  snprintf(name, sizeof(name), "s_colon");
+		else if (c == '-')                  snprintf(name, sizeof(name), "s_dash");
+		else continue;
+		cur += hudWidth(name, h) + h * 0.06f;
+	}
+	return cur;
+}
+
+// ---------------------------------------------------------------------------
+// 画一串「地址/房间号」字符：数字 + 字母 + . : -
+//   为什么要单独一套：HUD 只有数字贴图（d0..d9），地址里有字母和点、冒号，
+//   而房间号是 6 位「字母+数字」。这里用 s_* / sl_* 那批 -Alpha 贴图（白笔画、透明底），
+//   用普通 alpha 混合画，压在深色输入框上也清楚。
+// 参数：s —— const char*，要画的串
+//       x / y —— float，左上角；h —— float，字高
+//       keepCase —— bool，true = 保留大小写（地址框：域名本来就是小写，照原样画）；
+//                   false = 小写一律转大写（房间号，口头报号看大写不容易错）
+// 返回：float，整串占的宽度
+// ---------------------------------------------------------------------------
+static float drawGlyphText(const char* s, float x, float y, float h, bool keepCase = false)
+{
+	char name[16];
+	float cur = x;
+	hudSetAdditive(false);
+	for (const char* p = s; *p != '\0'; ++p) {
+		char c = *p;
+		if (!keepCase && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+		if (c >= '0' && c <= '9')           snprintf(name, sizeof(name), "s_d%c", c);
+		else if (c >= 'A' && c <= 'Z')      snprintf(name, sizeof(name), "s_%c", (char)(c - 'A' + 'a'));
+		else if (c >= 'a' && c <= 'z')      snprintf(name, sizeof(name), "sl_%c", c);
+		else if (c == '.')                  snprintf(name, sizeof(name), "s_dot");
+		else if (c == ':')                  snprintf(name, sizeof(name), "s_colon");
+		else if (c == '-')                  snprintf(name, sizeof(name), "s_dash");
+		else continue;											// 不认识的字符直接跳过，别画出方块
+		drawHudImage(name, cur, y, h);
+		cur += hudWidth(name, h) + h * 0.06f;
+	}
+	return cur - x;
+}
+
+// 深色输入框：底 + 边框（编辑态是青色边框）+ 光标
+// 参数：r     —— const Rect&，框的位置
+//       focus —— bool，true = 正在编辑（边框变亮、画闪烁光标）
+//       text  —— const char*，框里的内容
+//       fresh —— bool，true = 下一笔会整体替换（光标贴最左边）
+//       keepCase —— bool，true = 地址框（保留小写），false = 房间号（转大写）
+static void drawInputBox(const Rect& r, bool focus, const char* text, bool fresh, bool keepCase = false)
+{
+	hudSetAdditive(false);
+	hudDrawRect(r.x, r.y, r.w, r.h, 0.10f, 0.13f, 0.18f, 0.95f);
+
+	float bb = 2.0f;
+	float cr = focus ? 0.45f : 0.32f, cg = focus ? 0.85f : 0.60f, cb = focus ? 0.95f : 0.75f;
+	hudDrawRect(r.x, r.y, r.w, bb, cr, cg, cb, 0.95f);
+	hudDrawRect(r.x, r.y + r.h - bb, r.w, bb, cr, cg, cb, 0.95f);
+	hudDrawRect(r.x, r.y, bb, r.h, cr, cg, cb, 0.95f);
+	hudDrawRect(r.x + r.w - bb, r.y, bb, r.h, cr, cg, cb, 0.95f);
+
+	float gh = r.h - 14.0f;
+	// 内容太长就整串等比缩字，保证始终留在框里（长域名常见）
+	float avail = r.w - 28.0f;
+	float need = measureGlyphText(text, gh);
+	if (need > avail && need > 1.0f) gh *= avail / need;
+	float tw = drawGlyphText(text, r.x + 14.0f, r.y + (r.h - gh) * 0.5f, gh, keepCase);
+
+	if (focus && fmod(srvCursorT, 1.0f) < 0.62f) {
+		float cxp = r.x + 14.0f + (fresh ? 0.0f : tw) + 2.0f;
+		hudSetAdditive(false);
+		hudDrawRect(cxp, r.y + 8.0f, 2.0f, r.h - 16.0f, 0.70f, 0.92f, 1.0f, 0.90f);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 头像 / 色块的几个小工具
+// ---------------------------------------------------------------------------
+
+// 第 idx 个表情头像的 HUD 贴图名。'@' 前缀让 Hud 去 assets/avatars/ 下找，
+// 和贴在小人脸上的那张 PNG 是同一个文件，改一版脸两处一起变。
+// 参数：idx —— int，头像序号（0..AVATAR_COUNT-1，越界自动取模）
+// 返回：const char*，形如 "@avatars/av3"
+static const char* avatarTexName(int idx)
+{
+	static char buf[64];
+	int n = AVATAR_COUNT > 0 ? AVATAR_COUNT : 1;
+	int i = idx % n;
+	if (i < 0) i += n;
+	snprintf(buf, sizeof(buf), "@avatars/av%d", i);
+	return buf;
+}
+
+// 在色板里找当前颜色是第几格（找不到就返回 0，画面上就显示成第一格被选中）
+// 参数：pal —— const glm::vec3*，色板首地址；count —— int，色板长度；c —— const glm::vec3&，要比的颜色
+// 返回：int，命中的下标
+static int swatchIndexOf(const glm::vec3* pal, int count, const glm::vec3& c)
+{
+	for (int i = 0; i < count; i++) {
+		if (std::fabs(pal[i].r - c.r) < 0.004f &&
+			std::fabs(pal[i].g - c.g) < 0.004f &&
+			std::fabs(pal[i].b - c.b) < 0.004f) return i;
+	}
+	return 0;
+}
+
+// ---------------------------------------------------------------------------
+// 左上角「我的头像」+ 一颗球从脸前滚过去
+//   · 头像 = 玩家在外观页选的那张黄脸，透明底直接贴
+//   · 球   = lookLocal.ball 染色的 m_ball 白球贴图（加色混合）
+//   · 拖尾 = 后面 4 颗越来越暗的球，颜色是 lookLocal.trail
+// 位置固定用虚拟画布坐标，所以窗口放大缩小它跟着一起变。
+// ---------------------------------------------------------------------------
+static void drawPlayerBadge()
+{
+	float x = BADGE_X, y = BADGE_Y, s = BADGE_S;
+
+	// 头像本体（圆外是透明的，用普通 alpha 混合才透得过去）
+	hudSetAdditive(false);
+	drawHudImage(avatarTexName(lookLocal.avatar), x, y, s);
+
+	// 球：2.8 秒从左滚到右，循环。只在脸的范围里滚，别跑到屏幕边上被切掉
+	float t = (float)(fmod(glfwGetTime(), 2.8) / 2.8);
+	float bx = x + 2.0f + t * (s - 10.0f);
+	float by = y + s * 0.62f;					// 中下部，正好压在脸的下缘
+	float bs = s * 0.30f;
+
+	hudSetAdditive(true);
+	for (int k = 4; k >= 1; k--) {
+		float f = (float)k / 4.0f;				// 1 = 最远那颗
+		float d = bs * 1.10f * (float)k;
+		float tx = bx - d;
+		if (tx < x - 6.0f) continue;			// 出界的拖尾直接不画
+		glm::vec3 c = lookLocal.trail * (0.10f + 0.55f * (1.0f - f));
+		drawHudImageColored("m_ball", tx, by, bs * (1.0f - 0.15f * (float)k), c.r, c.g, c.b);
+	}
+	glm::vec3 bc = lookLocal.ball * 1.25f;		// 加色混合下略微提亮，白球才够白
+	drawHudImageColored("m_ball", bx, by, bs, bc.r, bc.g, bc.b);
+}
+
+// ---------------------------------------------------------------------------
+// 画整套菜单
+// ---------------------------------------------------------------------------
+void menuDraw()
+{
+	if (menuPage == MP_NONE) return;
+
+	layout();
+
+	float W = menuVW();
+	float H = MENU_VH;
+
+	// 用虚拟画布投影：菜单按 640 高画，真实窗口多大就整体放大到多大
+	hudBegin2DVirtual(W, H);
+	hudSetAdditive(false);
+
+	// 全屏暗罩（让 3D 场景退到后面）
+	// 0.66 → 0.42：玩家要能看见后面的球台和两个人，不然主菜单像贴在一张黑纸上
+	hudDrawRect(0.0f, 0.0f, W, H, 0.02f, 0.03f, 0.05f, 0.42f);
+
+	// 面板：联机已经连上时整块收起来，屏幕上只留一句提示（见下面 MP_NET 分支）
+	bool netReadyPage = (menuPage == MP_NET && netReady());
+	if (!netReadyPage) {
+		hudDrawRect(panelRect.x, panelRect.y, panelRect.w, panelRect.h, 0.05f, 0.07f, 0.10f, 0.44f);
+		float b = 2.0f;
+		hudDrawRect(panelRect.x, panelRect.y, panelRect.w, b, 0.20f, 0.55f, 0.60f, 0.80f);
+		hudDrawRect(panelRect.x, panelRect.y + panelRect.h - b, panelRect.w, b, 0.20f, 0.55f, 0.60f, 0.80f);
+	}
+
+	if (menuPage == MP_MAIN) {
+		drawTitle("m_title", "m_sub");
+
+		drawButton(mainBtn[0], "m_single", 28.0f, false);
+		drawButton(mainBtn[1], "m_online", 28.0f, false);
+		drawButton(mainBtn[2], "m_settings", 28.0f, false);
+		drawButton(mainBtn[3], "m_looks", 28.0f, false);
+
+		// 底部提示挪到面板外面：面板矮了，塞在里面会压住「外观」按钮
+		hudSetAdditive(true);
+		float hintH = 18.0f;
+		float hw = hudWidth("m_hint", hintH);
+		drawHudImage("m_hint", (W - hw) * 0.5f, panelRect.y + panelRect.h + 16.0f, hintH);
+	}
+	else if (menuPage == MP_DIFFICULTY) {
+		drawTitle("m_choose", NULL);
+
+		const char* names[4] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3" };
+		for (int i = 0; i < 4; i++) {
+			drawButton(diffBtn[i], names[i], 28.0f, aiLevel == i);
+		}
+		drawButton(diffBtn[4], "m_back", 24.0f, false);
+	}
+	else if (menuPage == MP_SETTINGS) {
+		drawTitle("m_settings", NULL);
+
+		layout();
+
+		// ---- 第 1 行：音量 ----
+		float labelH = 26.0f;
+		float leftX = panelRect.x + 40.0f;
+		float rowY0 = setBtn[0].y + (setBtn[0].h - labelH) * 0.5f;
+		hudSetAdditive(true);
+		drawHudImage("m_volume", leftX, rowY0, labelH);
+
+		drawButton(setBtn[0], "m_minus", 26.0f, false);
+		drawButton(setBtn[1], "m_plus", 26.0f, false);
+
+		// 数值（0~100）居中放在两个按钮之间
+		int vol = (int)(volumeMaster * 100.0f + 0.5f);
+		float digitH = 32.0f;
+		float dw = hudNumberWidth(vol, digitH);
+		float dx = (setBtn[0].x + setBtn[0].w + setBtn[1].x) * 0.5f - dw * 0.5f;
+		drawHudNumber(vol, dx, setBtn[0].y + (setBtn[0].h - digitH) * 0.5f, digitH);
+
+		// ---- 第 2 行：相机灵敏度（显示成百分比 50~200）----
+		float rowY1 = setBtn[2].y + (setBtn[2].h - labelH) * 0.5f;
+		drawHudImage("m_sens", leftX, rowY1, labelH);
+		drawButton(setBtn[2], "m_minus", 26.0f, false);
+		drawButton(setBtn[3], "m_plus", 26.0f, false);
+
+		int sens = (int)(camSens * 100.0f + 0.5f);
+		float sw2 = hudNumberWidth(sens, digitH);
+		float sx = (setBtn[2].x + setBtn[2].w + setBtn[3].x) * 0.5f - sw2 * 0.5f;
+		drawHudNumber(sens, sx, setBtn[2].y + (setBtn[2].h - digitH) * 0.5f, digitH);
+
+		// ---- 第 3 行：显示（窗口 / 全屏）----
+		float rowY2 = setBtn[4].y + (setBtn[4].h - labelH) * 0.5f;
+		drawHudImage("m_display", leftX, rowY2, labelH);
+		drawButton(setBtn[4], fullscreenOn ? "m_full" : "m_window", 26.0f, fullscreenOn);
+
+		// ---- 第 4 行：分辨率 ----
+		float rowY3 = setBtn[5].y + (setBtn[5].h - labelH) * 0.5f;
+		drawHudImage("m_res", leftX, rowY3, labelH);
+		const char* resNames[3] = { "m_res0", "m_res1", "m_res2" };
+		drawButton(setBtn[5], resNames[resolutionIndex], 24.0f, false);
+
+		// ---- 第 5 行：帧率上限（跟随显示器 / 60 / 120 / 144 / 不限）----
+		float rowY4 = setBtn[6].y + (setBtn[6].h - labelH) * 0.5f;
+		drawHudImage("m_fps", leftX, rowY4, labelH);
+		drawButton(setBtn[6], "m_minus", 26.0f, false);
+		drawButton(setBtn[7], "m_plus", 26.0f, false);
+
+		// 数值：数字档位用数字贴图，另外两档用文字贴图，都居中塞在 － 和 ＋ 之间
+		float gapL = setBtn[6].x + setBtn[6].w;
+		float gapR = setBtn[7].x;
+		float gapC = (gapL + gapR) * 0.5f;
+		if (fpsMode == 0) {
+			float h = 24.0f;
+			float w = hudWidth("m_fps_vsync", h);
+			drawHudImage("m_fps_vsync", gapC - w * 0.5f, setBtn[6].y + (setBtn[6].h - h) * 0.5f, h);
+		}
+		else if (fpsMode == 4) {
+			float h = 24.0f;
+			float w = hudWidth("m_fps_inf", h);
+			drawHudImage("m_fps_inf", gapC - w * 0.5f, setBtn[6].y + (setBtn[6].h - h) * 0.5f, h);
+		}
+		else {
+			int val = (fpsMode == 1) ? 60 : ((fpsMode == 2) ? 120 : 144);
+			float h = 30.0f;
+			float w = hudNumberWidth(val, h);
+			drawHudNumber(val, gapC - w * 0.5f, setBtn[6].y + (setBtn[6].h - h) * 0.5f, h);
+		}
+
+		// ---- 第 6 行：赛制（3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜）----
+		float rowY5 = setBtn[10].y + (setBtn[10].h - labelH) * 0.5f;
+		drawHudImage("m_rounds", leftX, rowY5, labelH);
+		{
+			const char* boNames[3] = { "m_bo3", "m_bo5", "m_bo7" };
+			int idx = (matchBestOf == 3) ? 0 : ((matchBestOf == 7) ? 2 : 1);
+			drawButton(setBtn[10], boNames[idx], 24.0f, false);
+		}
+
+		drawButton(setBtn[8], "m_back", 24.0f, false);
+	}
+	else if (menuPage == MP_NET) {
+		if (netReady()) {
+			// 连上了：黑框已经收起，屏幕中间只留一句「已连接 · 按 Enter 开始」
+			hudSetAdditive(true);
+			float h = 32.0f;
+			float w = hudWidth("m_net_ok", h);
+			drawHudImage("m_net_ok", (W - w) * 0.5f, H * 0.5f - h * 0.5f, h);
+
+			// 再补一句怎么退出去，不然连上之后不知道该按什么
+			float eh = 22.0f;
+			float ew = hudWidth("m_net_esc", eh);
+			drawHudImage("m_net_esc", (W - ew) * 0.5f, H * 0.5f + h * 0.5f + 14.0f, eh);
+		}
+		else {
+		// ---- 联机页：建立房间 / 加入房间 / IP 输入框 / 状态 ----
+		drawTitle("m_net_title", NULL);
+
+		// 正在等对手时，这个按钮就变成「取消房间」；没连 / 连接失败时还是「建立房间」
+		bool netWaiting = (netStatusCode() == 1);
+		drawButton(netBtn[0], netWaiting ? "m_cancel" : "m_host", 26.0f, false);
+		drawButton(netBtn[1], "m_join", 26.0f, false);
+
+		// IP 输入框
+		float labH = 24.0f;
+		hudSetAdditive(true);
+		drawHudImage("m_ip", netBtn[2].x, netBtn[2].y - labH - 10.0f, labH);
+
+		bool focus = netIPFocus;
+		hudSetAdditive(false);
+		hudDrawRect(netBtn[2].x, netBtn[2].y, netBtn[2].w, netBtn[2].h,
+			0.10f, 0.13f, 0.18f, 0.95f);
+		float bb = 2.0f;
+		float cr = focus ? 0.45f : 0.32f, cg = focus ? 0.85f : 0.60f, cb = focus ? 0.95f : 0.75f;
+		hudDrawRect(netBtn[2].x, netBtn[2].y, netBtn[2].w, bb, cr, cg, cb, 0.95f);
+		hudDrawRect(netBtn[2].x, netBtn[2].y + netBtn[2].h - bb, netBtn[2].w, bb, cr, cg, cb, 0.95f);
+		hudDrawRect(netBtn[2].x, netBtn[2].y, bb, netBtn[2].h, cr, cg, cb, 0.95f);
+		hudDrawRect(netBtn[2].x + netBtn[2].w - bb, netBtn[2].y, bb, netBtn[2].h, cr, cg, cb, 0.95f);
+
+		float ipW = drawIPText(netIP, netBtn[2].x + 18.0f, netBtn[2].y + 10.0f, 32.0f);
+
+		// 光标：只在编辑态画，一秒里亮 0.62 秒
+		// 刚点进框（还没敲键）时贴在框最左边，表示"下一笔输入从第一位开始覆盖"
+		if (focus && fmod(netCursorT, 1.0f) < 0.62f) {
+			float cxp = netBtn[2].x + 18.0f + (netIPFresh ? 0.0f : ipW) + 2.0f;
+			hudSetAdditive(false);
+			hudDrawRect(cxp, netBtn[2].y + 8.0f, 2.0f, netBtn[2].h - 16.0f, 0.70f, 0.92f, 1.0f, 0.90f);
+		}
+
+		// 本机地址：房主照着念给对方就行，不用去控制台翻（最多列两个，多了太挤）
+		if (netMyIPCount > 0) {
+			float ih = 22.0f;
+			float iy = netBtn[2].y + netBtn[2].h + 4.0f;
+			hudSetAdditive(true);
+			float lw = hudWidth("m_myip", ih);
+			drawHudImage("m_myip", netBtn[2].x + 4.0f, iy, ih);
+			float ix = netBtn[2].x + 4.0f + lw + 14.0f;
+			for (int i = 0; i < netMyIPCount && i < 2; i++) {
+				ix += drawIPText(netMyIP[i], ix, iy, ih) + 30.0f;
+			}
+		}
+
+		// 状态行：格式不对优先于网络状态
+		const char* st = "m_net_idle";
+		int code = netStatusCode();
+		if (netIPBad) st = "m_ip_bad";
+		else if (code == 1) st = netIsHost() ? "m_net_host_wait" : "m_net_wait";
+		else if (code == 2) st = netReady() ? "m_net_ok" : "m_net_wait";
+		else if (code == 3) st = "m_net_fail";
+		float sh = 24.0f;
+		hudSetAdditive(true);
+		float sw2 = hudWidth(st, sh);
+		drawHudImage(st, (W - sw2) * 0.5f, netBtn[2].y + 84.0f, sh);
+
+		// 输入框下面的操作提示
+		float th2 = 20.0f;
+		hudSetAdditive(true);
+		float tw2 = hudWidth("m_ip_tip", th2);
+		drawHudImage("m_ip_tip", (W - tw2) * 0.5f, netBtn[2].y + 118.0f, th2);
+
+		drawButton(netBtn[3], "m_back", 24.0f, false);
+
+			// 跨网/异地的入口：局域网直连解决不了「一个在广东一个在深圳」
+			drawButton(netSrvBtn, "m_srv_title", 20.0f, false);
+		}	// end !netReady
+	}
+	else if (menuPage == MP_SERVER) {
+		if (netReady()) {
+			// 和局域网页一样：连上了黑框收起，只留一句「按 Enter 开局」
+			hudSetAdditive(true);
+			float h = 32.0f;
+			float w = hudWidth("m_srv_peer", h);
+			drawHudImage("m_srv_peer", (W - w) * 0.5f, H * 0.5f - h * 0.5f, h);
+
+			float eh = 22.0f;
+			float ew = hudWidth("m_net_esc", eh);
+			drawHudImage("m_net_esc", (W - ew) * 0.5f, H * 0.5f + h * 0.5f + 14.0f, eh);
+		}
+		else {
+			drawTitle("m_srv_title", NULL);
+
+			float labH = 22.0f;
+			hudSetAdditive(true);
+
+			// 服务器地址
+			drawHudImage("m_srv_addr", srvBtn[0].x, srvBtn[0].y - labH - 8.0f, labH);
+			drawInputBox(srvBtn[0], srvFocus == 0, srvAddr, srvFresh[0], true);	// 地址保留小写
+
+			// 房间号（6 位）
+			drawHudImage("m_srv_code", srvBtn[1].x, srvBtn[1].y - labH - 8.0f, labH);
+			drawInputBox(srvBtn[1], srvFocus == 1, srvCode, srvFresh[1]);
+
+			// 创建 / 进入
+			bool srvWaiting = (netStatusCode() == 1 && netIsHost());
+			drawButton(srvBtn[2], srvWaiting ? "m_cancel" : "m_srv_host", 24.0f, false);
+			drawButton(srvBtn[3], "m_srv_join", 24.0f, false);
+
+			// 状态行：房间号格式错 > 没填地址 > 房间问题 > 网络问题 > 连接中；没连过就不画
+			const char* st = NULL;
+			int code = netStatusCode();
+			if (srvCodeBad) st = "m_srv_code_bad";
+			else if (srvAddr[0] == '\0' && code == 0) st = "m_srv_need_addr";
+			else if (code == 2) st = "m_srv_peer";
+			else if (code == 3) st = (netServerErrorKind() == 1) ? "m_srv_noroom" : "m_srv_fail";
+			else if (code == 1) st = "m_srv_wait";
+			if (st != NULL) {
+				float sh = 24.0f;
+				hudSetAdditive(true);
+				float sw2 = hudWidth(st, sh);
+				drawHudImage(st, (W - sw2) * 0.5f, srvBtn[2].y + srvBtn[2].h + 20.0f, sh);
+			}
+
+			// 房主拿到房间号：用大字形单独显示，隔着屏幕也念得出来
+			const char* rc = netRoomCode();
+			if (rc != NULL && rc[0] != '\0') {
+				float rh = 44.0f;
+				float rw = hudWidth("m_srv_roomok", 22.0f);
+				float codeW = 0.0f;
+				for (const char* p = rc; *p != '\0'; ++p) codeW += rh * 0.62f + rh * 0.06f;
+				float total = rw + 14.0f + codeW;
+				float sx = (W - total) * 0.5f;
+				float ry = srvBtn[2].y + srvBtn[2].h + 56.0f;
+				hudSetAdditive(true);
+				drawHudImage("m_srv_roomok", sx, ry + (rh - 22.0f) * 0.5f, 22.0f);
+				drawGlyphText(rc, sx + rw + 14.0f, ry, rh);
+			}
+
+			// 底部提示：两个输入框分别怎么用
+			float th2 = 20.0f;
+			hudSetAdditive(true);
+			const char* tip = (netRoomCode() != NULL && netRoomCode()[0] != '\0') ? "m_srv_tip2" : "m_srv_tip";
+			float tw2 = hudWidth(tip, th2);
+			drawHudImage(tip, (W - tw2) * 0.5f, srvBtn[4].y - 34.0f, th2);
+
+			drawButton(srvBtn[4], "m_back", 24.0f, false);
+		}
+	}
+	else if (menuPage == MP_LOOKS) {
+		// ---- 外观：头像 / 球色 / 拖尾色 ----
+		drawTitle("m_looks", NULL);
+
+		float labelH = 20.0f;
+
+		// 头像 4×2
+		hudSetAdditive(true);
+		drawHudImage("m_lab_av", lookBtn[0].x, lookBtn[0].y - labelH - 10.0f, labelH);
+		for (int i = 0; i < 8; i++) {
+			const Rect& r = lookBtn[i];
+			bool sel = (lookLocal.avatar == i);
+			bool hov = r.has(hoverX, hoverY);
+
+			hudSetAdditive(false);
+			hudDrawRect(r.x, r.y, r.w, r.h, 0.10f, 0.12f, 0.16f, sel ? 0.90f : 0.55f);
+
+			float b = sel ? 3.0f : 2.0f;
+			float cr = sel ? 0.35f : (hov ? 0.62f : 0.26f);
+			float cg = sel ? 0.95f : (hov ? 0.80f : 0.34f);
+			float cb = sel ? 1.00f : (hov ? 0.92f : 0.42f);
+			hudDrawRect(r.x, r.y, r.w, b, cr, cg, cb, 0.95f);
+			hudDrawRect(r.x, r.y + r.h - b, r.w, b, cr, cg, cb, 0.95f);
+			hudDrawRect(r.x, r.y, b, r.h, cr, cg, cb, 0.95f);
+			hudDrawRect(r.x + r.w - b, r.y, b, r.h, cr, cg, cb, 0.95f);
+
+			drawHudImage(avatarTexName(i), r.x + 5.0f, r.y + 5.0f, r.w - 10.0f);
+		}
+
+		// 两排色块：先画一排球色，再画一排拖尾色
+		const glm::vec3* pal[2] = { BALL_SWATCH, TRAIL_SWATCH };
+		const Rect*      row[2] = { ballSw, trailSw };
+		const char*      lab[2] = { "m_lab_ball", "m_lab_trail" };
+		int              cur[2] = { swatchIndexOf(BALL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.ball),
+		                            swatchIndexOf(TRAIL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.trail) };
+
+		for (int k = 0; k < 2; k++) {
+			hudSetAdditive(true);
+			drawHudImage(lab[k], row[k][0].x, row[k][0].y - labelH - 8.0f, labelH);
+
+			for (int i = 0; i < 6; i++) {
+				const Rect& r = row[k][i];
+				bool sel = (cur[k] == i);
+				bool hov = r.has(hoverX, hoverY);
+
+				hudSetAdditive(false);
+				hudDrawRect(r.x, r.y, r.w, r.h, pal[k][i].r, pal[k][i].g, pal[k][i].b, 0.95f);
+				hudDrawRect(r.x, r.y, r.w, 2.0f, 0.03f, 0.04f, 0.06f, 0.8f);
+				hudDrawRect(r.x, r.y + r.h - 2.0f, r.w, 2.0f, 0.03f, 0.04f, 0.06f, 0.8f);
+				hudDrawRect(r.x, r.y, 2.0f, r.h, 0.03f, 0.04f, 0.06f, 0.8f);
+				hudDrawRect(r.x + r.w - 2.0f, r.y, 2.0f, r.h, 0.03f, 0.04f, 0.06f, 0.8f);
+
+				if (sel || hov) {
+					float b = sel ? 4.0f : 2.0f;
+					float a = sel ? 1.0f : 0.55f;
+					hudDrawRect(r.x - b, r.y - b, r.w + 2 * b, b, 1.0f, 1.0f, 1.0f, a);
+					hudDrawRect(r.x - b, r.y + r.h, r.w + 2 * b, b, 1.0f, 1.0f, 1.0f, a);
+					hudDrawRect(r.x - b, r.y - b, b, r.h + 2 * b, 1.0f, 1.0f, 1.0f, a);
+					hudDrawRect(r.x + r.w, r.y - b, b, r.h + 2 * b, 1.0f, 1.0f, 1.0f, a);
+				}
+			}
+		}
+
+		drawButton(lookBack, "m_back", 24.0f, false);
+	}
+
+	// 左上角：我的头像 + 一颗球从脸前下缘滚过去（球色 / 拖尾色就是玩家选的）
+	drawPlayerBadge();
+
+	// 提示条（联机点了会说「暂未开放」；联机里对方跑了会说「对方离开了」）
+	if (toastTimer > 0.0f) {
+		float th = 28.0f;
+		float tw = hudWidth(toastTex, th);
+		float tx = (W - tw) * 0.5f;
+		float ty = panelRect.y + panelRect.h + 14.0f;
+		hudSetAdditive(false);
+		hudDrawRect(tx - 16.0f, ty - 8.0f, tw + 32.0f, th + 16.0f, 0.45f, 0.14f, 0.14f, 0.92f);
+		hudSetAdditive(true);
+		drawHudImage(toastTex, tx, ty, th);
+	}
+
+	// 右上角「?」：所有菜单页都挂一个，点开就是操作说明
+	drawButton(helpBtn, "m_qmark", 30.0f, false);
+
+	if (helpOpen) drawHelpPanel();
+
+	hudEnd2D();
+}
+
+// ---------------------------------------------------------------------------
+// 鼠标位置是不是压在「可点的东西」上
+// 参数：x / y —— double，真实帧缓冲像素坐标（内部换算到虚拟画布）
+// 返回：bool，true = 这里有按钮（点下去应该当点击，而不是拖动视角）
+// 说明：面板展开（操作说明）时整块都吃点击，点了就是收起，所以一律返回 true。
+// ---------------------------------------------------------------------------
+bool menuHitAny(double x, double y)
+{
+	if (menuPage == MP_NONE) return false;
+	x = vx(x);
+	y = vx(y);
+	layout();
+
+	if (helpBtn.has(x, y)) return true;
+	if (helpOpen) return true;
+
+	if (menuPage == MP_MAIN) {
+		for (int i = 0; i < 4; i++) if (mainBtn[i].has(x, y)) return true;
+	}
+	else if (menuPage == MP_DIFFICULTY) {
+		for (int i = 0; i < 5; i++) if (diffBtn[i].has(x, y)) return true;
+	}
+	else if (menuPage == MP_SETTINGS) {
+		for (int i = 0; i < 11; i++) if (setBtn[i].has(x, y)) return true;
+	}
+	else if (menuPage == MP_NET) {
+		if (netReady()) return true;			// 连上了只剩一句提示，整屏都不该拖
+		if (netSrvBtn.has(x, y)) return true;
+		for (int i = 0; i < 4; i++) if (netBtn[i].has(x, y)) return true;
+	}
+	else if (menuPage == MP_SERVER) {
+		// 服务器页（输入法/点击都在这一页），整页吃掉，别让相机跟着飘
+		return true;
+	}
+	else if (menuPage == MP_LOOKS) {
+		// 外观页里点空白处也不该拖场景（会让相机飘），整页都吃掉
+		return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 鼠标左键：返回 true 表示点到了菜单里的东西（场景就不用管这次点击了）
+// 参数：x / y —— double，鼠标像素坐标
+// ---------------------------------------------------------------------------
+bool menuClick(double x, double y)
+{
+	if (menuPage == MP_NONE) return false;
+
+	// 先换算到虚拟画布坐标（按钮矩形都是按 640 高算的）
+	x = vx(x);
+	y = vx(y);
+
+	layout();
+
+	// 「?」在最上层：面板展开时点它收起，再点一下展开
+	if (helpBtn.has(x, y)) {
+		helpOpen = !helpOpen;
+		audioPlay("bounce", 0.5f);
+		return true;
+	}
+	// 面板展开时，点别处只负责收起面板，不穿透到下面的按钮
+	if (helpOpen) {
+		helpOpen = false;
+		return true;
+	}
+
+	if (menuPage == MP_MAIN) {
+		if (mainBtn[0].has(x, y)) { menuPage = MP_DIFFICULTY; return true; }
+		if (mainBtn[1].has(x, y)) {
+			if (netSupport()) { menuPage = MP_NET; netIPFocus = false; }
+			else { toastTimer = 2.5f; audioPlay("bounce", 0.5f); }	// 编译时关掉联机才有这句
+			return true;
+		}
+		if (mainBtn[2].has(x, y)) { menuPage = MP_SETTINGS; return true; }
+		if (mainBtn[3].has(x, y)) { menuPage = MP_LOOKS; return true; }
+	}
+	else if (menuPage == MP_DIFFICULTY) {
+		for (int i = 0; i < 4; i++) {
+			if (diffBtn[i].has(x, y)) {
+				aiLevel = i;
+				menuStartMatch();
+				return true;
+			}
+		}
+		if (diffBtn[4].has(x, y)) { menuPage = MP_MAIN; return true; }
+	}
+	else if (menuPage == MP_SETTINGS) {
+		if (setBtn[0].has(x, y)) volumeMaster -= 0.05f;
+		if (setBtn[1].has(x, y)) volumeMaster += 0.05f;
+		if (volumeMaster < 0.0f) volumeMaster = 0.0f;
+		if (volumeMaster > 1.0f) volumeMaster = 1.0f;
+		audioSetMaster(volumeMaster);
+
+		if (setBtn[2].has(x, y)) camSens -= 0.1f;
+		if (setBtn[3].has(x, y)) camSens += 0.1f;
+		if (camSens < 0.3f) camSens = 0.3f;
+		if (camSens > 2.0f) camSens = 2.0f;
+
+		if (setBtn[4].has(x, y)) applyFullscreen(!fullscreenOn);
+		if (setBtn[5].has(x, y)) applyResolution((resolutionIndex + 1) % 3);
+
+		// 帧率上限：－ / 数值 / ＋ 都能点，数值点了就切下一档（到头绕回）
+		if (setBtn[6].has(x, y)) { fpsMode--; if (fpsMode < 0) fpsMode = 0; applyFpsMode(); }
+		if (setBtn[7].has(x, y)) { fpsMode++; if (fpsMode > 4) fpsMode = 4; applyFpsMode(); }
+		if (setBtn[9].has(x, y)) { fpsMode = (fpsMode + 1) % 5; applyFpsMode(); }
+
+		// 赛制：点一下循环 3 局 2 胜 → 5 局 3 胜 → 7 局 4 胜 → 3 …
+		if (setBtn[10].has(x, y)) {
+			matchBestOf = (matchBestOf == 3) ? 5 : ((matchBestOf == 5) ? 7 : 3);
+		}
+
+		if (setBtn[8].has(x, y)) { menuPage = MP_MAIN; return true; }
+
+		return true;			// 设置页里点哪儿都算菜单自己处理
+	}
+	else if (menuPage == MP_NET) {
+		if (netBtn[0].has(x, y)) {				// 建立房间 / 取消房间（同一个按钮）
+			netIPFocus = false;
+			if (netStatusCode() == 1) {
+				netShutdown();					// 正在等对手 → 取消，socket 一起关掉
+				std::cout << "[联机] 已取消房间" << std::endl;
+			}
+			else {
+				netBeginHost();					// 里面会先 netShutdown，失败态也能直接重开
+			}
+			return true;
+		}
+		if (netBtn[1].has(x, y)) {				// 加入房间
+			if (netReady()) {
+				netRequestStart();				// 已经连上 → 直接开局
+			}
+			else if (ipValid(netIP)) {
+				netIPBad = false;
+				netIPFocus = false;
+				netBeginJoin(netIP);
+			}
+			else {
+				netIPBad = true;				// 地址不合法就别发连接包
+				netIPFocus = true;
+				netIPFresh = true;				// 下一笔输入整体替换
+			}
+			return true;
+		}
+		if (netBtn[2].has(x, y)) {				// 点输入框 = 进入编辑（第一笔输入整体替换）
+			netIPFocus = true;
+			netIPFresh = true;
+			netIPBad = false;
+			netCursorT = 0.0f;
+			return true;
+		}
+		if (netBtn[3].has(x, y)) {
+			netIPFocus = false;
+			dropNetSession();					// 返回也要断开，别让它在后台继续等
+			menuPage = MP_MAIN;
+			return true;
+		}
+		if (netSrvBtn.has(x, y)) {				// 进服务器联机页（跨网）
+			menuPage = MP_SERVER;
+			srvFocus = 0;
+			srvFresh[0] = false;
+			srvFresh[1] = false;
+			srvCodeBad = false;
+			srvCursorT = 0.0f;
+			return true;
+		}
+		return true;
+	}
+	else if (menuPage == MP_SERVER) {
+		if (srvBtn[0].has(x, y)) {				// 点地址框 = 编辑（第一笔整体替换）
+			srvFocus = 0;
+			srvFresh[0] = true;
+			srvCodeBad = false;
+			srvCursorT = 0.0f;
+			return true;
+		}
+		if (srvBtn[1].has(x, y)) {				// 点房间号框
+			srvFocus = 1;
+			srvFresh[1] = true;
+			srvCodeBad = false;
+			srvCursorT = 0.0f;
+			return true;
+		}
+		if (srvBtn[2].has(x, y)) {				// 创建房间 / 取消房间
+			if (netStatusCode() == 1 && netIsHost()) {
+				netShutdown();					// 正在等对手 → 取消（ngrok 那条连接一起断）
+				std::cout << "[联机] 已取消服务器房间" << std::endl;
+			}
+			else if (srvAddr[0] != '\0') {
+				srvFresh[0] = false;
+				netBeginServerHost(srvAddr);
+			}
+			return true;
+		}
+		if (srvBtn[3].has(x, y)) {				// 进入房间
+			if (netReady()) {
+				netRequestStart();				// 对面已经在屋里 → 直接开局
+			}
+			else if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
+				srvCodeBad = false;
+				srvFresh[1] = false;
+				netBeginServerJoin(srvAddr, srvCode);
+			}
+			else {
+				srvCodeBad = true;				// 房间号不是 6 位：别浪费一次连接
+				srvFocus = 1;
+				srvFresh[1] = true;
+			}
+			return true;
+		}
+		if (srvBtn[4].has(x, y)) {
+			dropNetSession();					// 返回顺手断掉，别在后台一直占着房间
+			menuPage = MP_NET;
+			return true;
+		}
+		return true;
+	}
+	else if (menuPage == MP_LOOKS) {
+		// 选头像：存下来立刻刷到小人的脸上
+		for (int i = 0; i < AVATAR_COUNT && i < 8; i++) {
+			if (lookBtn[i].has(x, y)) {
+				lookLocal.avatar = i;
+				lookApplyFaces();
+				audioPlay("bounce", 0.45f);
+				return true;
+			}
+		}
+		// 选球色
+		for (int i = 0; i < LOOK_SWATCH_COUNT; i++) {
+			if (ballSw[i].has(x, y)) {
+				lookLocal.ball = BALL_SWATCH[i];
+				lookApplyScene();
+				audioPlay("bounce", 0.45f);
+				return true;
+			}
+		}
+		// 选拖尾色
+		for (int i = 0; i < LOOK_SWATCH_COUNT; i++) {
+			if (trailSw[i].has(x, y)) {
+				lookLocal.trail = TRAIL_SWATCH[i];
+				lookApplyScene();
+				audioPlay("bounce", 0.45f);
+				return true;
+			}
+		}
+		if (lookBack.has(x, y)) { menuPage = MP_MAIN; return true; }
+		return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 键盘：返回 true 表示这个键被菜单吃掉了（不要再传给比赛逻辑）
+// ---------------------------------------------------------------------------
+bool menuKey(int key)
+{
+	if (menuPage == MP_NONE) return false;
+
+	if (key == GLFW_KEY_ESCAPE) {
+		// 操作说明展开着 → Esc 只收面板，不退出 / 不返回
+		if (helpOpen) {
+			helpOpen = false;
+			return true;
+		}
+		if (menuPage == MP_MAIN) {
+			glfwSetWindowShouldClose(gWindow, GL_TRUE);	// 主菜单按 Esc 退出程序
+		}
+		else if (menuPage == MP_SERVER) {
+			dropNetSession();							// 匹配中按 Esc = 中断匹配
+			menuPage = MP_NET;
+		}
+		else {
+			if (menuPage == MP_NET) dropNetSession();	// 从联机页退出：匹配中的会话立即中断
+			menuPage = MP_MAIN;
+		}
+		return true;
+	}
+
+	if (key == GLFW_KEY_ENTER && menuPage == MP_MAIN) {
+		menuStartMatch();								// 直接按当前强度开局
+		return true;
+	}
+
+	// ---- 联机页：改 IP、连、开局 ----
+	if (menuPage == MP_NET) {
+		// 主键盘和小键盘的数字都认（小键盘的键值不在 '0'~'9' 那一段里）
+		int digit = -1;
+		if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)   digit = key - GLFW_KEY_0;
+		if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9) digit = key - GLFW_KEY_KP_0;
+
+		if (digit >= 0) {
+			if (!netIPFocus || netIPFresh) {		// 刚进编辑：第一笔就整体替换旧地址
+				netIP[0] = '\0';
+			}
+			netIPFocus = true;
+			netIPFresh = false;
+			netIPBad = false;
+			size_t n = strlen(netIP);
+			if (n < 15) {						// "255.255.255.255" 正好 15 个字符
+				netIP[n] = (char)('0' + digit);
+				netIP[n + 1] = '\0';
+			}
+			return true;
+		}
+
+		if (key == GLFW_KEY_PERIOD || key == GLFW_KEY_KP_DECIMAL ||
+		    key == GLFW_KEY_KP_SUBTRACT || key == GLFW_KEY_KP_DIVIDE) {
+			if (!netIPFocus || netIPFresh) {
+				netIP[0] = '\0';
+			}
+			netIPFocus = true;
+			netIPFresh = false;
+			netIPBad = false;
+			size_t n = strlen(netIP);
+			if (n < 15) {
+				netIP[n] = '.';
+				netIP[n + 1] = '\0';
+			}
+			return true;
+		}
+
+		if (key == GLFW_KEY_BACKSPACE) {		// 逐位删
+			netIPFocus = true;
+			netIPBad = false;
+			if (netIPFresh) {					// 还没输入过：清空整个旧地址
+				netIP[0] = '\0';
+				netIPFresh = false;
+			}
+			else {
+				size_t n = strlen(netIP);
+				if (n > 0) netIP[n - 1] = '\0';
+			}
+			return true;
+		}
+
+		if (key == GLFW_KEY_DELETE) {			// 一键清空
+			netIP[0] = '\0';
+			netIPFocus = true;
+			netIPFresh = false;
+			netIPBad = false;
+			return true;
+		}
+
+		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+			if (netReady()) {
+				netRequestStart();				// 已连上 → 开局
+			}
+			else if (ipValid(netIP)) {
+				netIPBad = false;
+				netIPFocus = false;
+				netBeginJoin(netIP);			// 还没连 → 按当前 IP 去连
+			}
+			else {
+				netIPBad = true;				// 格式不对，不浪费一次连接超时
+				netIPFocus = true;
+				netIPFresh = true;
+			}
+			return true;
+		}
+
+		return true;			// 联机页把其它键都吃掉，别漏到比赛逻辑
+	}
+
+	// ---- 服务器联机页：地址 / 房间号输入 ----
+	// 这一页要打字母（ngrok 域名），所以查的是 GLFW 的键值而不是字符回调；
+	// 没有单独的字符回调，':' 用分号键代替（地址里不会出现分号）。
+	if (menuPage == MP_SERVER) {
+		bool inCode = (srvFocus == 1);
+		char* buf = inCode ? srvCode : srvAddr;
+		size_t cap = inCode ? 6 : 63;
+		bool& fresh = inCode ? srvFresh[1] : srvFresh[0];	// 引用，改的是真状态
+
+		char ch = 0;
+		if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
+			// 地址框出小写（cpolar / ngrok 域名就是小写），房间号一律大写（口头报号不容易错）
+			char up = (char)('A' + (key - GLFW_KEY_A));
+			ch = inCode ? up : (char)(up - 'A' + 'a');
+		}
+		else if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)          ch = (char)('0' + (key - GLFW_KEY_0));
+		else if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)    ch = (char)('0' + (key - GLFW_KEY_KP_0));
+		else if (key == GLFW_KEY_PERIOD || key == GLFW_KEY_KP_DECIMAL)   ch = inCode ? 0 : '.';
+		else if (key == GLFW_KEY_SEMICOLON)                       ch = inCode ? 0 : ':';
+		else if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT)   ch = inCode ? 0 : '-';
+
+		if (ch != 0) {
+			if (fresh) { buf[0] = '\0'; fresh = false; }
+			size_t n = strlen(buf);
+			if (n < cap) {
+				buf[n] = ch;
+				buf[n + 1] = '\0';
+			}
+			srvCodeBad = false;
+			if (inCode) srvFresh[1] = false; else srvFresh[0] = false;
+			return true;
+		}
+
+		if (key == GLFW_KEY_BACKSPACE) {
+			if (fresh) { buf[0] = '\0'; }		// 还没输入过：一下清空旧内容
+			else {
+				size_t n = strlen(buf);
+				if (n > 0) buf[n - 1] = '\0';
+			}
+			if (inCode) srvFresh[1] = false; else srvFresh[0] = false;
+			srvCodeBad = false;
+			return true;
+		}
+
+		if (key == GLFW_KEY_DELETE) {
+			buf[0] = '\0';
+			if (inCode) srvFresh[1] = false; else srvFresh[0] = false;
+			srvCodeBad = false;
+			return true;
+		}
+
+		if (key == GLFW_KEY_TAB) {				// Tab 在地址 / 房间号之间跳
+			srvFocus = 1 - srvFocus;
+			srvCursorT = 0.0f;
+			return true;
+		}
+
+		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+			if (netReady()) {
+				netRequestStart();				// 已经连上 → 开局
+			}
+			else if (srvFocus == 1) {			// 在房间号框按回车 = 进房
+				if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
+					srvCodeBad = false;
+					srvFresh[1] = false;
+					netBeginServerJoin(srvAddr, srvCode);
+				}
+				else {
+					srvCodeBad = true;
+					srvFresh[1] = true;
+				}
+			}
+			else if (srvAddr[0] != '\0') {		// 在地址框按回车 = 建房
+				srvFresh[0] = false;
+				netBeginServerHost(srvAddr);
+			}
+			return true;
+		}
+
+		return true;			// 其它键留给 F12 截图之类
+	}
+
+	// 设置页也能用左右键微调
+	if (menuPage == MP_SETTINGS) {
+		if (key == GLFW_KEY_LEFT) volumeMaster -= 0.05f;
+		if (key == GLFW_KEY_RIGHT) volumeMaster += 0.05f;
+		if (volumeMaster < 0.0f) volumeMaster = 0.0f;
+		if (volumeMaster > 1.0f) volumeMaster = 1.0f;
+		audioSetMaster(volumeMaster);
+	}
+
+	return false;			// 其它键交给外面的逻辑（比如 F12 截图）
+}
+
+// ---------------------------------------------------------------------------
+// 窗口 / 全屏切换（显示设置用）
+// 参数：on —— bool，true = 全屏（用主显示器当前分辨率），false = 回到窗口
+// ---------------------------------------------------------------------------
+void applyFullscreen(bool on)
+{
+	if (gWindow == NULL) return;
+
+	if (on) {
+		GLFWmonitor* mon = glfwGetPrimaryMonitor();
+		const GLFWvidmode* mode = (mon != NULL) ? glfwGetVideoMode(mon) : NULL;
+		if (mode != NULL) {
+			glfwSetWindowMonitor(gWindow, mon, 0, 0, mode->width, mode->height, mode->refreshRate);
+			fullscreenOn = true;
+		}
+	}
+	else {
+		glfwSetWindowMonitor(gWindow, NULL, 80, 60, 1000, 640, 0);
+		fullscreenOn = false;
+		resolutionIndex = 0;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 改窗口分辨率（窗口模式下才有意义）
+// 参数：idx —— int，0 = 1000x640，1 = 1280x800，2 = 1600x900
+// ---------------------------------------------------------------------------
+void applyResolution(int idx)
+{
+	if (gWindow == NULL) return;
+	if (idx < 0) idx = 0;
+	if (idx > 2) idx = 2;
+	resolutionIndex = idx;
+
+	static const int sizes[3][2] = { { 1000, 640 }, { 1280, 800 }, { 1600, 900 } };
+	glfwSetWindowSize(gWindow, sizes[idx][0], sizes[idx][1]);
+}
+
+
+

@@ -1,0 +1,168 @@
+#pragma once
+// ===========================================================================
+// net/NetProtocol.h —— 联机协议：一 tick 的输入 + UDP 包结构
+//
+// 采用「输入锁步」：两边跑同一套物理，每秒交换 120 个 tick 的按键，
+// 谁都没收到对方的第 T 个 tick 就不许往下算，所以两边永远在同一帧上。
+// 这样做的代价是必须做到「同一份输入 → 同样的结果」，因此：
+//   · 物理步长固定 1/120 秒（NET_TICK_DT），不用真实帧时间
+//   · 整个玩法里没有 rand()、没有拿系统时间，天然可复现
+//   · 交换的是「按键」而不是「球的位置」，带宽只有每 tick 几字节
+//
+// 本文件只放纯数据结构，不认识 socket，也不认识游戏。
+// ===========================================================================
+
+#include <stdint.h>
+
+// ---- 网络常量（端口号是全项目唯一的自定义标识，改这里就全改）----
+static const uint16_t NET_PORT = 45678;			// UDP 端口（双方必须一致）
+static const uint32_t NET_MAGIC = 0x504F4E47u;	// "PONG"，用来丢弃不是本程序的包
+
+// 本地输入提前几个 tick 排进队列：等于给网络抖动留的缓冲，
+// 4 个 tick = 1/30 秒，局域网同交换机下足够。
+static const int NET_INPUT_DELAY = 4;
+
+// 一个包里重复带最近几个 tick：UDP 丢一个包不要紧，下一个包会把它补齐
+static const int NET_MAX_ENTRIES = 4;
+
+// 每个 tick 固定推进多少秒（两边必须完全一致，不能改）
+static const float NET_TICK_DT = 1.0f / 120.0f;
+
+// ---------------------------------------------------------------------------
+// 一 tick 的输入（4 字节）
+// 说明：4 个 int8/uint8 拼起来，正好 4 字节，不需要考虑字节序对齐问题。
+// ---------------------------------------------------------------------------
+struct NetInput
+{
+	int8_t  mx;			// 左右：-1 左 / 0 不动 / +1 右（对应 A / D）
+	int8_t  mz;			// 前后：-1 前 / 0 不动 / +1 后（对应 W / S）
+	uint8_t serve;		// 发球：0 没有，1~3 = R / F / V（左中右）
+	uint8_t swing;		// 击球：0 没有，1~9 = 动作*3 + 落点区 + 1
+						//   1~3 高球左中右，4~6 正常左中右，7~9 扣杀左中右
+	// 外观（头像 / 球色 / 拖尾色）：反正每个 tick 都要发这一包，顺手捎上 8 字节，
+	// 不用为了「换了个表情」再开一种新包。编解码见 game/Appearance.h 的 lookPack/lookUnpack
+	uint8_t look[8];
+};
+
+// ---------------------------------------------------------------------------
+// 包类型
+// ---------------------------------------------------------------------------
+enum NetPktType
+{
+	NETPKT_HELLO   = 1,		// 客机 → 主机：我要进来
+	NETPKT_WELCOME = 2,		// 主机 → 客机：进来吧，你是 1 号位
+	NETPKT_INPUTS  = 3,		// 客机 → 主机：最近几帧的按键
+	NETPKT_BEGIN   = 4,		// 双向：开局（谁按 Enter 谁发，双方同时 matchStart）
+	NETPKT_BYE     = 5,		// 双向：我走了
+	NETPKT_SNAP    = 6,		// 主机 → 客机：一份世界快照（球位、两人、比分）
+	NETPKT_REMATCH = 7		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
+};
+
+// ---------------------------------------------------------------------------
+// 「再来一局」的三种意思
+// 为什么不让按 Enter 的那一方直接重开：两边各自跑各自的世界，
+// 单边重开就是一边在打新局、一边还停在结算画面，比分和球的位置全对不上。
+// 所以这里做成一问一答：请求方只发 ASK，收到对方 YES 两边才同时 matchStart。
+// ---------------------------------------------------------------------------
+enum NetRematchCode
+{
+	NET_REMATCH_ASK = 1,	// 我想再来一局，你同意吗
+	NET_REMATCH_YES = 2,	// 同意（收到这个就一起重开）
+	NET_REMATCH_NO  = 3		// 拒绝 / 收回请求
+};
+
+// 协商包：只有 1 个有效字节，故意做得极小（这种包靠重复发几份来抗丢包）
+// 定义在文件末尾（它要用 NetPktHeader）
+
+struct NetPktHeader
+{
+	uint32_t magic;			// 必须是 NET_MAGIC
+	uint16_t type;			// NetPktType
+	uint16_t side;			// 发送方的位置编号（0 玩家侧 / 1 对面）
+};
+
+// 一个 tick 的「输入 + 状态指纹」
+// hash 是发送方跑完这个 tick 之后的状态指纹，用来发现两边算歪了
+struct NetEntry
+{
+	uint32_t tick;
+	NetInput in;
+	uint32_t hash;
+};
+
+// 输入包：从 baseTick 开始的一串（最近的几个 tick 都带上，天然抗丢包）
+struct NetInputPkt
+{
+	NetPktHeader h;
+	uint32_t baseTick;
+	uint8_t  count;			// 有效条数（≤ NET_MAX_ENTRIES）
+	uint8_t  pad[3];
+	uint32_t hashTick;		// 发送方最近算完的 tick
+	uint32_t hashValue;		// 那个 tick 跑完后的状态指纹
+	NetEntry e[NET_MAX_ENTRIES];
+};
+
+// ---------------------------------------------------------------------------
+// 世界快照（主机 → 客机）
+// 采用「主机权威」：只有主机跑物理，客机收到什么就画什么，绝不自己算。
+// 所以快照里带的是「可以直接摆到场景上」的状态，而不是运算过程。
+// ---------------------------------------------------------------------------
+struct NetBallSnap
+{
+	float x, y, z;			// 球心世界坐标
+	uint8_t active;			// 1 = 球在飞
+	uint8_t held;			// 1 = 球在发球方手里
+	uint8_t lastHitter;		// 最后一个击球的人（0 / 1）
+	uint8_t pad;
+};
+
+struct NetSideSnap
+{
+	float x, z;				// 脚底位置（x 左右 / z 前后）
+	float swing;			// 挥拍剩余时间（>0 表示在挥）
+	uint8_t swingType;		// 挥拍动作 0 高球 / 1 扣杀 / 2 普通
+	uint8_t pad[3];
+};
+
+struct NetSnapshotPkt
+{
+	NetPktHeader h;			// type = NETPKT_SNAP, side = 0（主机）
+	uint32_t tick;			// 这个快照对应第几帧
+	NetBallSnap ball;
+	NetSideSnap side[2];	// 0 近端 / 1 远端
+	int16_t  scoreP, scoreAI;
+	int8_t   serveSide;
+	int8_t   over;
+	int8_t   lastPointWinner;
+	float    pointPause;
+	uint8_t  evt;			// 音效事件位：1 击球 / 2 落台 / 4 得分
+
+	// ---- 大比分（局分）----
+	// 主机是唯一跑规则的一方，局分也只能由它算，客机照抄
+	int8_t   roundP;		// 玩家赢了几局
+	int8_t   roundAI;		// AI 赢了几局
+	int8_t   roundNo;		// 现在是第几局
+	uint8_t  roundEnded;	// 1 = 本局刚结束，正在局间停顿
+	int8_t   roundWinner;	// 刚结束这局谁赢的
+
+	// ---- 相持回合数 / 发球得分（同样只有主机数得准）----
+	uint8_t  rally;			// 本分里球过网的次数（发球那次不算）
+	uint8_t  servePoint;	// 1 = 这一分是发球方拿下的
+	float    serveClock;	// 发球时限还剩几秒（客机照着画进度条）
+	uint8_t  serveTimeout;	// 1 = 这一分是发球超时判的
+	uint8_t  pad[3];
+
+	// 主机自己的外观（客机要拿它贴「对面」小人的脸、染对面打过来的球）
+	uint8_t  look[8];		// 同 NetInput::look，见 game/Appearance.h
+};
+
+// ---------------------------------------------------------------------------
+// 「再来一局」的协商包（赛末用，见上面 NetRematchCode）
+// 放在文件最后：它要用 NetPktHeader，而 NetPktHeader 在前面才声明
+// ---------------------------------------------------------------------------
+struct NetRematchPkt
+{
+	NetPktHeader h;			// type = NETPKT_REMATCH
+	uint8_t code;			// NetRematchCode
+	uint8_t pad[3];			// 对齐，别让 sizeof 变成 11
+};

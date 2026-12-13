@@ -1,0 +1,222 @@
+Add-Type -AssemblyName System.Drawing
+
+$outDir = "D:\Projects\AI\乒乓对决\源代码\assets\ui"
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+# 用系统黑体渲染白字黑底的小图，程序里用加色混合贴到屏幕上
+# -Alpha：额外把「黑底」写成 alpha=0、笔画写成 alpha=255（边缘按灰度渐变），
+#         这样这张字就能用普通 alpha 混合画成「不透明彩色笔画」，
+#         不会被加色混合糊到亮背景里（相持数字压在火焰上必须这么画）。
+function New-UiText {
+    param([string]$Text, [string]$File, [int]$FontSize = 56, [int]$Pad = 4, [switch]$Alpha)
+
+    $font = New-Object System.Drawing.Font("SimHei", $FontSize, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+    $probe = New-Object System.Drawing.Bitmap(1, 1)
+    $g0 = [System.Drawing.Graphics]::FromImage($probe)
+    $size = $g0.MeasureString($Text, $font, 4000, [System.Drawing.StringFormat]::GenericTypographic)
+    $g0.Dispose()
+    $probe.Dispose()
+
+    $w = [int][Math]::Ceiling($size.Width) + $Pad * 2
+    $h = [int][Math]::Ceiling($size.Height) + 8
+    $bmp = New-Object System.Drawing.Bitmap($w, $h)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::Black)
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.DrawString($Text, $font, [System.Drawing.Brushes]::White, $Pad, 4, [System.Drawing.StringFormat]::GenericTypographic)
+    $g.Dispose()
+
+    if ($Alpha) {
+        for ($y = 0; $y -lt $h; $y++) {
+            for ($x = 0; $x -lt $w; $x++) {
+                $c = $bmp.GetPixel($x, $y)
+                $lum = $c.R
+                if ($c.G -gt $lum) { $lum = $c.G }
+                if ($c.B -gt $lum) { $lum = $c.B }
+                # RGB 保留原样（笔画是白、背景是黑）：加色混合的老画法靠「黑=无」，
+                # 背景一旦写成白色，就会变成一块白方块。只额外补 alpha。
+                $bmp.SetPixel($x, $y, [System.Drawing.Color]::FromArgb($lum, $c.R, $c.G, $c.B))
+            }
+        }
+    }
+
+    $bmp.Save("$outDir\$File", [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    $font.Dispose()
+    Write-Output ("{0} -> {1}x{2}" -f $File, $w, $h)
+}
+
+New-UiText "我方"     "you.png"
+New-UiText "对方"     "ai.png"
+New-UiText "我方发球" "serveYou.png" 56 4 -Alpha
+New-UiText "对方发球" "serveAI.png" 56 4 -Alpha
+New-UiText "我方得分" "pointYou.png" 56 4 -Alpha
+New-UiText "对方得分" "pointAI.png" 56 4 -Alpha
+New-UiText "回合准备" "ready.png"
+New-UiText "我方获胜" "winYou.png" 72 4 -Alpha
+New-UiText "对方获胜" "winAI.png" 72 4 -Alpha
+New-UiText "按 Enter 开始比赛" "idle.png" 44
+New-UiText "R/F/V 发球(左中右) · 击球 上排 高球 · 中排 正常 · 下排 扣杀（三列为左中右）" "help.png" 28
+New-UiText "力度" "powerLabel.png" 44
+New-UiText ":" "colon.png" 56 4 -Alpha
+New-UiText "谁先到 11 分且领先 2 分获胜 · 每 2 分发球换人" "rule.png" 32
+
+for ($i = 0; $i -le 9; $i++) {
+    New-UiText "$i" ("d{0}.png" -f $i) 56 4 -Alpha
+}
+
+# ---------------------------------------------------------------------------
+# 主菜单（单机 / 联机 / 设置）用到的文字
+# ---------------------------------------------------------------------------
+New-UiText "乒乓对决" "m_title.png" 76
+New-UiText "OpenGL 3D 乒乓球 · 单机 / 联机对战" "m_sub.png" 30
+New-UiText "单机" "m_single.png" 48
+New-UiText "联机" "m_online.png" 48
+New-UiText "设置" "m_settings.png" 48
+New-UiText "选择 AI 强度" "m_choose.png" 52
+New-UiText "入门" "m_lv0.png" 44
+New-UiText "简单" "m_lv1.png" 44
+New-UiText "普通" "m_lv2.png" 44
+New-UiText "困难" "m_lv3.png" 44
+New-UiText "返回" "m_back.png" 38
+New-UiText "音量" "m_volume.png" 42
+New-UiText "相机灵敏度" "m_sens.png" 42
+New-UiText "显示" "m_display.png" 42
+New-UiText "分辨率" "m_res.png" 42
+New-UiText "窗口模式" "m_window.png" 38
+New-UiText "全屏模式" "m_full.png" 38
+New-UiText "－" "m_minus.png" 48
+New-UiText "＋" "m_plus.png" 48
+New-UiText "1000×640" "m_res0.png" 36
+New-UiText "1280×800" "m_res1.png" 36
+New-UiText "1600×900" "m_res2.png" 36
+New-UiText "联机功能暂未开放" "m_toast.png" 38
+New-UiText "Enter 快速开始 · Esc 退出 · 比赛中按 Tab 回菜单" "m_hint.png" 28
+New-UiText "跟显示器" "m_fps_vsync.png" 30
+New-UiText "不限" "m_fps_inf.png" 30
+New-UiText "帧率上限" "m_fps.png" 42
+New-UiText "联机对战" "m_net_title.png" 52
+New-UiText "建立房间" "m_host.png" 32
+New-UiText "加入房间" "m_join.png" 32
+New-UiText "对方 IP" "m_ip.png" 26
+New-UiText "未连接" "m_net_idle.png" 26
+New-UiText "正在连接…" "m_net_wait.png" 26
+New-UiText "已连接 · 按 Enter 开局" "m_net_ok.png" 26
+New-UiText "连接失败 · 检查 IP 与防火墙" "m_net_fail.png" 26
+New-UiText "IP 格式不对 · 例如 192.168.1.7" "m_ip_bad.png" 24
+New-UiText "点框直接输入 · Delete 清空 · 回车连接" "m_ip_tip.png" 20
+New-UiText "本机地址" "m_myip.png" 26
+New-UiText "局" "m_round.png" 28
+New-UiText "本局结束" "m_round_end.png" 46 4 -Alpha
+New-UiText "赛制" "m_rounds.png" 26
+New-UiText "3局2胜" "m_bo3.png" 26
+New-UiText "5局3胜" "m_bo5.png" 26
+New-UiText "7局4胜" "m_bo7.png" 26
+New-UiText "回合" "m_rally.png" 26
+New-UiText "发球得分" "m_serve_point.png" 46 4 -Alpha
+New-UiText "发球超时" "m_serve_timeout.png" 46 4 -Alpha
+New-UiText "取消房间" "m_cancel.png" 26
+New-UiText "Esc 取消房间" "m_net_esc.png" 22
+New-UiText "等待对手加入…" "m_net_host_wait.png" 26
+New-UiText "?" "m_qmark.png" 34
+New-UiText "操作说明" "m_help_title.png" 40
+New-UiText "移动　W A S D" "m_hk1.png" 26
+New-UiText "发球　R 左 · F 中 · V 右" "m_hk2.png" 26
+New-UiText "高球　U J M　正常　I K ,　扣杀　O L ." "m_hk3.png" 26
+New-UiText "U I O 打左边　J K L 打中间　M , . 打右边" "m_hk4.png" 26
+New-UiText "视角　鼠标拖动　Shift + 方向键微调" "m_hk5.png" 26
+New-UiText "Backspace 复位相机　F1 显示击球范围" "m_hk6.png" 26
+New-UiText "F2 切换帧率　F12 截图　Tab 回主菜单" "m_hk7.png" 26
+New-UiText "Enter 开局　Esc 退出或返回" "m_hk8.png" 26
+$letters = @{
+  'A'='a';'B'='b';'C'='c';'D'='d';'E'='e';'F'='f';'G'='g';'H'='h';'I'='i';'J'='j';'K'='k';'L'='l';'M'='m'
+  'N'='n';'O'='o';'P'='p';'Q'='q';'R'='r';'S'='s';'T'='t';'U'='u';'V'='v';'W'='w';'X'='x';'Y'='y';'Z'='z'
+}
+foreach ($k in $letters.Keys) { New-UiText $k ("m_k_" + $letters[$k] + ".png") 40 12 }
+New-UiText "," "m_k_comma.png" 30
+New-UiText "." "m_k_dot.png" 30
+New-UiText ";" "m_k_semi.png" 30
+New-UiText "'" "m_k_quote.png" 30
+New-UiText "[" "m_k_lb.png" 30
+New-UiText "]" "m_k_rb.png" 30
+New-UiText "\" "m_k_bslash.png" 30
+New-UiText "/" "m_k_slash.png" 30
+New-UiText "ESC" "m_k_esc.png" 28
+New-UiText "TAB" "m_k_tab.png" 28
+New-UiText "CAPS" "m_k_caps.png" 26
+New-UiText "ENTER" "m_k_enter.png" 26
+New-UiText "SHIFT" "m_k_shift.png" 26
+New-UiText "CTRL" "m_k_ctrl.png" 26
+New-UiText "ALT" "m_k_alt.png" 26
+New-UiText "SPACE" "m_k_space.png" 26
+New-UiText "BKSP" "m_k_bksp.png" 26
+for ($i = 1; $i -le 12; $i++) { New-UiText ("F" + $i) ("m_k_f" + $i + ".png") 26 }
+New-UiText "移动" "m_kg_move.png" 26
+New-UiText "发球" "m_kg_serve.png" 26
+New-UiText "击球" "m_kg_hit.png" 26
+New-UiText "视角" "m_kg_cam.png" 26
+New-UiText "高球 U J M ・ 正常 I K , ・ 扣杀 O L ." "m_hkA.png" 24
+New-UiText "U I O 打左边 ・ J K L 打中间 ・ M , . 打右边" "m_hkB.png" 24
+New-UiText "Shift + 方向键微调 ・ Backspace 复位相机" "m_hkC.png" 24
+New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkD.png" 24
+New-UiText "WASD 移动 ・ R F V 发球 左中右 ・ Enter 开局" "m_hkE.png" 24
+New-UiText "高球 U J M ・ 正常 I K , ・ 扣杀 O L ." "m_hkF.png" 24
+New-UiText "落点  U I O 打左边 ・ J K L 打中间 ・ M , . 打右边" "m_hkG.png" 24
+New-UiText "Shift + 方向键 调相机 ・ Backspace 复位 ・ Esc 返回" "m_hkH.png" 24
+New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkI.png" 24
+New-UiText "↑" "m_k_up.png" 28
+New-UiText "↓" "m_k_down.png" 28
+New-UiText "←" "m_k_left.png" 28
+New-UiText "→" "m_k_right.png" 28
+
+# ---- 外观页（第 37 轮新增）----
+New-UiText "外观" "m_looks.png" 48
+New-UiText "头像" "m_lab_av.png" 34
+New-UiText "乒乓球颜色" "m_lab_ball.png" 34
+New-UiText "拖尾颜色" "m_lab_trail.png" 34
+
+# ---- 联机赛末「再来一局」（第 38 轮新增）----
+# 联机打完一局不能单边重开：一个人按 Enter 就在自己这边开新局，对面还停在
+# 结算画面，比分和球全对不上。所以按 Enter 只是「提议」，等对面点头才一起开。
+New-UiText "再来一局？" "m_rm_title.png" 40
+New-UiText "已发出请求，等对方同意" "m_rm_wait.png" 26
+New-UiText "Esc 取消请求" "m_rm_esc.png" 24
+New-UiText "对方想再来一局" "m_rm_ask.png" 26
+New-UiText "Y 同意    N 拒绝" "m_rm_yesno.png" 30
+New-UiText "对方拒绝了，按 Enter 可再申请" "m_rm_no.png" 24
+New-UiText "对方已离开房间" "m_rm_gone.png" 30
+New-UiText "按 Enter 提议再来一局" "m_rm_enter.png" 32
+New-UiText "对方离开了，已回到主菜单" "m_rm_back.png" 24
+
+# ---- 服务器联机（中继 + 房间号，第 39 轮新增）----
+# 跨网/异地只能走「先连服务器、再按房间号配对」，所以单独一页，
+# 两个输入框：服务器地址（房主把 ngrok 地址念给对方）+ 6 位房间号。
+New-UiText "服务器联机" "m_srv_title.png" 48
+New-UiText "服务器地址" "m_srv_addr.png" 26
+New-UiText "房间号" "m_srv_code.png" 26
+New-UiText "创建房间" "m_srv_host.png" 32
+New-UiText "进入房间" "m_srv_join.png" 32
+New-UiText "正在连服务器…" "m_srv_wait.png" 26
+New-UiText "房间已开 · 房间号" "m_srv_roomok.png" 26
+New-UiText "服务器连不上 · 检查地址与隧道" "m_srv_fail.png" 24
+New-UiText "房间号不存在或已满" "m_srv_noroom.png" 24
+New-UiText "对方已进房 · 按 Enter 开局" "m_srv_peer.png" 26
+New-UiText "点框输入 · 回车提交 · Delete 清空" "m_srv_tip.png" 20
+New-UiText "该地址同时给对面 · 房间号 6 位字母数字" "m_srv_tip2.png" 20
+New-UiText "房间号要 6 位字母或数字" "m_srv_code_bad.png" 24
+New-UiText "先填服务器地址 · 例 1.tcp.vip.cpolar.cn:20013" "m_srv_need_addr.png" 18
+
+# 服务器页的字符字形：地址/房间号要打字母，HUD 原来只有数字贴图，
+# 所以单独出一套「白笔画 + 透明底」（-Alpha），drawGlyphText 直接 alpha 混合。
+for ($i = 0; $i -le 9; $i++) { New-UiText "$i" ("s_d{0}.png" -f $i) 34 4 -Alpha }
+$lmap = @{
+  'A'='a';'B'='b';'C'='c';'D'='d';'E'='e';'F'='f';'G'='g';'H'='h';'I'='i';'J'='j';'K'='k';'L'='l';'M'='m'
+  'N'='n';'O'='o';'P'='p';'Q'='q';'R'='r';'S'='s';'T'='t';'U'='u';'V'='v';'W'='w';'X'='x';'Y'='y';'Z'='z'
+}
+foreach ($k in $lmap.Keys) { New-UiText $k ("s_" + $lmap[$k] + ".png") 34 3 -Alpha }
+# 小写字形（cpolar / ngrok 这类域名都是小写，地址框要照着原样显示，别一律糊成大写）
+foreach ($k in $lmap.Keys) { New-UiText $k.ToLower() ("sl_" + $lmap[$k] + ".png") 34 2 -Alpha }
+New-UiText "." "s_dot.png" 34 1 -Alpha
+New-UiText ":" "s_colon.png" 34 1 -Alpha
+New-UiText "-" "s_dash.png" 34 2 -Alpha
+

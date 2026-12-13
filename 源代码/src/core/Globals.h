@@ -1,0 +1,100 @@
+#pragma once
+// ===========================================================================
+// core/Globals.h —— 全局上下文（窗口 / 相机 / 光源 / 场景根 / 游戏状态 / 自检开关）
+//
+// 这些量被多个模块共享，集中放在这里统一声明，定义都在 Globals.cpp。
+// 各模块只读自己需要的部分，不在这里塞业务数据（球、比分在 game/ 里）。
+// ===========================================================================
+
+#include "Angel.h"
+#include <glm/glm.hpp>
+#include "Camera.h"
+#include "SceneGraph.h"
+
+// ---- 窗口 ----
+extern int WIDTH;
+extern int HEIGHT;
+extern const char* WINDOW_TITLE;
+extern GLFWwindow* gWindow;
+
+// ---- 相机 ----
+extern Camera* camera;
+extern glm::vec3 viewTarget;		// 自由浏览时的注视点
+extern bool dragging;
+extern double lastMouseX;
+extern double lastMouseY;
+
+// ---- 场景 ----
+extern SceneNode* rootNode;
+
+// ---- 房间尺寸（定义在 world/Scene.cpp）----
+extern const float ROOM_HALF;		// 墙到中心的距离
+extern const float ROOM_HEIGHT;		// 层高
+
+// ---- 光源 ----
+extern glm::vec3 lightPos;
+extern glm::vec3 lightColor;
+extern glm::vec3 ambientColor;
+extern glm::mat4 shadowMatrix;
+
+// ---- 游戏阶段 ----
+// GS_MENU：停在主菜单（单机 / 联机 / 设置），相机还是自由环绕
+enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER };
+extern GameState gameState;
+
+// ---- 菜单里的可调项 ----
+extern int aiLevel;				// AI 强度：0 入门 / 1 简单 / 2 普通 / 3 困难
+extern float volumeMaster;		// 主音量 0~1（设置页可调）
+extern float camSens;			// 鼠标转视角灵敏度倍率（0.3~2.0）
+extern bool fullscreenOn;		// 当前是不是全屏
+extern int resolutionIndex;		// 窗口分辨率档位：0 1000x640 / 1 1280x800 / 2 1600x900
+extern int matchBestOf;			// 赛制：3 / 5 / 7 局几胜（赢 (matchBestOf+1)/2 局拿下整场）
+
+// ---- 键盘状态（WASD 之类的持续按键）----
+extern bool keyDown[512];
+
+// ---- 玩家视角（鼠标拖动改这两个值）----
+extern float playYaw;				// 水平偏航角（度）
+extern float playPitch;				// 俯仰角（度，正数向下看）
+
+// ---- 比赛相机相对玩家脚底的位置偏移（米，世界坐标）----
+// 按住 Shift + 方向键 / W S 可以现场调试，Backspace 复位
+extern glm::vec3 camOffset;
+glm::vec3 cameraDefaultOffset();	// 默认偏移（复位用）
+
+// ---- 击球范围可视化（F1 切换）----
+extern bool showReach;			// true = 画出双方拍子的有效击球范围
+extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
+extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
+extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
+
+// ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
+const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球
+extern SceneNode* ballTrailNodes[BALL_TRAIL_COUNT];
+extern int reachPreview;			// -1 = 正常（随动作变化）；0/1/2 = 强制显示该动作的范围
+
+// ---- 自检 / 预览开关（命令行参数）----
+extern bool autoMode;			// --auto：渲染若干帧后截图退出
+extern bool autoGame;			// --auto-game：自动开局跑一段
+extern bool noAutoServe;		// --noserve：自检时故意不发球，验「发球时限」判罚
+extern int frameCount;
+extern int AUTO_MODE_FRAMES;
+extern int autoShotType;		// --shot N：自动击球时用第 N 种动作
+extern int netHits;				// 撞网次数统计
+extern int posePreview;			// --pose N：只摆第 N 种挥拍姿势
+extern bool walkPreview;		// --walk：摆成侧移碎步姿势
+extern double lastFrameTime;
+
+// ---- 垂直同步（F2 切换；默认开，画面不撕裂、帧间隔稳定）----
+extern bool vsyncOn;
+void applyVsync(bool on);			// 立刻把当前的垂直同步状态应用到窗口
+
+// ---- 帧率上限（设置页第 5 行 / F2 循环切换）----
+// 0 = 跟随显示器（垂直同步）  1 = 60  2 = 120  3 = 144  4 = 不限
+extern int fpsMode;
+void applyFpsMode();			// 按 fpsMode 设置垂直同步与限速
+float fpsTargetFps();			// 当前限速（帧/秒），返回 0 表示不额外限速
+
+// ---- 伪随机（固定种子，自检可复现）----
+float rand01();
+float randRange(float a, float b);

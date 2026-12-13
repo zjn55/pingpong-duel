@@ -1,0 +1,49 @@
+#pragma once
+// ===========================================================================
+// ui/Menu.h —— 主菜单（单机 / 联机 / 设置）
+//
+// 菜单本身不画 3D 场景，它只是在 HUD 层上叠几个矩形按钮 + 预渲染文字贴图，
+// 所以需要 ui/Hud.h 提供的那套 2D 画法（正交投影 + 贴图 / 纯色矩形）。
+//
+// 状态：
+//   menuPage == MP_NONE      不在菜单里（比赛中）
+//   MP_MAIN                  主菜单：单机 / 联机 / 设置
+//   MP_DIFFICULTY            选 AI 强度（入门 / 简单 / 普通 / 困难）
+//   MP_NET                   联机（建立房间 / 加入房间）
+//   MP_LOOKS                 外观（头像 / 球色 / 拖尾色）
+//
+// 对外接口：
+//   menuOpen()                回到主菜单（gameState 置 GS_MENU）
+//   menuUpdate(dt, mx, my)    每帧推进（悬浮高亮 + 提示条倒计时）
+//   menuDraw()                画菜单（在 drawHud() 之后调用）
+//   menuClick(x, y)           鼠标左键，返回 true = 点到了菜单
+//   menuKey(key)              键盘，返回 true = 这个键被菜单吃掉了
+// ===========================================================================
+
+enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER };
+extern MenuPage menuPage;
+
+void menuOpen();								// 开菜单（主页面）
+void menuStartMatch();							// 按当前强度开局
+void menuUpdate(float dt, double mx, double my);	// 每帧
+void menuDraw();								// 画
+bool menuClick(double x, double y);				// 鼠标左键
+// 鼠标位置是不是压在「可点的东西」上（按钮 / 输入框 / ？面板）。
+// main.cpp 用它区分「点按钮」和「按空白处拖动看场景」。
+bool menuHitAny(double x, double y);
+bool menuKey(int key);							// 键盘
+
+// ---- 自检入口（--ip-type 用）：等价于「点一下输入框，再逐字符敲进去」----
+void menuTypeIP(const char* s);
+
+// ---- 自检入口（--help 用）：等价于「点一下右上角的 ?」，直接把操作说明展开 ----
+void menuShowHelp();
+
+// ---- 底部红色提示条：临时说一句（默认是「联机暂未开放」，联机异常时换成别的）----
+// 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png），例如 "m_rm_back"
+//       sec —— float，挂多少秒
+void menuShowNotice(const char* tex, float sec);
+
+// ---- 显示设置（也放在菜单模块里，因为它只碰窗口，不碰场景）----
+void applyFullscreen(bool on);					// 全屏 / 窗口切换
+void applyResolution(int idx);					// 换窗口分辨率（0/1/2 三档）

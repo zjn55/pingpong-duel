@@ -1,0 +1,1517 @@
+// ===========================================================================
+// game/Match.cpp —— 比赛规则 + 双方控制 + 击球解算
+//
+// 本文件只做「玩法」，不碰 OpenGL：
+//   移动 → 判定 → 挥拍动画 → 到击球点再给球速度（绝不提前、绝不挪球）
+// ===========================================================================
+#include "Angel.h"
+#include "Match.h"
+#include "../game/Ball.h"
+#include "Appearance.h"
+#include "../core/Globals.h"
+#include "../core/SceneGraph.h"
+#include "../world/Person.h"
+#include "../world/Scoreboard.h"
+#include "../audio/Audio.h"
+#include <cmath>
+#include <cstdlib>
+
+// ---- 对外常量 ----
+const int WIN_SCORE = 11;				// 11 分制
+const float ROUND_PAUSE = 2.0f;			// 每分之间停 2 秒
+const float ROUND_END_PAUSE = 10.0f;		// 一局打完停 10 秒（敲锣 + 看大比分）
+const float SERVE_TIME = 8.0f;			// 发球时限 8 秒，超时判这一分输
+const float PERSON_RADIUS = 0.28f;		// 小人身体半径（挡球桌用）
+const float PLAYER_SPEED = 2.6f;		// 玩家移动速度 m/s
+const float REACH_RADIUS = 0.50f;		// 玩家拍子能碰到的半径（贴着拍面那一小块）
+
+// ---- 内部常量 ----
+
+static const float SLIDE_MAX = 0.28f;		// 自动够球时身体最多侧移多少米（不许瞬移）
+static const float PLAYER_Z_MIN = 0.95f;
+static const float PLAYER_Z_MAX = 2.90f;
+static const float AI_Z = -2.10f;
+static const float AI_Z_MIN = -2.85f;		// AI 最后退到这里（再退就要撞到长椅了）
+static const float AI_Z_MAX = -1.68f;		// AI 最前只到球台端边外一点点（1.37 + 0.28 半径）
+static const float X_LIMIT = 2.20f;		// 左右活动范围
+static const float CONTACT_T = 0.42f;			// 挥拍到 42% 是动作上的「击球瞬间」（发球就从这一下出手）
+static const float CONTACT_MIN = 0.10f;			// 球拍从这个进度（10%）起才开始参与判定
+static const float SWING_WINDOW_END = 0.80f;	// 判定窗一直开到挥拍进度 80%
+static const float REACH_FORWARD = 0.22f;		// 判定盒整体往身前挪这么多（米）
+
+// ---------------------------------------------------------------------------
+// AI 强度四档（菜单里选的那 4 个按钮就是这个数组的下标）
+//   速度：每秒能挪多少米（左右和前后都用它）
+//   失误：这一拍直接放弃的概率（越大越菜）
+//   预判：接球判定盒放大多少倍（越小越严格）
+//   反应：球过来之后多久才开始跑位（越大越迟钝）
+//   误差：预判落点算偏多少米（越大越站不准）
+//   aiLevel 定义在 core/Globals.h，0 入门 / 1 简单 / 2 普通 / 3 困难
+// ---------------------------------------------------------------------------
+static const float AI_SPEED_TABLE[4] = { 1.15f, 1.55f, 1.90f, 2.30f };
+static const float AI_MISS_TABLE[4] = { 0.58f, 0.42f, 0.28f, 0.15f };
+static const float AI_REACH_TABLE[4] = { 1.25f, 1.42f, 1.60f, 1.80f };
+static const float AI_REACT_TABLE[4] = { 0.55f, 0.40f, 0.26f, 0.14f };
+static const float AI_AIM_ERR_TABLE[4] = { 0.55f, 0.36f, 0.20f, 0.08f };
+
+// 取当前强度对应的参数（越界自动夹到 0~3）
+static int aiIdx() { return (aiLevel < 0) ? 0 : ((aiLevel > 3) ? 3 : aiLevel); }
+static float aiSpeed() { return AI_SPEED_TABLE[aiIdx()]; }
+static float aiMiss() { return AI_MISS_TABLE[aiIdx()]; }
+static float aiReachGrow() { return AI_REACH_TABLE[aiIdx()]; }
+static float aiReactTime() { return AI_REACT_TABLE[aiIdx()]; }
+static float aiAimErr() { return AI_AIM_ERR_TABLE[aiIdx()]; }
+
+// 夹取小工具（避免到处写 if）
+static float clampf(float v, float lo, float hi)
+{
+	if (v < lo) return lo;
+	if (v > hi) return hi;
+	return v;
+}
+
+// ---- 全局状态 ----
+MatchState match;
+PlayerState playerState;
+PlayerState aiState;
+int aiHitCount = 0;			// AI 成功回球次数（自检统计用）
+PersonRig playerRig;
+PersonRig aiRig;
+
+// ---------------------------------------------------------------------------
+// 三个小工具：按「阵营编号」取状态 / 取姿势 / 取位置
+// ---------------------------------------------------------------------------
+static PlayerState& stateOf(int side) { return (side == 0) ? playerState : aiState; }
+static PersonRig& rigOf(int side) { return (side == 0) ? playerRig : aiRig; }
+
+// ---------------------------------------------------------------------------
+// 联机模式开关：打开后 1 号位不再跑 AI，而是听「这一 tick 的输入帧」；0 号位也不再读键盘
+// 参数：on        —— bool，true = 联机（两人都是人）
+//       localSide —— int，本机是几号位（0 近端 / 1 远端），只影响相机挂在哪边
+// ---------------------------------------------------------------------------
+static bool netMode = false;
+static int  netSide = 0;
+static int  tickMX[2] = { 0, 0 };		// 本 tick 两个方向的左右输入
+static int  tickMZ[2] = { 0, 0 };		// 本 tick 两个方向的前后输入
+
+void matchSetNetMode(bool on, int localSide)
+{
+	netMode = on;
+	netSide = localSide;
+	tickMX[0] = tickMX[1] = 0;
+	tickMZ[0] = tickMZ[1] = 0;
+	if (netMode) aiState.serveTimer = 0.0f;		// 联机里 1 号位是人，不需要 AI 自动发球
+}
+
+bool matchIsNetMode() { return netMode; }
+
+// 设置某个方向这一 tick 的移动输入（-1/0/+1）
+void matchSetTickInput(int side, int mx, int mz)
+{
+	if (side < 0 || side > 1) return;
+	tickMX[side] = (mx < -1) ? -1 : ((mx > 1) ? 1 : mx);
+	tickMZ[side] = (mz < -1) ? -1 : ((mz > 1) ? 1 : mz);
+}
+
+// 动作（0 高球 / 1 正常 / 2 扣杀）→ 关键帧组（0 高球 / 1 扣杀 / 2 普通）
+static int swingTypeForAction(int a)
+{
+	if (a == 0) return 0;
+	if (a == 2) return 1;
+	return 2;
+}
+
+// ---------------------------------------------------------------------------
+// 圆 vs 球桌（俯视图）：把小人从球桌里推出来，禁止穿桌
+// 参数：p —— glm::vec3，想去的脚底位置
+// 返回值：glm::vec3，修正后不会穿进球桌的位置
+// ---------------------------------------------------------------------------
+glm::vec3 resolveTableCollision(const glm::vec3& p)
+{
+	const float hx = TABLE_WIDTH * 0.5f;
+	const float hz = TABLE_LENGTH * 0.5f;
+
+	float cx = p.x, cz = p.z;
+
+	float nx = cx;
+	if (nx < -hx) nx = -hx;
+	if (nx > hx) nx = hx;
+	float nz = cz;
+	if (nz < -hz) nz = -hz;
+	if (nz > hz) nz = hz;
+
+	float dx = cx - nx;
+	float dz = cz - nz;
+	float d2 = dx * dx + dz * dz;
+
+	if (d2 > PERSON_RADIUS * PERSON_RADIUS) return p;
+
+	if (d2 > 1e-6f) {
+		float d = sqrtf(d2);
+		float push = PERSON_RADIUS - d;
+		return glm::vec3(cx + dx / d * push, p.y, cz + dz / d * push);
+	}
+
+	// 人已经在矩形内部：沿穿透最浅的方向推出去
+	float penX = hx + PERSON_RADIUS - fabsf(cx);
+	float penZ = hz + PERSON_RADIUS - fabsf(cz);
+	if (penX < penZ) cx += (cx >= 0.0f) ? penX : -penX;
+	else             cz += (cz >= 0.0f) ? penZ : -penZ;
+	return glm::vec3(cx, p.y, cz);
+}
+
+// ---------------------------------------------------------------------------
+// 换发球：每 2 分换一次，10:10 之后每 1 分换一次（正式规则）
+// ---------------------------------------------------------------------------
+static void updateServeSide()
+{
+	int total = match.scorePlayer + match.scoreAI;
+	int interval = (match.scorePlayer >= 10 && match.scoreAI >= 10) ? 1 : 2;
+	int k = total / interval;
+	match.serveSide = (k % 2 == 0) ? match.firstServer : (1 - match.firstServer);
+}
+
+// ---------------------------------------------------------------------------
+// 整场要赢几局：(matchBestOf + 1) / 2（3 局 2 胜 → 2，5 局 3 胜 → 3，7 局 4 胜 → 4）
+// ---------------------------------------------------------------------------
+int matchRoundsToWin()
+{
+	int n = (matchBestOf + 1) / 2;
+	if (n < 1) n = 1;
+	return n;
+}
+
+// ---------------------------------------------------------------------------
+// 是否已经分出胜负：先到 11 分且领先 2 分（这里指「一局」结束）
+// ---------------------------------------------------------------------------
+static bool hasWinner()
+{
+	if (match.scorePlayer >= WIN_SCORE && match.scorePlayer - match.scoreAI >= 2) return true;
+	if (match.scoreAI >= WIN_SCORE && match.scoreAI - match.scorePlayer >= 2) return true;
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 相持计数用的两个量（只在本文件里用）
+//   rallyPrevZ   —— 上一帧球心的 z，用来发现「穿过球网」（球网在 z = 0）
+//   rallyNetPassed —— 发球飞过去的那一次过网只记「已经过网」，不计入来回数
+// ---------------------------------------------------------------------------
+static bool  rallyNetPassed = false;
+static float rallyPrevZ = 0.0f;
+static int   rallyPrevHitter = -1;		// 上一帧的 lastHitter，用来发现「换人击球」
+
+// ---------------------------------------------------------------------------
+// 判分：谁得分 → 加分、写比分牌、进入 2 秒停顿、换发球、判胜负
+// 参数：who —— int，0 玩家得分 / 1 AI 得分
+// ---------------------------------------------------------------------------
+static void awardPoint(int who)
+{
+	if (match.pointPause > 0.0f) return;		// 已经在停顿里，别重复判
+
+	if (who == 0) match.scorePlayer++;
+	else          match.scoreAI++;
+
+	match.lastPointWinner = who;
+	match.pointPause = ROUND_PAUSE;
+
+	// 「发球得分」：这一分是发球方发的球、而且对手一拍都没碰到（球就落台/出界了）
+	// 中间只要对手接过来一次，这一分再怎么也是「发球方得分」而不是「发球得分」
+	match.servePoint = (who == match.pointServer && !match.rallyOppHit);
+
+	// 本分结束 → 相持数字从这一刻起消失，下次从 0 重新数
+	match.rally = 0;
+	match.rallyCross = 0;
+	match.rallyPopT = 0.0f;
+
+	updateServeSide();
+	setScoreDisplay(match.scorePlayer, match.scoreAI);
+
+	audioLoop("step", 0.0f);				// 站定了，脚步底噪停掉
+
+	if (hasWinner()) {
+		// 本局打完：先记进大比分（牌子下排立刻更新，停顿里能看到「1 : 0」）
+		if (who == 0) match.roundsPlayer++;
+		else          match.roundsAI++;
+		match.roundEnded = true;
+		match.roundWinner = who;
+		setRoundDisplay(match.roundsPlayer, match.roundsAI);
+
+		// 局间休息动画从「现在的站位」开始算，所以这里先把出发点标记清掉
+		playerState.seatInit = false;
+		aiState.seatInit = false;
+		playerState.sit = 0.0f;
+		aiState.sit = 0.0f;
+
+		// 一局结束敲一声锣（真实录音，CC0），再给 10 秒喘口气：大比分刚变，
+		// 玩家需要时间看清「1:0」、也想歇一下手，2 秒太赶。
+		audioPlay("gong", 0.85f);
+		match.pointPause = ROUND_END_PAUSE;
+
+		// 赢够局数 → 整场结束；否则等停顿结束、由 matchUpdate 开下一局
+		int need = matchRoundsToWin();
+		if (match.roundsPlayer >= need || match.roundsAI >= need) {
+			match.over = true;
+			gameState = GS_OVER;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 局间切换：把这一局的小分清零、局数 +1、上一局的负方先发球
+//   （正式乒乓球规则：一局结束后，下一局由上一局的接发球方先发球）
+// 只由 updateMatch 在「本局结束的 2 秒停顿走完」时调用，玩家看不到比分突然跳变。
+// ---------------------------------------------------------------------------
+static void startNextRound()
+{
+	match.scorePlayer = 0;
+	match.scoreAI = 0;
+	match.roundEnded = false;
+	match.roundNo++;
+	if (match.roundWinner == 0 || match.roundWinner == 1)
+		match.firstServer = 1 - match.roundWinner;		// 负方先发
+	match.serveSide = match.firstServer;
+	match.lastPointWinner = -1;
+
+	setScoreDisplay(0, 0);								// 小分归零，局分保持
+}
+
+// ---------------------------------------------------------------------------
+// 开下一分之前，把两个人挪回各自半场的中间站位
+//   只在「2 秒停顿结束、下一回合真的开始时」调用（不是判完分就立刻挪），
+//   这样得分那一下两个人还停在刚才接球的位置上，画面不会突然一跳。
+//   顺带把挥拍 / 自动侧移 / 发球待办全部清掉：不清的话，下一回合第一帧
+//   会被上一拍的 slideTo 继续往回拽，看着像自己漂移。
+// 参数：无
+// ---------------------------------------------------------------------------
+static void resetBothForNextRound()
+{
+	playerState.pos = glm::vec3(0.0f, 0.0f, 2.10f);
+	playerState.swing = 0.0f;
+	playerState.hitPending = false;
+	playerState.pendingServe = false;
+	playerState.slideTime = 0.0f;
+	playerState.slideT = 0.0f;
+	playerState.slideFrom = playerState.pos.x;
+	playerState.slideTo = playerState.pos.x;
+	playerState.slideFromZ = playerState.pos.z;
+	playerState.slideToZ = playerState.pos.z;
+	playerState.contactValid = false;
+
+	aiState.pos = glm::vec3(0.0f, 0.0f, AI_Z);
+	aiState.swing = 0.0f;
+	aiState.hitPending = false;
+	aiState.pendingServe = false;
+	aiState.slideTime = 0.0f;
+	aiState.slideT = 0.0f;
+	aiState.slideFrom = aiState.pos.x;
+	aiState.slideTo = aiState.pos.x;
+	aiState.slideFromZ = aiState.pos.z;
+	aiState.slideToZ = aiState.pos.z;
+	aiState.contactValid = false;
+	aiState.aiTried = false;
+	aiState.aiAimValid = false;			// 清掉上一回合的预判点，回中站位
+	aiState.aiAimTimer = 0.0f;
+	aiState.aiReact = 0.0f;
+	aiState.aiErrX = 0.0f;
+	aiState.aiErrZ = 0.0f;
+
+	// 局间休息结束：坐姿归零、朝向复原、腿脚回站姿（否则下一回合第一帧人是瘸的）
+	playerState.sit = 0.0f;
+	playerState.seatInit = false;
+	aiState.sit = 0.0f;
+	aiState.seatInit = false;
+	if (playerRig.root != NULL) playerRig.root->rotation.y = 0.0f;
+	if (aiRig.root != NULL) aiRig.root->rotation.y = 180.0f;
+}
+
+// ---------------------------------------------------------------------------
+// 发球方手心的世界坐标（球握在这里，随人移动而移动）
+// 参数：side —— int，0 玩家 / 1 AI
+// 返回值：glm::vec3，手心位置
+// ---------------------------------------------------------------------------
+glm::vec3 handWorldPos(int side)
+{
+	const glm::vec3& p = (side == 0) ? playerState.pos : aiState.pos;
+	float fz = (side == 0) ? -0.26f : 0.26f;		// 身前
+	return glm::vec3(p.x - 0.13f, p.y + 1.06f, p.z + fz);
+}
+
+// ---------------------------------------------------------------------------
+// 不同动作的「有效击球范围」：球心相对拍面的偏移 + 半径
+// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀
+// 返回值：glm::vec3，范围球球心相对拍面中心的位移（米，只动 y）
+// 说明：
+//   扣杀是从上往下压，够得到的是明显偏高的球 → 球心上抬、半径略放大；
+//   放高球是从下往上挑，够到的是偏低的球 → 球心略微下沉；
+//   正常击球就在拍面高度上，不偏。
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 各动作的判定盒中心相对拍面的偏移
+// 实测：球飞到拍面平面时的高度大多在 0.8~1.1 米（刚从台面弹起来的那一段），
+// 所以盒子不能全挂在拍面上，要整体往下让一点，才盖得住真实来球。
+//   放高球：盒子底 0.47 / 顶 0.91，专管贴台面的低球
+//   正常　：盒子底 0.75 / 顶 1.27，管中间段（2026-12-13 抬高：原来顶只到 1.17，
+//          来球从网口过来时高度常在 1.2 上下，卡在边上打不到）
+//   扣杀　：盒子底 1.10 / 顶 1.54，只管高球，低球进不来；
+//          它和正常盒只在上沿重合约 0.17 米，正是「部分重合但不多」
+// ---------------------------------------------------------------------------
+glm::vec3 reachCenterOffset(int action)
+{
+	if (action == 0) return glm::vec3(0.0f, -0.26f, 0.0f);	// 放高球：整体下移，只管低球
+	if (action == 2) return glm::vec3(0.0f, -0.05f, 0.0f);	// 扣杀：高位（击球姿势本身就高 0.32 米）
+	return glm::vec3(0.0f, 0.06f, 0.0f);					// 正常击球：抬到拍面略微偏上
+}
+
+// 各动作的范围盒子：三个方向的半边长（米）
+// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀；isPlayer —— bool，true = 玩家
+// 返回值：glm::vec3，盒子沿 x / y / z 的半边长
+//
+// 高度（y 半边长）压到 0.22~0.26：盒子只有半米左右高，不再是原来那种一米多的大罩子，
+// 三种动作各管一段高度——想打高球就得扣杀，想打低球就得放高球。
+glm::vec3 reachHalfExtents(int action, bool isPlayer)
+{
+	glm::vec3 h;
+	if (action == 0)      h = glm::vec3(0.42f, 0.22f, 0.42f);	// 放高球：扁，位置低
+	else if (action == 2) h = glm::vec3(0.45f, 0.22f, 0.45f);	// 扣杀：扁，位置高
+	else                  h = glm::vec3(0.45f, 0.26f, 0.45f);	// 正常击球：上半截加高一点
+	if (!isPlayer) h *= 1.12f;			// AI 的盒子略宽一点（它靠判定窗追球，不靠放大范围蒙）
+	return h;
+}
+
+// ---------------------------------------------------------------------------
+// 判定盒的盒心：拍面 + 动作偏移（扣杀上抬 / 放高球下沉）+ 往身前挪一点
+// 参数：
+//   side   —— int，0 玩家 / 1 AI
+//   action —— int，0 高球 / 1 正常 / 2 扣杀
+// 返回值：glm::vec3，盒心世界坐标
+// 说明：判定和画面上那个框都用这个函数，保证「看到哪就能打到哪」。
+// ---------------------------------------------------------------------------
+glm::vec3 reachBoxCenter(int side, int action)
+{
+	glm::vec3 c = paddleWorldPos(rigOf(side)) + reachCenterOffset(action);
+	// 玩家朝 -Z、AI 朝 +Z：往球飞来的方向挪，覆盖拍子真正扫过的那一小段
+	c.z += (side == 0) ? -REACH_FORWARD : REACH_FORWARD;
+	return c;
+}
+
+// ---------------------------------------------------------------------------
+// 够不够得着：判定的球心就是「球拍」，范围就是拍子能扫到的那一小块
+// 参数：
+//   side   —— int，0 玩家 / 1 AI
+//   bp     —— glm::vec3，球的位置
+//   action —— int，要用的动作（决定盒子的大小和高度，默认 1 = 正常击球）
+// 返回值：bool，true 表示在盒子范围内
+//
+// 说明：判定区就是一个轴对齐长方体，盒心 = 拍面 + 动作偏移，
+//       三个方向分别比较 |dx| / |dy| / |dz| 是否超过半边长；
+//       屏幕上的盒子用的就是这组数，所以「看到多少就能打多少」。
+// ---------------------------------------------------------------------------
+bool ballInReach(int side, const glm::vec3& bp, int action, float grow)
+{
+	const bool isPlayer = (side == 0);
+
+	glm::vec3 center = reachBoxCenter(side, action);
+	glm::vec3 half = reachHalfExtents(action, isPlayer) * grow;
+
+	glm::vec3 d = bp - center;
+	if (fabsf(d.x) > half.x) return false;
+	if (fabsf(d.y) > half.y) return false;
+	if (fabsf(d.z) > half.z) return false;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 起一次挥拍（不管球此刻在不在范围内——挥空也要有动作）
+// 参数：
+//   side   —— int，0 玩家 / 1 AI
+//   action —— int，0 高球 / 1 正常 / 2 扣杀
+//   zone   —— int，0 左 / 1 中 / 2 右（这一拍想落在对面哪一块）
+//   leanIn —— bool，true 才允许「侧身够球」的小幅侧移；
+//             false 表示球根本不在附近，纯空挥，脚下不许动
+// 返回值：bool，true = 真的起了挥拍（已经在挥就返回 false，不可叠加）
+// 说明：这里只负责「开始动作 + 定好这一拍的动作和落点」，
+//       真正的命中由 resolveHit() 在判定窗内逐帧检查。
+// ---------------------------------------------------------------------------
+static bool startSwing(int side, int action, int zone, bool leanIn)
+{
+	PlayerState& ps = stateOf(side);
+	if (ps.swing > 0.0f) return false;					// 上一拍还没挥完，不许再按
+
+	ps.swing = SWING_TIME;
+	ps.swingType = swingTypeForAction(action);
+	ps.hitPending = true;
+	ps.pendingAction = action;
+	ps.pendingZone = zone;
+	ps.pendingServe = false;
+	ps.hitArmed = false;
+
+	// 这一拍的目标点：按「挥拍到击球点那一刻」预推球会飞到哪。
+	// ★身体不在起挥拍时一次性滑过去：等手臂摆好了还够不着，才在挥拍过程中
+	//   一小步一小步挪（见 applyContactIK），这样绝不会出现整段瞬移。
+	ps.contactPoint = predictBallPos(SWING_TIME * SWING_IMPACT_T);
+	ps.contactValid = ball.active && ball.lastHitter != side;
+	ps.bodyBaseX = ps.pos.x;
+	ps.bodyBaseZ = ps.pos.z;
+	ps.chaseUsed = 0.0f;
+
+	ps.slideFrom = ps.pos.x;
+	ps.slideTo = ps.pos.x;
+	ps.slideFromZ = ps.pos.z;
+	ps.slideToZ = ps.pos.z;
+	ps.slideT = 0.0f;
+	ps.slideTime = 0.0f;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// ★核心接口：让某一方去击打指定位置的球
+// 参数：
+//   side        —— int，0 玩家 / 1 AI
+//   ballPosition—— const glm::vec3&，球现在的位置（原样使用，不挪球）
+//   action      —— int，0 高球 / 1 正常 / 2 扣杀
+//   zone        —— int，0 左 / 1 中 / 2 右（这一拍想落到对面哪一块）
+// 返回值：bool，true = 按下的这一刻球就在范围盒里（大概率能打到）；
+//         false = 已经起挥拍了，但按下时球还不在盒里（挥空，但动作照做）
+//
+// 说明：
+//   判定不再是「按键这一瞬间定生死」——起挥拍后有一个判定窗，
+//   窗开着的时候每一帧都用「此刻」的盒子去判，盒子跟着拍子一起动。
+// ---------------------------------------------------------------------------
+bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
+{
+	if (gameState != GS_PLAYING) return false;
+	if (match.pointPause > 0.0f) return false;
+	if (stateOf(side).swing > 0.0f) return false;		// 正在挥拍，不叠加
+
+	bool inRange = ball.active
+		&& ball.lastHitter != side					// 自己刚打出去的球不能再打
+		&& ball.bouncedOn[side]						// ★必须先在自家台面弹过
+		&& ballInReach(side, ballPosition, action);
+
+	// 允许侧身够球的条件比命中松一档（盒子放大 1.8 倍，且不要求已经弹台）：
+	// 这样提前半拍按、球正在飞过来的路上也能侧身去够，
+	// 但球在对面半场 / 已经死球 / 自己刚打出去的球，按下去就只是原地空挥。
+	bool leanIn = ball.active
+		&& ball.lastHitter != side
+		&& ballInReach(side, ball.pos, action, 1.8f);
+
+	startSwing(side, action, zone, leanIn);			// ★够不着也照样挥拍
+	return inRange;
+}
+
+// ---------------------------------------------------------------------------
+// 判定窗内的命中结算：把「这一拍」变成球的速度
+// 参数：side —— int，0 玩家 / 1 AI
+// 说明：
+//   1) 判定窗从起挥拍 10% 一直开到 80%（约 0.32 秒），窗外每一帧都判一次，
+//      所以「球在框里按下去」一定打得中，提前半拍按下去也能追上球；
+//   2) 判定用「此刻」的拍面盒子，盒子跟着挥拍动作一起扫过去；
+//   3) 出球点直接用球当前的位置，绝不挪动球。
+// ---------------------------------------------------------------------------
+static void resolveHit(int side)
+{
+	PlayerState& ps = stateOf(side);
+	if (!ps.hitPending) return;
+
+	float progress = 1.0f - ps.swing / SWING_TIME;
+
+	// 发球：球还握在手里，挥到固定击球点就从手心起飞
+	if (ps.pendingServe) {
+		if (progress < 0.42f) return;
+		glm::vec3 from = ball.pos;
+		glm::vec3 v = solveShot(from, side, ps.pendingAction, ps.pendingZone, 1.0f);
+		ballLaunch(from, v, side);
+		ps.pendingServe = false;
+		ps.hitPending = false;
+		return;
+	}
+
+	// 判定窗从起挥拍一路开到 SWING_WINDOW_END（约 0.36 秒），给足预判时间
+	if (progress > SWING_WINDOW_END) {
+		ps.hitPending = false;							// 窗关了：这一拍挥空
+		return;
+	}
+
+	// 球还活着、不是自己刚打的、已经在本方台面弹过，才谈命中
+	bool legal = ball.active && ball.lastHitter != side && ball.bouncedOn[side];
+	if (!legal) return;
+
+	// 玩家的盒子就是他看到的那一个（grow = 1）；AI 给一点宽容度，免得它总是挥空
+	float grow = (side == 0) ? 1.0f : 1.15f;
+
+	if (progress < CONTACT_MIN) return;			// 手臂还在准备姿势，先不打
+
+	// 判定窗：从 10% 一直开到 80%（约 0.32 秒）。窗外每一帧都拿「此刻」的拍面盒子
+	// 判一次，球哪一帧在盒子里，就哪一帧弹出去——所以「球在框里按下去」一定打得到，
+	// 提前半拍按下去也能追上球；出球点直接用球当前位置，球绝不位移。
+	if (!ballInReach(side, ball.pos, ps.pendingAction, grow)) return;
+
+	// 球飞到「预判的最佳击球点」那一刻才出球：这一拍之前手臂就在那儿等它，
+	// 所以出球时拍面正好压在球上
+	float elapsed = SWING_TIME - ps.swing;
+	if (ps.contactValid && elapsed < ps.contactT - 0.02f) return;
+
+	// 兜底：拍面确实在球旁边才出球。够不着（球从这个框的远端擦过去）就宁可挥空，
+	// 也不做「空气球」；够得着的情况下拍面离球一般只有 2~6 厘米。
+	glm::vec3 pf = paddleFaceWorldPos(rigOf(side));
+	if (glm::length(pf - ball.pos) > 0.22f) return;
+
+	ps.hitPending = false;
+	glm::vec3 from = ball.pos;
+	glm::vec3 v = solveShot(from, side, ps.pendingAction, ps.pendingZone, 1.0f);
+	ballLaunch(from, v, side);
+	if (side == 0) {
+		// 新球来了：AI 重新准备，并按难度给这一拍定「反应延迟 + 预判误差」
+		aiState.aiTried = false;
+		aiState.aiReact = aiReactTime();
+		aiState.aiAimValid = false;
+		aiState.aiAimTimer = 0.0f;
+		aiState.aiErrX = (rand01() * 2.0f - 1.0f) * aiAimErr();
+		aiState.aiErrZ = (rand01() * 2.0f - 1.0f) * aiAimErr() * 0.6f;
+	}
+	else {
+		aiHitCount++;			// AI 把球打回来了，记一笔
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 开始一次挥拍（发球专用：球此刻还握在手里）
+// 参数：side —— int，0 玩家 / 1 AI；zone —— int，想发到对面左/中/右
+// ---------------------------------------------------------------------------
+static void serveSwing(int side, int zone)
+{
+	PlayerState& ps = stateOf(side);
+	if (ps.swing > 0.0f) return;
+	if (ball.active) return;
+
+	ps.swing = SWING_TIME;
+	ps.swingType = swingTypeForAction(1);		// 发球用普通击球的挥拍
+	ps.hitPending = true;
+	ps.pendingAction = 1;
+	ps.pendingZone = zone;
+	ps.pendingServe = true;
+
+	// ★发球就站在自己现在的这个位置发：清掉上一拍残留的自动侧移，
+	//   否则发球瞬间会被旧的 slideTo 拽到另一边去（就是「人物瞬移」的原因）
+	ps.slideFrom = ps.pos.x;
+	ps.slideTo = ps.pos.x;
+	ps.slideFromZ = ps.pos.z;
+	ps.slideToZ = ps.pos.z;
+	ps.slideT = 0.0f;
+	ps.slideTime = 0.0f;
+	ps.contactValid = false;		// 发球不做接触 IK，球就在手上
+}
+
+// ---------------------------------------------------------------------------
+// 玩家按 R / F / V：指定落点区域发球
+// 参数：zone —— int，0 左 / 1 中 / 2 右
+// 返回：bool，true = 真的发出去了
+// ---------------------------------------------------------------------------
+void playerServe(int zone)
+{
+	sideServe(0, zone);
+}
+
+// ---------------------------------------------------------------------------
+// 任意一方发球（联机时 1 号位也要能发球）
+// 参数：side —— int，0 近端 / 1 远端；zone —— int，0 左 / 1 中 / 2 右
+// ---------------------------------------------------------------------------
+void sideServe(int side, int zone)
+{
+	if (gameState != GS_PLAYING) return;
+	if (match.pointPause > 0.0f) return;
+	if (match.serveSide != side) return;
+	if (ball.active || !ball.held) return;
+	serveSwing(side, zone);
+}
+
+// ---------------------------------------------------------------------------
+// 玩家按 9 个击球键：动作 + 区域，交给 tryHitAt 判定
+// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀；zone —— int，0 左 / 1 中 / 2 右
+// 返回：bool，true = 判定成功开始挥拍
+// ---------------------------------------------------------------------------
+bool playerSwing(int action, int zone)
+{
+	// 只有 R / F / V 能发球；九个击球键一律起挥拍：够得着就打到，够不着就是挥空，
+	// 挥完才能按下一拍（不能连按叠动作）
+	return sideSwing(0, action, zone);
+}
+
+// ---------------------------------------------------------------------------
+// 任意一方起挥拍（联机时 1 号位由对面的人控制）
+// 参数：side —— int，0 近端 / 1 远端；action —— 0 高球 / 1 正常 / 2 扣杀；
+//       zone —— 0 左 / 1 中 / 2 右
+// 返回：bool，true = 够得着、规则允许、已经开始挥拍
+// ---------------------------------------------------------------------------
+bool sideSwing(int side, int action, int zone)
+{
+	return tryHitAt(side, ball.pos, action, zone);
+}
+
+// ---------------------------------------------------------------------------
+// 按「方向 + 量」挪一步：两个方向共用同一套边界与球桌碰撞
+// 参数：side —— int，0 近端 / 1 远端
+//       mx   —— int，左右 -1/0/+1
+//       mz   —— int，前后 -1/0/+1
+//       dt   —— float，本 tick 时长
+// ---------------------------------------------------------------------------
+static void moveBy(int side, int mx, int mz, float dt)
+{
+	if (mx == 0 && mz == 0) return;
+
+	// mx / mz 是「玩家自己屏幕上的方向」：W 永远是自己往前、A 永远是自己往左。
+	// 1 号位站在球桌另一头、面朝 +Z，他的「前、左」在世界坐标里都是反的，
+	// 所以这里整体取反——不然客机按 W 会往后退、按 A 会往右跑。
+	if (side == 1) {
+		mx = -mx;
+		mz = -mz;
+	}
+
+	float len = sqrtf((float)(mx * mx + mz * mz));
+	float fx = (float)mx / len;
+	float fz = (float)mz / len;
+
+	PlayerState& ps = stateOf(side);
+	glm::vec3 np = ps.pos + glm::vec3(fx, 0.0f, fz) * (PLAYER_SPEED * dt);
+
+	if (np.x > X_LIMIT) np.x = X_LIMIT;
+	if (np.x < -X_LIMIT) np.x = -X_LIMIT;
+
+	// 两个方向的活动区间是镜像的：0 号位在 z 正侧，1 号位在 z 负侧
+	if (side == 0) {
+		if (np.z > PLAYER_Z_MAX) np.z = PLAYER_Z_MAX;
+		if (np.z < PLAYER_Z_MIN) np.z = PLAYER_Z_MIN;
+	}
+	else {
+		if (np.z > AI_Z_MAX) np.z = AI_Z_MAX;
+		if (np.z < AI_Z_MIN) np.z = AI_Z_MIN;
+	}
+
+	np = resolveTableCollision(np);
+	ps.pos = np;
+}
+
+// ---------------------------------------------------------------------------
+// 玩家移动：WASD，限制在球桌这一侧，且不能穿桌
+// 参数：dt —— float，本帧时间
+// ---------------------------------------------------------------------------
+static void updatePlayerMove(float dt)
+{
+	if (playerState.swing > 0.0f) return;		// 挥拍中交给自动滑步
+	if (match.pointPause > 0.0f) return;
+	if (keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT]) return;	// 调试相机时人不许动
+
+	int mx = 0, mz = 0;
+	if (keyDown[GLFW_KEY_A]) mx -= 1;
+	if (keyDown[GLFW_KEY_D]) mx += 1;
+	if (keyDown[GLFW_KEY_W]) mz -= 1;
+	if (keyDown[GLFW_KEY_S]) mz += 1;
+
+	moveBy(0, mx, mz, dt);
+}
+
+// ---------------------------------------------------------------------------
+// 联机移动：主机这一侧（0 号位）还是键盘，1 号位吃「客机发来的输入帧」
+// 参数：dt —— float，固定 tick 时长
+// ---------------------------------------------------------------------------
+static void updateNetMove(float dt)
+{
+	updatePlayerMove(dt);						// 0 号位：本机键盘
+
+	if (aiState.swing > 0.0f) return;			// 1 号位挥拍中交给自动滑步
+	if (match.pointPause > 0.0f) return;
+	moveBy(1, tickMX[1], tickMZ[1], dt);
+}
+
+// ---------------------------------------------------------------------------
+// 挥拍中的自动滑步：把身体挪到「拍面能迎上球」的位置（球本身不动）
+// 参数：side —— int；dt —— float
+// 说明：x / z 一起插值（够身前的球要往前后走一点），滑完顺手做一次球桌碰撞，
+//       免得为了够球把身体挪进球桌里。
+// ---------------------------------------------------------------------------
+static void updateSlide(int side, float dt)
+{
+	PlayerState& ps = stateOf(side);
+	if (!ps.hitPending || ps.slideTime <= 0.0f) return;
+
+	ps.slideT += dt;
+	float u = ps.slideT / ps.slideTime;
+	if (u >= 1.0f) {
+		u = 1.0f;
+		ps.slideTime = 0.0f;			// 滑完就清掉，免得下一次挥拍沿用旧目标
+	}
+
+	glm::vec3 np = ps.pos;
+	np.x = ps.slideFrom + (ps.slideTo - ps.slideFrom) * u;
+	np.z = ps.slideFromZ + (ps.slideToZ - ps.slideFromZ) * u;
+	np = resolveTableCollision(np);
+	ps.pos.x = np.x;
+	ps.pos.z = np.z;
+}
+
+// ---------------------------------------------------------------------------
+// 挥拍里的「预判 + 手臂到位 + 够不着才挪脚」
+// 参数：side —— int，0 玩家 / 1 AI；dt —— float，本帧时间（秒）
+//
+// 顺序（就是玩家要求的那套）：
+//   1) 球一进判定框（判定窗从挥拍 10% 一直开到 80%，有富余时间）就开始处理；
+//   2) 先算「挥拍到击球点那一刻，球会在哪里」——用 predictBallPos 预推，
+//      含重力与台面反弹，所以拍子是提前去「等」球，不是追着球屁股跑；
+//   3) 手臂用 4 自由度 IK 摆到那个位置（以这一拍的关键帧角度为初值，
+//      所以高球/扣杀/正常击球的挥拍风格都还在）；
+//   4) 如果手臂摆好了、拍面离球还差一截（真够不着），才把身体朝那个方向
+//      挪一小步：每帧最多 1.5 m/s，整拍累计不超过 0.35 m，绝不瞬移。
+// ---------------------------------------------------------------------------
+static void applyContactIK(int side, float dt)
+{
+	PlayerState& ps = stateOf(side);
+	if (ps.swing <= 0.0f) return;
+	if (!ps.hitPending) return;							// 发球/已出球都不做
+	if (!ball.active || ball.lastHitter == side) return;
+
+	float elapsed = SWING_TIME - ps.swing;
+	float t = elapsed / SWING_TIME;
+	if (t < CONTACT_MIN || t > 0.82f) return;			// 判定窗之外不介入
+
+	// 球得在这只拍子的判定框里（玩家 = 画面上那个框，AI 稍微宽松）
+	// ★ 这里用放大 1.7 倍的「预备框」：球还在框外一点点的时候手臂就先抬起来，
+	//   等球真正进框时拍面已经到位了。放电玩的话这一步就是「提前挥拍」。
+	//   命中判定仍然只认画面上那个原尺寸的框，所以看到多大还是打多大。
+	float grow = (side == 0) ? 1.70f : 1.80f;
+	if (!ballInReach(side, ball.pos, ps.pendingAction, grow)) return;
+
+	PersonRig& rig = rigOf(side);
+	const float armSide = (side == 0) ? 1.0f : -1.0f;	// 右手 / 左手
+	const float yAnchor = (ps.pendingAction == 0) ? 0.72f
+		: ((ps.pendingAction == 2) ? 1.28f : 0.98f);
+	const float fwdAnchor = (side == 0) ? -0.38f : 0.38f;
+
+	// ---- 第 1 步：在剩下的挥拍时间里，找「球最靠近手掌好打的位置」的那一刻 ----
+	// 把未来一段时间里的球位逐点预推（含重力与台面反弹），取离锚点最近的一刻，
+	// 这一拍就把手摆到那里去等球——所以是「预判 + 等球」，不是追着球屁股跑。
+	float horizon = SWING_WINDOW_END * SWING_TIME - elapsed;	// 判定窗还剩多久
+	if (horizon < 0.0f) horizon = 0.0f;
+
+	float bestTau = 0.0f;
+	float bestD = 1e9f;
+	glm::vec3 anchor(ps.pos.x + armSide * 0.22f, yAnchor, ps.pos.z + fwdAnchor);
+	for (float tau = 0.0f; tau <= horizon + 1e-4f; tau += 0.015f) {
+		glm::vec3 p = predictBallPos(tau);
+		float d = glm::length(p - anchor);
+		if (d < bestD) { bestD = d; bestTau = tau; }
+	}
+
+	// ---- 第 2 步：手臂够不着（球最近点都离锚点 0.26 米开外）才小步挪脚 ----
+	// 这一步放在摆手臂之前：先把站位凑近，手臂才够得着，否则永远是空气球。
+	// 约束：每帧最多 1.5 m/s、整拍累计不超过 0.35 米，球桌 / 边界照旧拦。
+	if (bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
+		glm::vec3 away = predictBallPos(bestTau) - anchor;
+		float horiz = sqrtf(away.x * away.x + away.z * away.z);
+		if (horiz > 0.02f) {
+			float room = 0.50f - ps.chaseUsed;
+			float step = 2.2f * dt;
+			if (step > room) step = room;
+			if (step > horiz) step = horiz;
+			glm::vec3 np = ps.pos;
+			np.x += away.x / horiz * step;
+			np.z += away.z / horiz * step;
+			np = resolveTableCollision(np);
+			if (np.x > X_LIMIT) np.x = X_LIMIT;
+			if (np.x < -X_LIMIT) np.x = -X_LIMIT;
+			if (side == 0) {
+				if (np.z < PLAYER_Z_MIN) np.z = PLAYER_Z_MIN;
+				if (np.z > PLAYER_Z_MAX) np.z = PLAYER_Z_MAX;
+			}
+			ps.chaseUsed += sqrtf((np.x - ps.pos.x) * (np.x - ps.pos.x)
+				+ (np.z - ps.pos.z) * (np.z - ps.pos.z));
+			ps.pos.x = np.x;
+			ps.pos.z = np.z;
+
+			// 站位变了，锚点跟着变，重算一次「球最靠近哪一刻」
+			anchor = glm::vec3(ps.pos.x + armSide * 0.22f, yAnchor, ps.pos.z + fwdAnchor);
+			bestTau = 0.0f;
+			bestD = 1e9f;
+			for (float tau = 0.0f; tau <= horizon + 1e-4f; tau += 0.015f) {
+				glm::vec3 p = predictBallPos(tau);
+				float d = glm::length(p - anchor);
+				if (d < bestD) { bestD = d; bestTau = tau; }
+			}
+		}
+	}
+
+	glm::vec3 aim = predictBallPos(bestTau);
+	ps.contactPoint = aim;
+	ps.contactValid = true;
+	ps.contactT = elapsed + bestTau;			// 这一拍预计第几秒真正碰到球
+
+	// ---- 第 3 步：手臂摆到那儿 ----
+	float w = 0.0f;
+	if (t < 0.18f)       w = (t - CONTACT_MIN) / (0.18f - CONTACT_MIN);
+	else if (t <= 0.72f) w = 1.0f;
+	else                 w = 1.0f - (t - 0.72f) / (0.82f - 0.72f);
+	if (w <= 0.001f) return;
+
+	ArmPose seed = swingKeyframePose(ps.swingType, t);
+	ArmPose sol = seed;
+
+	glm::vec3 target = aim;
+	target.z += (side == 0) ? 0.01f : -0.01f;			// 拍面压在球上，不插进去
+	target.x -= armSide * 0.02f;
+
+	solvePaddleIK(rig, target, sol, 26);
+
+	ArmPose mix;
+	mix.shoulder = seed.shoulder + (sol.shoulder - seed.shoulder) * w;
+	mix.shoulderZ = seed.shoulderZ + (sol.shoulderZ - seed.shoulderZ) * w;
+	mix.elbow = seed.elbow + (sol.elbow - seed.elbow) * w;
+	mix.wrist = seed.wrist + (sol.wrist - seed.wrist) * w;
+	poseArm(rig, mix.shoulder, mix.elbow, mix.wrist, mix.shoulderZ);
+}
+
+// ---------------------------------------------------------------------------
+// AI 预判球路：拿球现在的速度和位置往后积分，找出「球飞到我这一半场、已经弹过台、
+// 高度又正好是拍子好打」的那个点，交给 AI 当跑位目标（前后左右都算）。
+//
+// 参数：aimOut —— glm::vec3&（输出），预判到的击球点，只用到 x / z
+// 返回：bool —— true 表示算到了一个能打的点；false 表示这一拍威胁不到我
+//               （球压根没过来、或者飞出去太远了）
+//
+// 说明：
+//   1. 积分用 1/120 秒步长、最多 4 秒，重力和台面弹性跟 Ball::ballStep 是同一套，
+//      所以「弹台之后高高弹起」这种球也能算准；
+//   2. 只看不写——球的位置一点都不会被这个函数改动；
+//   3. 挑点规则：弹台之后 1.6 秒内的样本里，取「离胸口高度 1.0 米最近」的那个，
+//      同时给时间加一点小惩罚，让 AI 优先选早一点的球，而不是傻等最后一下。
+// ---------------------------------------------------------------------------
+static bool aiPlanAim(glm::vec3& aimOut)
+{
+	const float tableTop = TABLE_HEIGHT + BALL_RADIUS;
+	const float hx = TABLE_WIDTH * 0.5f;
+	const float hz = TABLE_LENGTH * 0.5f;
+	const float step = 1.0f / 120.0f;
+
+	glm::vec3 p = ball.pos;
+	glm::vec3 v = ball.vel;
+
+	bool bounced = ball.bouncedOn[1];		// 已经在我这半场弹过了吗
+	float bounceT = 0.0f;					// 弹台发生在第几秒
+	float t = 0.0f;
+	float bestScore = 1e9f;
+	glm::vec3 best(0.0f);
+	bool found = false;
+
+	for (int i = 0; i < 480; ++i) {			// 480 * (1/120) = 4 秒
+		v.y -= GRAVITY * step;
+		glm::vec3 np = p + v * step;
+
+		// 台面反弹（判据与 Ball::ballStep 保持一致）
+		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
+			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			np.y = tableTop;
+			v.y = -v.y * 0.86f;
+			v.x *= 0.99f;
+			v.z *= 0.99f;
+			if (np.z < 0.0f) {				// 落在我这半场：记下弹台时刻
+				bounced = true;
+				bounceT = t;
+			}
+		}
+		p = np;
+		t += step;
+
+		if (!bounced) continue;						// 还没弹台，先继续往后算
+		if (t - bounceT > 1.6f) break;				// 弹台后 1.6 秒都没合适的就不追了
+		if (p.z > -0.15f || p.z < -3.0f) continue;	// 不在我这半场
+		if (fabsf(p.x) > 2.4f) continue;			// 偏得太远，跑过去也没用
+
+		// 打分：越接近胸口高度（1.0 米）越好；贴台面太低的球基本打不了，重罚
+		float score = fabsf(p.y - 1.00f) + 0.25f * (t - bounceT);
+		if (p.y < tableTop + 0.08f) score += 2.0f;
+		if (score < bestScore) {
+			bestScore = score;
+			best = p;
+			found = true;
+		}
+	}
+
+	if (!found) return false;
+	aimOut = best;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// AI：发球 + 预判跑位（前后左右）+ 接球
+// 参数：dt —— float，本帧时间（秒）
+//
+// 跑位逻辑：
+//   1. 玩家一出手，就按难度给这一拍加一个「反应延迟」和「预判误差」；
+//   2. 球在空中时每 0.25 秒重算一次预判点（球撞网、被击回都会重新算）；
+//   3. 目标站位 = 预判点再往后退 0.32 米（让击球点落在身体前面），
+//      前后夹在 AI_Z_MIN ~ AI_Z_MAX（再往前就进桌了，再往后就撞长椅）；
+//   4. 按 aiSpeed() 逐帧挪，左右和前后都限速，所以「跑不到位」是真实存在的；
+//   5. 球不朝我飞（或者球在我手上）时，慢慢退回中间站位。
+// ---------------------------------------------------------------------------
+static void updateAI(float dt)
+{
+	// 该 AI 发球：等一小会儿再发，发球区域随机
+	if (match.serveSide == 1 && !ball.active && !match.over && match.pointPause <= 0.0f) {
+		if (aiState.serveTimer > 0.0f) aiState.serveTimer -= dt;
+		else {
+			int zone = (int)(rand01() * 3.0f);
+			if (zone > 2) zone = 2;
+			serveSwing(1, zone);
+			aiState.serveTimer = 1.5f;
+		}
+		return;
+	}
+
+	if (!ball.active || ball.lastHitter != 0) return;
+
+	// ---- 1) 计时器 ----
+	if (aiState.aiReact > 0.0f) aiState.aiReact -= dt;
+	if (aiState.aiAimTimer > 0.0f) aiState.aiAimTimer -= dt;
+
+	// ---- 2) 预判：球是玩家打过来的，就每 0.25 秒重算一次落点 ----
+	if (aiState.aiAimTimer <= 0.0f) {
+		glm::vec3 aim;
+		if (aiPlanAim(aim)) {
+			// 预判点 + 这一拍的固定误差（按难度），再夹到 AI 活动范围内
+			float ax = aim.x + aiState.aiErrX;
+			float az = aim.z - 0.32f + aiState.aiErrZ;		// 站到球稍微靠后一点
+			aiState.aiAim = glm::vec3(clampf(ax, -X_LIMIT, X_LIMIT), 0.0f,
+									  clampf(az, AI_Z_MIN, AI_Z_MAX));
+			aiState.aiAimValid = true;
+		}
+		else {
+			aiState.aiAimValid = false;						// 这球我够不着，回中
+		}
+		aiState.aiAimTimer = 0.25f;
+	}
+
+	// ---- 3) 跑位（挥拍中不动，反应延迟内也不动）----
+	if (aiState.swing <= 0.0f && aiState.aiReact <= 0.0f) {
+		glm::vec3 tgt = aiState.pos;
+		float sp = 0.0f;
+		if (aiState.aiAimValid) {
+			tgt = aiState.aiAim;
+			sp = aiSpeed();
+		}
+		else {
+			tgt = glm::vec3(0.0f, 0.0f, AI_Z);					// 慢慢回中
+			sp = aiSpeed() * 0.55f;
+		}
+
+		float stepX = sp * dt;
+		float stepZ = sp * 0.9f * dt;							// 前后略慢一点，看着像在倒小碎步
+		glm::vec3 np = aiState.pos;
+		np.x += clampf(tgt.x - np.x, -stepX, stepX);
+		np.z += clampf(tgt.z - np.z, -stepZ, stepZ);
+		np.x = clampf(np.x, -X_LIMIT, X_LIMIT);
+		np.z = clampf(np.z, AI_Z_MIN, AI_Z_MAX);
+		aiState.pos = np;
+	}
+
+	// 够得着就打：高球扣、低球挑、中间正常
+	// 先按球的高度定动作，再用这个动作对应的范围去判「够不够得着」，
+	// 因为扣杀的范围整体偏上、放高球的范围偏下
+	int aiAction = 1;
+	if (ball.pos.y > 1.15f) aiAction = 2;
+	else if (ball.pos.y < 0.90f) aiAction = 0;
+
+	// AI 也提前半拍起挥拍（预判范围放大 1.6 倍），靠判定窗去追球
+	if (!aiState.aiTried && aiState.swing <= 0.0f && ball.bouncedOn[1]
+		&& ballInReach(1, ball.pos, aiAction, aiReachGrow())) {
+		int action = aiAction;
+		int zone = (int)(rand01() * 3.0f);
+		if (zone > 2) zone = 2;
+
+		// AI 不是无敌的：这一拍有 28% 的概率反应不过来（当作失误，直接放弃）
+		if (rand01() < aiMiss()) {
+			aiState.aiTried = true;
+			return;
+		}
+		if (tryHitAt(1, ball.pos, action, zone)) aiState.aiTried = true;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 每帧把状态写回场景节点，并推进动作动画
+// 参数：side —— int；dt —— float
+// ---------------------------------------------------------------------------
+static void syncPerson(int side, float dt)
+{
+	PlayerState& ps = stateOf(side);
+	PersonRig& rig = rigOf(side);
+
+	// 走位：按这一帧的实际位移推进步态（螃蟹步在 poseLegs 里按 lateral 处理）
+	glm::vec3 delta(0.0f);
+	if (rig.root != NULL) {
+		delta = ps.pos - rig.root->position;
+		rig.root->position = ps.pos;
+	}
+	float maxPerFrame = (side == 0) ? PLAYER_SPEED * dt : aiSpeed() * dt;
+	updateWalk(rig, delta.x, delta.z, maxPerFrame > 0.001f ? maxPerFrame : 0.001f, dt);
+
+	// 局间休息：坐姿直接盖掉步态和手臂（不然腿还在迈步，人是「站着劈叉」）
+	if (ps.sit > 0.01f) {
+		poseSit(rig, ps.sit);
+	}
+
+	// 脚步音：只看玩家，走起来了就每隔 0.3 秒轻轻响一下（音量压得很低）
+	if (side == 0) {
+		static float stepTimer = 0.0f;
+		float moved = sqrtf(delta.x * delta.x + delta.z * delta.z);
+		bool walking = (moved > 0.004f) && (ps.swing <= 0.0f);
+		if (walking) {
+			stepTimer += dt;
+			if (stepTimer >= 0.30f) {
+				stepTimer = 0.0f;
+				audioPlay("step", 0.22f);
+			}
+		}
+		else {
+			stepTimer = 0.0f;
+		}
+	}
+
+	// 挥拍动画由 matchUpdate 统一推进，这里只在「没在挥拍、也不是坐着」时回到准备姿势
+	if (ps.swing <= 0.0f && ps.sit <= 0.01f) {
+		ps.swing = 0.0f;
+		poseArm(rig, SHOULDER_BASE, ELBOW_BASE, WRIST_BASE, 0.0f);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 起始站位：建场景的时候就要用，保证小人一开始站在球桌两侧而不是桌子中间
+// ---------------------------------------------------------------------------
+void matchInitPositions()
+{
+	playerState.pos = glm::vec3(0.0f, 0.0f, 2.10f);
+	aiState.pos = glm::vec3(0.0f, 0.0f, AI_Z);
+}
+
+// ---------------------------------------------------------------------------
+// 开局 / 重开
+// ---------------------------------------------------------------------------
+void matchStart()
+{
+	match = MatchState();
+	match.firstServer = 0;			// 玩家先发球
+	match.serveSide = match.firstServer;
+
+	playerState = PlayerState();
+	playerState.pos = glm::vec3(0.0f, 0.0f, 2.10f);
+
+	aiState = PlayerState();
+	aiState.pos = glm::vec3(0.0f, 0.0f, AI_Z);
+	aiHitCount = 0;
+
+	setScoreDisplay(0, 0);
+	setRoundDisplay(0, 0);			// 大比分也归零（match = MatchState() 已经把局分清了）
+	gameState = GS_PLAYING;
+	matchResetBall();
+
+	// 开局：坐姿和局间朝向全部清干净（上一场可能是坐着的状态直接回的菜单）
+	if (playerRig.root != NULL) playerRig.root->rotation.y = 0.0f;
+	if (aiRig.root != NULL) aiRig.root->rotation.y = 180.0f;
+	lookApplyFaces();				// 联机时开局前刚收到对面外观，这里确保脸是对的
+
+	updatePlayCamera();
+}
+
+// ---------------------------------------------------------------------------
+// 把球交给当前发球方握在手里，准备下一分
+// ---------------------------------------------------------------------------
+void matchResetBall()
+{
+	playerState.hitPending = false;
+	playerState.pendingServe = false;
+	playerState.swing = 0.0f;
+
+	aiState.hitPending = false;
+	aiState.pendingServe = false;
+	aiState.swing = 0.0f;
+	aiState.aiTried = false;
+
+	// 相持计数复位：新的一分，球还在手里，一次网都还没过
+	match.rally = 0;
+	match.rallyCross = 0;
+	match.rallyOppHit = false;
+	match.rallyPopT = 0.0f;
+	match.pointServer = match.serveSide;
+	match.servePoint = false;
+	match.serveClock = SERVE_TIME;			// 发球时限重新开始倒数
+	match.serveTimeout = false;
+	rallyNetPassed = false;
+	rallyPrevZ = ball.pos.z;
+	rallyPrevHitter = -1;
+
+	if (match.serveSide == 0) {
+		ballHoldAt(handWorldPos(0));
+	}
+	else {
+		ballHoldAt(handWorldPos(1));
+		if (!netMode) aiState.serveTimer = 1.5f;	// 联机时 1 号位是人，等他自己按发球键
+	}
+
+	// 「回合开始」提示音：双方站位就绪、球已到手，正好播这一声
+	audioPlay("round", 0.7f);
+}
+
+// ---------------------------------------------------------------------------
+// 球是不是已经出界（飞得离场地太远）
+// ---------------------------------------------------------------------------
+static bool ballOutOfPlay()
+{
+	if (fabsf(ball.pos.x) > 2.6f) return true;
+	if (fabsf(ball.pos.z) > 3.8f) return true;
+	if (ball.pos.y > ROOM_HEIGHT - 0.1f) return true;
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 局间休息：一局打完的那 10 秒，两个人走到场边的长椅上坐下，快结束时再走回来
+//
+// 为什么用「停顿已经过去多少秒」算进度，而不是自己攒计时器：
+//   停顿本身就在 match.pointPause 里倒数，用它反推 el 永远和真实停顿同步，
+//   帧率怎么抖都不会出现「人还没站起来比赛就开始了」。
+//
+// 时间轴（el = ROUND_END_PAUSE - pointPause）：
+//   0.0 ~ 1.6  走过去（朝向从原朝向转到面朝球桌）
+//   1.6 ~ 2.1  坐下（sit 0→1，同时把根节点压到椅面高度）
+//   2.1 ~ 8.5  坐着（整场结束时不再起身，就一直坐着）
+//   8.5 ~ 10.0 起身走回起始站位（下一回合开始时正好站在该站的地方，不会瞬移）
+// ---------------------------------------------------------------------------
+static glm::vec3 seatPosOf(int side)
+{
+	return (side == 0) ? glm::vec3(2.72f, -0.02f, 0.60f) : glm::vec3(-2.72f, -0.02f, -0.60f);
+}
+
+static float seatYawOf(int side)
+{
+	return (side == 0) ? 90.0f : -90.0f;		// 两侧长椅都在 ±X，坐下后转身面朝球桌
+}
+
+static float smooth01(float u)
+{
+	if (u < 0.0f) u = 0.0f;
+	if (u > 1.0f) u = 1.0f;
+	return u * u * (3.0f - 2.0f * u);
+}
+
+static void updateSeatCinematic()
+{
+	const float walkT = 1.6f;
+	const float sitT = 0.5f;
+	const float backT = 1.5f;
+	const float backStart = ROUND_END_PAUSE - backT;
+
+	float el = ROUND_END_PAUSE - match.pointPause;
+	bool finalEnd = match.over;					// 整场打完就不起身了
+
+	for (int side = 0; side < 2; side++) {
+		PlayerState& ps = (side == 0) ? playerState : aiState;
+		PersonRig& rig = (side == 0) ? playerRig : aiRig;
+		if (rig.root == NULL) continue;
+
+		if (!ps.seatInit) {
+			ps.seatFrom = ps.pos;
+			ps.seatYaw0 = rig.root->rotation.y;
+			ps.seatInit = true;
+		}
+
+		glm::vec3 seat = seatPosOf(side);
+		float yawSeat = seatYawOf(side);
+		glm::vec3 start = glm::vec3(0.0f, 0.0f, (side == 0) ? 2.10f : AI_Z);
+
+		if (el < walkT) {
+			float u = smooth01(el / walkT);
+			ps.pos = ps.seatFrom + (seat - ps.seatFrom) * u;
+			ps.pos.y = 0.0f;
+			rig.root->rotation.y = ps.seatYaw0 + (yawSeat - ps.seatYaw0) * u;
+			ps.sit = 0.0f;
+		}
+		else if (el < walkT + sitT) {
+			float u = (el - walkT) / sitT;
+			ps.pos = seat;
+			ps.pos.y = seat.y * u;
+			rig.root->rotation.y = yawSeat;
+			ps.sit = u;
+		}
+		else if (finalEnd || el < backStart) {
+			ps.pos = seat;
+			rig.root->rotation.y = yawSeat;
+			ps.sit = 1.0f;
+		}
+		else {
+			float u = smooth01((el - backStart) / backT);
+			ps.pos = seat + (start - seat) * u;
+			ps.pos.y = seat.y * (1.0f - u);
+			rig.root->rotation.y = yawSeat + (ps.seatYaw0 - yawSeat) * u;
+			ps.sit = 1.0f - u;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 主更新：一帧的全部玩法
+// 参数：dt —— float，本帧时间（秒）
+// ---------------------------------------------------------------------------
+void matchUpdate(float dt)
+{
+	if (gameState != GS_PLAYING && gameState != GS_OVER) return;
+
+	// ---- 1) 得分停顿倒计时 ----
+	// 停顿里两个人保持刚才接球的位置不动；等 2 秒走完、下一回合真的要开始时，
+	// 才把双方挪回中间站位、把球交到发球方手里（顺序不能颠倒：先定位，再握球）
+	if (match.pointPause > 0.0f) {
+		match.pointPause -= dt;
+		if (match.pointPause <= 0.0f) {
+			match.pointPause = 0.0f;
+			if (!match.over) {
+				if (match.roundEnded) startNextRound();		// 本局刚结束 → 先把小分清零开下一局
+				resetBothForNextRound();
+				matchResetBall();
+			}
+		}
+	}
+
+	// ---- 1.5) 局间：走去长椅坐下（这 10 秒里人不听 WASD 的）----
+	bool seatCinematic = (match.roundEnded && match.pointPause > 0.0f);
+	if (seatCinematic) {
+		updateSeatCinematic();
+	}
+
+	// ---- 2) 玩家操作（联机时两个方向都由输入帧驱动）----
+	if (!seatCinematic) {
+		if (netMode) {
+			updateNetMove(dt);
+			updateSlide(0, dt);
+			updateSlide(1, dt);			// 联机里 1 号位也是人，自动够球的小滑步要自己推
+		}
+		else {
+			updatePlayerMove(dt);
+			updateSlide(0, dt);
+		}
+	}
+
+	// ---- 3) 持球方：球跟着手走 ----
+	if (ball.held) {
+		int holder = match.serveSide;
+		ballHoldAt(handWorldPos(holder));
+	}
+
+	// ---- 3.2) 发球时限：球还在手里就一直倒数，数到 0 判发球方失掉这一分 ----
+	// 只在这一分真正开打时数（停顿里、局间、终局都不数）；
+	// 发球方一按键把球发出去（ball.held 变 false），计时自然停下。
+	if (ball.held && match.pointPause <= 0.0f && !match.over && !match.roundEnded) {
+		match.serveClock -= dt;
+		if (match.serveClock <= 0.0f) {
+			match.serveClock = 0.0f;
+			match.serveTimeout = true;
+			awardPoint(1 - match.serveSide);	// 超时不发球 → 这一分给对面
+			audioPlay("round", 0.5f);			// 判罚也响一声，提示「这一分没了」
+		}
+	}
+
+	// ---- 4) 挥拍推进 + 到击球点触球 ----
+	// animateSwing 先摆关键帧，applyContactIK 再把拍面拉到球上（有接触点时才做）
+	if (playerState.swing > 0.0f) {
+		animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
+		applyContactIK(0, dt);
+		resolveHit(0);
+	}
+	if (aiState.swing > 0.0f) {
+		animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
+		applyContactIK(1, dt);
+		resolveHit(1);
+	}
+
+	// ---- 5) AI 行为（联机时 1 号位由网络那头的人控制，不跑 AI）----
+	if (!netMode && !match.over && match.pointPause <= 0.0f) updateAI(dt);
+
+	// ---- 5.5) ★兜底：不管上面哪条路径挪了身体，每帧都把两个小人从球桌里推出来 ----
+	// WASD 移动、自动滑步、够球挪脚这三条路径各自都做了碰撞，但只要有任意一条漏掉
+	// （比如自检模式直接改 pos），人就会站到球台里面去。这里每帧统一再推一次，
+	// 是幂等的：没穿桌时原样返回，穿了就沿最浅的方向推开 PERSON_RADIUS。
+	playerState.pos = resolveTableCollision(playerState.pos);
+	aiState.pos = resolveTableCollision(aiState.pos);
+
+	// ---- 6) 球物理 ----
+	if (ball.active) {
+		ballStep(dt);
+		if (ballOutOfPlay() && ball.active) {
+			ball.active = false;
+			ball.vel = glm::vec3(0.0f);
+		}
+	}
+
+	// ---- 6.2) 球色跟着「最近这一拍是谁打的」走 ----
+	// 联机时两个人的球色 / 拖尾色可能不一样，谁打过来的球就带谁的颜色。
+	// 每帧刷一次：就是 19 个 vec3 赋值，和下面同步位置比可以忽略，
+	// 好处是在菜单里换了颜色、回到比赛立刻生效（不用等下一次击球）。
+	int owner = (ball.lastHitter < 0) ? 0 : ball.lastHitter;
+	lookApplyBall(owner);
+
+	// ---- 6.5) 相持计数：球每穿过一次球网算「一来」或「一回」，两次才凑成一个回合 ----
+	// 球网在 z = 0，看这一帧 z 有没有变号就知道过没过网；
+	// 发球飞过去那一次只记「已经过网」，既不算来回也不计入回合数。
+	if (ball.active && !ball.held) {
+		float z = ball.pos.z;
+		bool crossed = (rallyPrevZ > 0.0f && z <= 0.0f) || (rallyPrevZ < 0.0f && z >= 0.0f);
+		if (crossed) {
+			if (!rallyNetPassed) {
+				rallyNetPassed = true;			// 发球那一次：只是过网，不计数
+			}
+			else {
+				match.rallyCross++;
+				int r = match.rallyCross / 2;	// 一来 + 一回 = 1 个回合
+				if (r != match.rally) {
+					match.rally = r;
+					match.rallyPopT = 0.36f;	// 每 +1 弹一下，让数字有动感
+				}
+			}
+		}
+		rallyPrevZ = z;
+	}
+
+	// ---- 6.6) 记录「对手这一分有没有碰到过球」，判发球得分要用 ----
+	// 复位后的第一帧只做同步（rallyPrevHitter < 0），不然会把上一分的最后一拍算进这一分
+	if (rallyPrevHitter < 0) {
+		rallyPrevHitter = ball.lastHitter;
+	}
+	else if (ball.lastHitter != rallyPrevHitter) {
+		rallyPrevHitter = ball.lastHitter;
+		if (ball.lastHitter == 1 - match.pointServer) match.rallyOppHit = true;
+	}
+
+	// 弹跳动画倒计时（真正的缩放曲线在 Hud.cpp 里按 1 - t 算）
+	if (match.rallyPopT > 0.0f) {
+		match.rallyPopT -= dt;
+		if (match.rallyPopT < 0.0f) match.rallyPopT = 0.0f;
+	}
+
+	// ---- 7) 判分：球落地/出界 ----
+	if (!ball.active && !ball.held && ball.lifeTime > 0.05f && !match.over && match.pointPause <= 0.0f) {
+		// 球有没有落到击球方的对方台面？落了 → 对方没接到，击球方得分
+		int hitter = ball.lastHitter;
+		int scorer = ball.bouncedOn[1 - hitter] ? hitter : (1 - hitter);
+		awardPoint(scorer);
+	}
+
+	// ---- 8) 把状态写回场景 ----
+	syncPerson(0, dt);
+	syncPerson(1, dt);
+
+	// ---- 8.5) 击球范围盒：两侧各一个，各自贴着自己那一方的拍面 ----
+	// 盒子尺寸就是判定用的半边长，所以屏幕上看到的那颗球就是「判定用的那块空间」；
+	// 挥拍中按当前动作上抬/下沉（扣杀那颗球会明显升到头顶高度）
+	if (reachBoxNode != NULL) {
+		int visAction = (reachPreview >= 0) ? reachPreview
+			: ((playerState.swing > 0.0f) ? playerState.pendingAction : 1);
+		glm::vec3 half = reachHalfExtents(visAction, true);
+		reachBoxNode->position = reachBoxCenter(0, visAction);
+		reachBoxNode->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
+	}
+	if (reachBoxNode2 != NULL) {
+		int visAction = (reachPreview >= 0) ? reachPreview
+			: ((aiState.swing > 0.0f) ? aiState.pendingAction : 1);
+		glm::vec3 half = reachHalfExtents(visAction, netMode);	// 联机时对面也是人，不用 AI 的放大尺寸
+		reachBoxNode2->position = reachBoxCenter(1, visAction);
+		reachBoxNode2->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
+	}
+
+	// ---- 9) 视角 ----
+	if (gameState == GS_PLAYING || gameState == GS_OVER) updatePlayCamera();
+}
+
+// ---------------------------------------------------------------------------
+// 客机专用：只摆姿势、只推进挥拍动画，一点玩法都不算
+// 参数：dt —— float，本帧时间
+// 说明：位置/球位/比分已经由网络快照写好了，这里只负责「把动作演出来」，
+//       否则客机会看到两个僵在原地的小人和一个不动的球拍。
+// ---------------------------------------------------------------------------
+void matchVisualTick(float dt)
+{
+	if (playerState.swing > 0.0f) animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
+	if (aiState.swing > 0.0f) animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
+
+	syncPerson(0, dt);
+	syncPerson(1, dt);
+
+	// 球节点跟着球心走（客机不跑物理，只搬位置）
+	if (ballNode != NULL) ballNode->position = ball.pos;
+
+	// 击球范围盒照旧贴着各自的拍面（客机只有观感，不参与判定）
+	if (reachBoxNode != NULL) {
+		int visAction = (playerState.swing > 0.0f) ? playerState.pendingAction : 1;
+		glm::vec3 half = reachHalfExtents(visAction, true);
+		reachBoxNode->position = reachBoxCenter(0, visAction);
+		reachBoxNode->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
+	}
+	if (reachBoxNode2 != NULL) {
+		int visAction = (aiState.swing > 0.0f) ? aiState.pendingAction : 1;
+		glm::vec3 half = reachHalfExtents(visAction, true);		// 联机对面也是真人
+		reachBoxNode2->position = reachBoxCenter(1, visAction);
+		reachBoxNode2->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
+	}
+
+	updatePlayCamera();
+}
+
+// ---------------------------------------------------------------------------
+// 比赛视角：挂在玩家身后（距离由 camOffset 决定，可现场调试）
+// 说明：
+//   camOffset —— 相机相对玩家脚底的位置（世界坐标，+z 向后退）
+//   playYaw / playPitch —— 转头角度，鼠标拖动改
+//   Shift + 方向键 / W S 可以边看边挪相机，Backspace 复位
+// ---------------------------------------------------------------------------
+void updatePlayCamera()
+{
+	float yaw = glm::radians(playYaw);
+	float pitch = glm::radians(playPitch);
+
+	// 联机时本机可能在远端（1 号位）：相机挂到对面那个人身后，视线方向整体镜像
+	bool farSide = (netMode && netSide == 1);
+	float zs = farSide ? -1.0f : 1.0f;
+
+	// 视线方向：yaw 左右转，pitch 向下看（远端的 -z 变成 +z）
+	glm::vec3 dir(sinf(yaw) * cosf(pitch), -sinf(pitch), -cosf(yaw) * cosf(pitch) * zs);
+
+	glm::vec3 base = farSide ? aiState.pos : playerState.pos;
+	glm::vec3 eye = base + glm::vec3(camOffset.x, camOffset.y, camOffset.z * zs);
+	glm::vec3 at = eye + dir;
+
+	// 局间：两个人走去长椅坐着，镜头不能还挂在「坐在椅子上的人」身后（会对着墙），
+	// 于是从打分那一刻的机位平滑摇到「场边观战」的位置，把整张球桌和两张长椅框进来。
+	static bool watchInit = false;
+	static glm::vec3 watchFromEye(0.0f);
+	static glm::vec3 watchFromAt(0.0f, 1.0f, 0.0f);
+
+	if (match.roundEnded && match.pointPause > 0.0f) {
+		if (!watchInit) {
+			watchInit = true;
+			watchFromEye = glm::vec3(camera->eye);
+			watchFromAt = glm::vec3(camera->at);
+		}
+		float el = ROUND_END_PAUSE - match.pointPause;		// 局间已经过了多少秒
+		float up = smooth01(el / 1.4f);						// 0~1.4s 摇到观战机位
+		float down = 1.0f - smooth01((el - 8.6f) / 1.3f);	// 8.6~9.9s 摇回比赛视角（人也在往回走）
+		float w = up * down;
+		if (w < 0.0f) w = 0.0f;
+		if (w > 1.0f) w = 1.0f;
+
+		glm::vec3 wEye(0.0f, 2.55f, 4.70f * zs);
+		glm::vec3 wAt(0.0f, 0.80f, 0.0f);
+
+		camera->eye = glm::vec4(watchFromEye * (1.0f - w) + wEye * w, 1.0f);
+		camera->at = glm::vec4(watchFromAt * (1.0f - w) + wAt * w, 1.0f);
+		camera->up = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+		return;
+	}
+
+	watchInit = false;					// 下一局开始，镜头回到玩家脑后，重新记起点
+	camera->eye = glm::vec4(eye, 1.0f);
+	camera->at = glm::vec4(at, 1.0f);
+	camera->up = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+}
