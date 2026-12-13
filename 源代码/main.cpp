@@ -740,10 +740,10 @@ int main(int argc, char** argv)
 			menuPage = (MenuPage)(p + 1);			// MP_NONE=0，所以 +1 对上 MP_MAIN
 			autoMode = true;
 		}
-		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~3
+		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~4
 			aiLevel = atoi(argv[i + 1]);
 			if (aiLevel < 0) aiLevel = 0;
-			if (aiLevel > 3) aiLevel = 3;
+			if (aiLevel > 4) aiLevel = 4;
 		}
 		if (a == "--ip-type" && i + 1 < argc) {	// 出图用：模拟在联机页输入一串 IP
 			menuTypeIP(argv[i + 1]);

@@ -41,27 +41,33 @@ static const float SWING_WINDOW_END = 0.80f;	// 判定窗一直开到挥拍进�
 static const float REACH_FORWARD = 0.22f;		// 判定盒整体往身前挪这么多（米）
 
 // ---------------------------------------------------------------------------
-// AI 强度四档（菜单里选的那 4 个按钮就是这个数组的下标）
+// AI 强度五档（菜单里选的那 5 个按钮就是这个数组的下标）
 //   速度：每秒能挪多少米（左右和前后都用它）
 //   失误：这一拍直接放弃的概率（越大越菜）
 //   预判：接球判定盒放大多少倍（越小越严格）
 //   反应：球过来之后多久才开始跑位（越大越迟钝）
 //   误差：预判落点算偏多少米（越大越站不准）
-//   aiLevel 定义在 core/Globals.h，0 入门 / 1 简单 / 2 普通 / 3 困难
+//   重算：隔多久重新算一次预判落点（越小越跟得住球）
+//   aiLevel 定义在 core/Globals.h，0 入门 / 1 简单 / 2 普通 / 3 困难 / 4 大师
 // ---------------------------------------------------------------------------
-static const float AI_SPEED_TABLE[4] = { 1.15f, 1.55f, 1.90f, 2.30f };
-static const float AI_MISS_TABLE[4] = { 0.58f, 0.42f, 0.28f, 0.15f };
-static const float AI_REACH_TABLE[4] = { 1.25f, 1.42f, 1.60f, 1.80f };
-static const float AI_REACT_TABLE[4] = { 0.55f, 0.40f, 0.26f, 0.14f };
-static const float AI_AIM_ERR_TABLE[4] = { 0.55f, 0.36f, 0.20f, 0.08f };
+static const float AI_SPEED_TABLE[5] = { 1.15f, 1.55f, 1.90f, 2.30f, 2.90f };
+static const float AI_MISS_TABLE[5] = { 0.58f, 0.42f, 0.28f, 0.15f, 0.03f };
+static const float AI_REACH_TABLE[5] = { 1.25f, 1.42f, 1.60f, 1.80f, 2.00f };
+static const float AI_REACT_TABLE[5] = { 0.55f, 0.40f, 0.26f, 0.14f, 0.05f };
+static const float AI_AIM_ERR_TABLE[5] = { 0.55f, 0.36f, 0.20f, 0.08f, 0.03f };
+static const float AI_PLAN_TABLE[5] = { 0.25f, 0.25f, 0.22f, 0.18f, 0.10f };
 
-// 取当前强度对应的参数（越界自动夹到 0~3）
-static int aiIdx() { return (aiLevel < 0) ? 0 : ((aiLevel > 3) ? 3 : aiLevel); }
+// 取当前强度对应的参数（越界自动夹到 0~4）
+static int aiIdx() { return (aiLevel < 0) ? 0 : ((aiLevel > 4) ? 4 : aiLevel); }
 static float aiSpeed() { return AI_SPEED_TABLE[aiIdx()]; }
 static float aiMiss() { return AI_MISS_TABLE[aiIdx()]; }
 static float aiReachGrow() { return AI_REACH_TABLE[aiIdx()]; }
 static float aiReactTime() { return AI_REACT_TABLE[aiIdx()]; }
 static float aiAimErr() { return AI_AIM_ERR_TABLE[aiIdx()]; }
+static float aiPlanTime() { return AI_PLAN_TABLE[aiIdx()]; }
+
+// 大师档（下标 4）才开的两项「脑子」：够不着就换个挥拍方式、专打玩家的空档
+static bool aiIsMaster() { return aiIdx() >= 4; }
 
 // 夹取小工具（避免到处写 if）
 static float clampf(float v, float lo, float hi)
@@ -964,7 +970,7 @@ static bool aiPlanAim(glm::vec3& aimOut)
 //
 // 跑位逻辑：
 //   1. 玩家一出手，就按难度给这一拍加一个「反应延迟」和「预判误差」；
-//   2. 球在空中时每 0.25 秒重算一次预判点（球撞网、被击回都会重新算）；
+//   2. 球在空中时按难度每隔 0.10~0.25 秒重算一次预判点（球撞网、被击回都会重新算）；
 //   3. 目标站位 = 预判点再往后退 0.32 米（让击球点落在身体前面），
 //      前后夹在 AI_Z_MIN ~ AI_Z_MAX（再往前就进桌了，再往后就撞长椅）；
 //   4. 按 aiSpeed() 逐帧挪，左右和前后都限速，所以「跑不到位」是真实存在的；
@@ -1004,7 +1010,7 @@ static void updateAI(float dt)
 		else {
 			aiState.aiAimValid = false;						// 这球我够不着，回中
 		}
-		aiState.aiAimTimer = 0.25f;
+		aiState.aiAimTimer = aiPlanTime();
 	}
 
 	// ---- 3) 跑位（挥拍中不动，反应延迟内也不动）----
@@ -1030,21 +1036,46 @@ static void updateAI(float dt)
 		aiState.pos = np;
 	}
 
-	// 够得着就打：高球扣、低球挑、中间正常
-	// 先按球的高度定动作，再用这个动作对应的范围去判「够不够得着」，
+	// ---- 4) 选挥拍方式：高球扣、低球挑、中间正常 ----
+	// 先按球的高度定首选，再用这个动作对应的范围去判「够不够得着」，
 	// 因为扣杀的范围整体偏上、放高球的范围偏下
 	int aiAction = 1;
 	if (ball.pos.y > 1.15f) aiAction = 2;
 	else if (ball.pos.y < 0.90f) aiAction = 0;
 
-	// AI 也提前半拍起挥拍（预判范围放大 1.6 倍），靠判定窗去追球
+	// 大师档：首选动作够不着，就换一种挥拍方式再试一遍
+	// （球比预想的高、拍面够不到扣杀的位置，就改成正常挥或往上挑）
+	// 这是「接球更稳」的关键：普通 AI 这时候已经挥空/看着球过去了
+	if (aiIsMaster() && !ballInReach(1, ball.pos, aiAction, aiReachGrow())) {
+		const int alt[3] = { 1, 0, 2 };
+		for (int i = 0; i < 3; i++) {
+			if (ballInReach(1, ball.pos, alt[i], aiReachGrow())) {
+				aiAction = alt[i];
+				break;
+			}
+		}
+	}
+
+	// AI 也提前半拍起挥拍（预判范围放大 2 倍左右），靠判定窗去追球
 	if (!aiState.aiTried && aiState.swing <= 0.0f && ball.bouncedOn[1]
 		&& ballInReach(1, ball.pos, aiAction, aiReachGrow())) {
 		int action = aiAction;
+
+		// 落点：普通 AI 三块随机；大师档专打玩家站位的反方向（玩家偏右就压他左边）
 		int zone = (int)(rand01() * 3.0f);
 		if (zone > 2) zone = 2;
+		if (aiIsMaster()) {
+			float px = playerState.pos.x;
+			if (px > 0.45f) zone = 0;					// 玩家偏右 → 打左边
+			else if (px < -0.45f) zone = 2;				// 玩家偏左 → 打右边
+			else zone = 1;								// 玩家在中间 → 直接顶身
+			if (rand01() < 0.20f) {						// 偶尔变一下，别太机械
+				zone = (int)(rand01() * 3.0f);
+				if (zone > 2) zone = 2;
+			}
+		}
 
-		// AI 不是无敌的：这一拍有 28% 的概率反应不过来（当作失误，直接放弃）
+		// AI 不是无敌的：按难度有概率反应不过来（当作失误，直接放弃）
 		if (rand01() < aiMiss()) {
 			aiState.aiTried = true;
 			return;

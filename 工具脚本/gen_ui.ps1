@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Drawing
+﻿Add-Type -AssemblyName System.Drawing
 
 $outDir = "D:\Projects\AI\乒乓对决\源代码\assets\ui"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -78,6 +78,7 @@ New-UiText "入门" "m_lv0.png" 44
 New-UiText "简单" "m_lv1.png" 44
 New-UiText "普通" "m_lv2.png" 44
 New-UiText "困难" "m_lv3.png" 44
+New-UiText "大师" "m_lv4.png" 44
 New-UiText "返回" "m_back.png" 38
 New-UiText "音量" "m_volume.png" 42
 New-UiText "相机灵敏度" "m_sens.png" 42

@@ -8,7 +8,7 @@
 // 状态：
 //   menuPage == MP_NONE      不在菜单里（比赛中）
 //   MP_MAIN                  主菜单：单机 / 联机 / 设置
-//   MP_DIFFICULTY            选 AI 强度（入门 / 简单 / 普通 / 困难）
+//   MP_DIFFICULTY            选 AI 强度（入门 / 简单 / 普通 / 困难 / 大师）
 //   MP_NET                   联机（建立房间 / 加入房间）
 //   MP_LOOKS                 外观（头像 / 球色 / 拖尾色）
 //
