@@ -71,7 +71,7 @@ static Rect trailSw[6];			// 拖尾色色块
 static Rect lookBack;			// 外观页的返回
 static Rect helpBtn;			// 右上角「?」操作说明按钮
 
-// 左上角「我的头像」：头像 + 一颗球从脸前滚过去（球色 / 拖尾色都用玩家自己选的）
+// 左上角「我的头像」：头像 + 一颗球绕着头像转圈（球色 / 拖尾色都用玩家自己选的）
 static const float BADGE_X = 22.0f;
 static const float BADGE_Y = 18.0f;
 static const float BADGE_S = 84.0f;
@@ -900,37 +900,69 @@ static int swatchIndexOf(const glm::vec3* pal, int count, const glm::vec3& c)
 }
 
 // ---------------------------------------------------------------------------
-// 左上角「我的头像」+ 一颗球从脸前滚过去
+// 左上角「我的头像」+ 一颗球绕着头像转圈
 //   · 头像 = 玩家在外观页选的那张黄脸，透明底直接贴
 //   · 球   = lookLocal.ball 染色的 m_ball 白球贴图（加色混合）
-//   · 拖尾 = 后面 4 颗越来越暗的球，颜色是 lookLocal.trail
+//   · 拖尾 = 球后面 4 颗越来越暗的球，颜色是 lookLocal.trail
+//   · 绕圈 = 球沿椭圆轨道绕头像中心转（横向比纵向圆一点，像球贴着球台绕人转，
+//            而不是上下点头）。转到上半圈时球在头像背后、会被挡住，
+//            所以画法是「先画后半球 → 画头像 → 再画前半球」，
+//            靠这个遮挡顺序做出「绕过去」的立体感。
 // 位置固定用虚拟画布坐标，所以窗口放大缩小它跟着一起变。
 // ---------------------------------------------------------------------------
 static void drawPlayerBadge()
 {
 	float x = BADGE_X, y = BADGE_Y, s = BADGE_S;
 
+	// 头像中心 + 椭圆轨道半径（rx 略大于 ry）
+	// 半径要略大于头像半径（s/2）:球才是在「绕着」脸转，而不是压在脸上；
+	// 但左上角离屏幕边只有 22px、离顶只有 18px，所以 rx/ry 不能太大，否则球会被切掉
+	float cx = x + s * 0.5f;
+	float cy = y + s * 0.5f;
+	float rx = s * 0.58f;
+	float ry = s * 0.54f;
+
+	// 转一圈 3.2 秒
+	float t = (float)(fmod(glfwGetTime(), 3.2) / 3.2);
+	float a0 = t * 6.2831853f;
+
+	float bs = s * 0.24f;						// 球本身的大小
+
+	// 采样 5 个点：k=0 是球，k=1..4 是后面的拖尾
+	// sinA > 0 表示在头像前方（屏幕下方），< 0 表示绕到了头像后面
+	struct Dot { float bx, by, size, lum, sinA; };
+	Dot dot[5];
+	for (int k = 0; k <= 4; k++) {
+		float a = a0 - (float)k * 0.42f;		// 拖尾落后 0.42 弧度一格
+		float sa = sinf(a), ca = cosf(a);
+		float sz = (k == 0) ? bs : bs * (1.0f - 0.13f * (float)k);
+		// 转到前方时略大略亮，转到后方略小，透视感全靠这个
+		float depth = 0.90f + 0.10f * sa;
+		dot[k].size = sz * depth;
+		dot[k].bx = cx + rx * ca - dot[k].size * 0.5f;
+		dot[k].by = cy + ry * sa - dot[k].size * 0.5f;
+		dot[k].sinA = sa;
+		dot[k].lum = (k == 0) ? 1.25f : (0.10f + 0.55f * (1.0f - (float)k / 4.0f));
+	}
+
+	// back=true 只画绕到头像后面那半，false 只画前面那半
+	auto paint = [&](bool back) {
+		hudSetAdditive(true);
+		for (int k = 4; k >= 0; k--) {
+			if ((dot[k].sinA < 0.0f) != back) continue;
+			glm::vec3 c = (k == 0) ? lookLocal.ball : lookLocal.trail;
+			c *= dot[k].lum;
+			drawHudImageColored("m_ball", dot[k].bx, dot[k].by, dot[k].size, c.r, c.g, c.b);
+		}
+	};
+
+	paint(true);
+
 	// 头像本体（圆外是透明的，用普通 alpha 混合才透得过去）
 	hudSetAdditive(false);
 	drawHudImage(avatarTexName(lookLocal.avatar), x, y, s);
 
-	// 球：2.8 秒从左滚到右，循环。只在脸的范围里滚，别跑到屏幕边上被切掉
-	float t = (float)(fmod(glfwGetTime(), 2.8) / 2.8);
-	float bx = x + 2.0f + t * (s - 10.0f);
-	float by = y + s * 0.62f;					// 中下部，正好压在脸的下缘
-	float bs = s * 0.30f;
-
-	hudSetAdditive(true);
-	for (int k = 4; k >= 1; k--) {
-		float f = (float)k / 4.0f;				// 1 = 最远那颗
-		float d = bs * 1.10f * (float)k;
-		float tx = bx - d;
-		if (tx < x - 6.0f) continue;			// 出界的拖尾直接不画
-		glm::vec3 c = lookLocal.trail * (0.10f + 0.55f * (1.0f - f));
-		drawHudImageColored("m_ball", tx, by, bs * (1.0f - 0.15f * (float)k), c.r, c.g, c.b);
-	}
-	glm::vec3 bc = lookLocal.ball * 1.25f;		// 加色混合下略微提亮，白球才够白
-	drawHudImageColored("m_ball", bx, by, bs, bc.r, bc.g, bc.b);
+	paint(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -1406,7 +1438,7 @@ void menuDraw()
 		drawButton(lookBack, "m_back", 24.0f, false);
 	}
 
-	// 左上角：我的头像 + 一颗球从脸前下缘滚过去（球色 / 拖尾色就是玩家选的）
+	// 左上角：我的头像 + 一颗球绕着头像转圈（球色 / 拖尾色就是玩家选的）
 	drawPlayerBadge();
 
 	// 提示条（联机点了会说「暂未开放」；联机里对方跑了会说「对方离开了」）
