@@ -193,6 +193,7 @@ int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
 int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
 int  itemPickFirst();						// 这一轮谁先选（0 / 1）
 int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）
+int  itemPickZone();						// 这一球穿到了哪一格（-1 = 还在飞）
 int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 猜 / 2 展示结果
 bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 0 正 / 1 反）
 float itemPickClock();						// 当前阶段剩余秒数
@@ -200,6 +201,10 @@ const char* itemHeldName();					// 玩家手上道具的名字（没有返回空
 int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
 void matchDebugPick();						// 自检用：直接跳进「选道具」阶段（不开新局）
 void matchDebugCoin();						// 自检用：直接跳进「猜球定发球」画面
+
+// 联机客机：把主机算好的道具状态抄过来（道具 / 是否减半 / 拍子倍率 / 力度倍率）
+void matchApplyNetItemState(int held0, int held1, bool half0, bool half1,
+	float pad0, float pad1, float pw0, float pw1);
 void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立刻用掉
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----

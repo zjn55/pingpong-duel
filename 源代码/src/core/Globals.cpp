@@ -37,6 +37,7 @@ bool fullscreenOn = false;
 int resolutionIndex = 0;
 int matchBestOf = 5;			// 默认 5 局 3 胜，设置页可改 3 / 5 / 7
 bool itemMode = false;			// 默认经典模式；在「对战设置」里切到道具赛
+bool netHostAuthority = false;	// 联机时本机是不是跑规则的那一侧（主机）
 
 // ---- 键盘状态 ----
 bool keyDown[512] = { false };

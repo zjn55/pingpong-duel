@@ -110,6 +110,7 @@ static float srvCursorT = 0.0f;			// 光标闪烁计时
 // srvBo 存「整场打几局」：1 单局 / 3 / 5 / 7（赢一半局数拿下整场，和 matchBestOf 同一个口径）
 static int  srvBo = 3;
 static Rect srvBoBtn;					// 建房前：点一下换赛制
+static Rect srvModeBtn;					// 建房前：点一下换「经典 / 道具」（联机也有两种模式）
 static Rect srvLeaveBtn;				// 大厅右上角：离开房间 / 解散房间
 static Rect srvStartBtn;				// 大厅底部：房主「开始比赛」
 static float srvLobbyT = 0.0f;			// 大厅动画计时（信号格呼吸、等待点点点）
@@ -308,6 +309,13 @@ static void layout()
 		srvBoBtn.y = srvBtn[1].y;
 		srvBoBtn.w = 104.0f;
 		srvBoBtn.h = srvBtn[1].h;
+
+		// 模式：房间号框左边对称位置，建房前点它切「经典 / 道具」
+		// （联机和人机一样能选模式，只是这里多了房间号这层）
+		srvModeBtn.x = cx - 122.0f - 104.0f;
+		srvModeBtn.y = srvBtn[1].y;
+		srvModeBtn.w = 104.0f;
+		srvModeBtn.h = srvBtn[1].h;
 
 		// 大厅右上角：离开 / 解散（面板内右上，别跟顶部的「?」撞）
 		srvLeaveBtn.w = 132.0f;
@@ -1241,6 +1249,11 @@ void menuDraw()
 			hudSetAdditive(true);
 			drawHudImage("m_lobby_title", px + 24.0f, py + 24.0f, 26.0f);
 
+			// 标题右边跟一个模式标签：进房后模式跟着房主定，这里只是「看得见」
+			float tw3 = hudWidth("m_lobby_title", 26.0f);
+			drawHudImage(itemMode ? "m_mode_item" : "m_mode_classic",
+				px + 24.0f + tw3 + 12.0f, py + 27.0f, 18.0f);
+
 			// 房间号：房主这边有号，客机没号就空着
 			if (rc != NULL && rc[0] != '\0') {
 				float rh = 30.0f;
@@ -1370,6 +1383,10 @@ void menuDraw()
 				: (srvBo == 3) ? "m_bo3"
 				: (srvBo == 5) ? "m_bo5" : "m_bo7";
 			drawButton(srvBoBtn, boTex, 20.0f, false);
+
+			// 模式：和赛制一样是「建房前定死」的选项，建房的人点它切
+			drawHudImage("m_srv_mode", srvModeBtn.x + 4.0f, srvModeBtn.y - labH - 8.0f, labH);
+			drawButton(srvModeBtn, itemMode ? "m_mode_item" : "m_mode_classic", 20.0f, false);
 
 			// 创建 / 进入
 			bool srvWaiting = (netStatusCode() == 1 && netIsHost());
@@ -1717,6 +1734,11 @@ bool menuClick(double x, double y)
 		}
 		if (srvBoBtn.has(x, y)) {				// 赛制：单局 → 3 → 5 → 7 循环
 			srvBo = (srvBo == 1) ? 3 : (srvBo == 3) ? 5 : (srvBo == 5) ? 7 : 1;
+			audioPlay("bounce", 0.45f);
+			return true;
+		}
+		if (srvModeBtn.has(x, y)) {				// 模式：经典 ⇄ 道具（房主建房前定，客机跟随房主）
+			itemMode = !itemMode;
 			audioPlay("bounce", 0.45f);
 			return true;
 		}

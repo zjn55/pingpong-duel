@@ -1095,27 +1095,33 @@ static void drawItemPickHud(float cx, float hs)
 	}
 
 	// 阶段 2：把「你选到 / 对手选到」写出来（放在墙和球台之间那块空白）
+	// 注意：联机客机的 pickMine / pickFoe 是主机随快照发来的，晚到一帧可能还是空的，
+	// 这里必须跳过空名字，否则会去读 assets/ui/.png 报一堆「贴图读取失败」
 	if (match.pickPhase == 2) {
 		float y1 = HEIGHT * 0.40f;
 
 		const char* mine = itemTexName(match.pickMine);
 		const char* foe  = itemTexName(match.pickFoe);
 
-		float h1 = 32.0f * hs;
-		float wGot = hudWidth("m_item_got", h1);
-		float wMine = hudWidth(mine, 25.0f * hs);
-		float total1 = wGot + 10.0f * hs + wMine;
-		float x1 = cx - total1 * 0.5f;
-		drawHudImage("m_item_got", x1, y1, h1);
-		drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 5.0f * hs, 25.0f * hs);
+		if (mine[0] != '\0') {
+			float h1 = 32.0f * hs;
+			float wGot = hudWidth("m_item_got", h1);
+			float wMine = hudWidth(mine, 25.0f * hs);
+			float total1 = wGot + 10.0f * hs + wMine;
+			float x1 = cx - total1 * 0.5f;
+			drawHudImage("m_item_got", x1, y1, h1);
+			drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 5.0f * hs, 25.0f * hs);
+		}
 
-		float h2 = 24.0f * hs;
-		float wFoe = hudWidth("m_item_foe", h2);
-		float wFoeItem = hudWidth(foe, 21.0f * hs);
-		float total2 = wFoe + 8.0f * hs + wFoeItem;
-		float x2 = cx - total2 * 0.5f;
-		drawHudImage("m_item_foe", x2, y1 + 38.0f * hs, h2);
-		drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 40.0f * hs, 21.0f * hs);
+		if (foe[0] != '\0') {
+			float h2 = 24.0f * hs;
+			float wFoe = hudWidth("m_item_foe", h2);
+			float wFoeItem = hudWidth(foe, 21.0f * hs);
+			float total2 = wFoe + 8.0f * hs + wFoeItem;
+			float x2 = cx - total2 * 0.5f;
+			drawHudImage("m_item_foe", x2, y1 + 38.0f * hs, h2);
+			drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 40.0f * hs, 21.0f * hs);
+		}
 
 		// 上一局赢的人这次的道具只有一半效果，得写出来，不然会觉得「道具没生效」
 		if (match.pickHalfMine) {
@@ -1137,6 +1143,7 @@ static void drawItemBadge(float hs)
 
 	float wKey = hudWidth("m_item_space", 18.0f * hs);
 	const char* nm = itemTexName(playerState.itemHeld);
+	if (nm[0] == '\0') return;				// 联机客机可能收到 -1 之类的占位值，别去读空文件名
 	float wNm = hudWidth(nm, 22.0f * hs);
 	float bw = wKey + wNm + 40.0f * hs;
 

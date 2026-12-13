@@ -609,6 +609,7 @@ int  itemPickPhase()  { return match.pickPhase; }
 int  itemPickTurn()   { return match.pickTurn; }
 int  itemPickFirst()  { return match.pickFirst; }
 int  itemPickBroken() { return match.pickBroken; }
+int  itemPickZone()   { return match.pickZone; }
 int  coinPhaseNow()   { return match.coinPhase; }
 
 // ---------------------------------------------------------------------------
@@ -689,6 +690,33 @@ void matchDebugPick()
 void matchDebugCoin()
 {
 	startCoinToss();
+}
+
+// ---------------------------------------------------------------------------
+// 联机客机专用：把主机算好的道具状态抄过来
+// 参数：
+//   held0/held1 —— int，近端 / 远端手上还没释放的道具编号（ITEM_NONE = 没有）
+//   half0/half1 —— bool，这两件道具是不是「减半版」
+//   pad0/pad1   —— float，两侧球拍倍率（1.0 原大 / 1.5 变大 / 0.5 变小）
+//   pw0/pw1     —— float，两侧击球力度倍率（1.0 / 1.3）
+// 说明：客机自己不跑 awardPoint / refreshItemEffects，效果的到期完全由主机算，
+//       所以这里只负责「照抄 + 把拍子模型同步过去」，不参与回合计数。
+// ---------------------------------------------------------------------------
+void matchApplyNetItemState(int held0, int held1, bool half0, bool half1,
+	float pad0, float pad1, float pw0, float pw1)
+{
+	playerState.itemHeld = held0;
+	playerState.itemHalf = half0;
+	playerState.paddleScale = (pad0 > 0.2f) ? pad0 : 1.0f;
+	playerState.powerMul = (pw0 > 0.2f) ? pw0 : 1.0f;
+
+	aiState.itemHeld = held1;
+	aiState.itemHalf = half1;
+	aiState.paddleScale = (pad1 > 0.2f) ? pad1 : 1.0f;
+	aiState.powerMul = (pw1 > 0.2f) ? pw1 : 1.0f;
+
+	applyPaddleScale(0);
+	applyPaddleScale(1);
 }
 
 // 自检入口：直接发一个道具并立刻用掉（看拍子变大 / 变小的视觉效果）
@@ -1709,7 +1737,8 @@ void matchStart()
 
 	// 道具赛：整场开局先猜球定发球，再让后发球的人先选道具
 	// （猜球结束后由 updateCoinToss 接上 startItemPick）
-	if (!netMode && itemMode) {
+	// 联机时只有主机跑规则：主机猜、客机等快照把状态抄过来
+	if (itemMode && (!netMode || netHostAuthority)) {
 		startCoinToss();
 	}
 }

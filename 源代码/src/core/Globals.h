@@ -49,7 +49,9 @@ extern float camSens;			// 鼠标转视角灵敏度倍率（0.3~2.0）
 extern bool fullscreenOn;		// 当前是不是全屏
 extern int resolutionIndex;		// 窗口分辨率档位：0 1000x640 / 1 1280x800 / 2 1600x900
 extern int matchBestOf;			// 赛制：3 / 5 / 7 局几胜（赢 (matchBestOf+1)/2 局拿下整场）
-extern bool itemMode;			// 单机模式：false = 经典（纯对打）/ true = 道具赛（每局结束选道具）
+extern bool itemMode;			// 模式：false = 经典（纯对打）/ true = 道具赛（局间选道具）
+// 联机时谁在跑规则（主机权威）：道具赛只由这一侧推进流程，另一侧照抄快照
+extern bool netHostAuthority;
 
 // ---- 键盘状态（WASD 之类的持续按键）----
 extern bool keyDown[512];
