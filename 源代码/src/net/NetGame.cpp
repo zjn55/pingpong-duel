@@ -1490,6 +1490,14 @@ static void sendSnapshot(float dt)
 	p.powerK0 = playerState.powerMul;
 	p.powerK1 = aiState.powerMul;
 
+	// 道具效果的剩余回合：客机右边那块状态面板要显示「剩几回合」，倍率本身看不出来
+	p.bigTurns0 = (int8_t)playerState.bigTurns;
+	p.bigTurns1 = (int8_t)aiState.bigTurns;
+	p.shrinkTurns0 = (int8_t)playerState.shrinkTurns;
+	p.shrinkTurns1 = (int8_t)aiState.shrinkTurns;
+	p.powerTurns0 = (int8_t)playerState.powerTurns;
+	p.powerTurns1 = (int8_t)aiState.powerTurns;
+
 	// 音效事件：这一帧新发生的「击球 / 落台 / 得分」，让客机也能听见
 	uint8_t evt = 0;
 	if ((float)ball.lastHitter != gPrevHitter) {
@@ -1504,6 +1512,15 @@ static void sendSnapshot(float dt)
 		evt |= 4;
 		gPrevScoreP = match.scorePlayer;
 		gPrevScoreAI = match.scoreAI;
+	}
+	// 有人放出道具：客机也响一声，别让对面「凭空」被缩小 / 被加速
+	{
+		static int gPrevItemSfx = 0;
+		int nowSfx = itemUseSfxCount();
+		if (nowSfx != gPrevItemSfx) {
+			evt |= 8;
+			gPrevItemSfx = nowSfx;
+		}
 	}
 	p.evt = evt;
 
@@ -1594,9 +1611,15 @@ static void applySnapshot(const NetSnapshotPkt& p)
 		p.itemHalf0 != 0, p.itemHalf1 != 0,
 		p.paddleK0, p.paddleK1, p.powerK0, p.powerK1);
 
+	// 剩余回合一起抄过来，客机右边那块状态面板才显示得出「剩几分」
+	matchApplyNetItemTurns(p.bigTurns0, p.bigTurns1,
+		p.shrinkTurns0, p.shrinkTurns1,
+		p.powerTurns0, p.powerTurns1);
+
 	if (p.evt & 1) audioPlay("hit", 0.75f);
 	if (p.evt & 2) audioPlay("bounce", 0.5f);
 	if (p.evt & 4) audioPlay("round", 0.5f);
+	if (p.evt & 8) audioPlay("item", 0.72f);		// 对面放道具了，这边也听得见
 
 	gSnapCount++;
 	if (gSnapCount % 300 == 0) {

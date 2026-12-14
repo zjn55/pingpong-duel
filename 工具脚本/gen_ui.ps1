@@ -233,15 +233,15 @@ New-UiText "-" "s_dash.png" 34 2 -Alpha
 
 
 # ---------------- 道具赛 ----------------
-New-UiText "猜球定发球" "m_coin_title.png" 44
-New-UiText "R 猜正面    F 猜反面" "m_coin_tip.png" 26
-New-UiText "猜中了 · 你先发球" "m_coin_win.png" 34
-New-UiText "没猜中 · 对方先发球" "m_coin_lose.png" 34
-New-UiText "轮到你选" "m_pick_you.png" 26
-New-UiText "对方正在选…" "m_pick_foe_turn.png" 26
-New-UiText "已选走" "m_pick_broken.png" 18
+New-UiText "猜球定发球" "m_coin_title.png" 46 4 -Alpha
+New-UiText "R 猜正面    F 猜反面" "m_coin_tip.png" 30 4 -Alpha
+New-UiText "猜中了 · 你先发球" "m_coin_win.png" 34 4 -Alpha
+New-UiText "没猜中 · 对方先发球" "m_coin_lose.png" 34 4 -Alpha
+New-UiText "轮到你选" "m_pick_you.png" 26 4 -Alpha
+New-UiText "对方正在选…" "m_pick_foe_turn.png" 26 4 -Alpha
+New-UiText "已选走" "m_pick_broken.png" 18 4 -Alpha
 New-UiText "发球选道具" "m_pick_title.png" 46 4 -Alpha
-New-UiText "把球打到哪块板子上，就拿哪个道具" "m_pick_tip.png" 26 4 -Alpha
+New-UiText "WASD 走位 · 球穿过哪格就拿哪个" "m_pick_tip.png" 26 4 -Alpha
 New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
 New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
 New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
@@ -262,3 +262,8 @@ New-UiText "正在扫描…" "m_scan_ing.png" 28
 New-UiText "服务器上没有开着的房间" "m_scan_none2.png" 24
 New-UiText "开局" "m_net_start.png" 30
 New-UiText "先填服务器地址" "m_need_addr.png" 26
+New-UiText "我方" "m_eff_me.png" 24 4 -Alpha
+New-UiText "对方" "m_eff_foe.png" 24 4 -Alpha
+New-UiText "剩" "m_eff_left.png" 22 4 -Alpha
+New-UiText "回合" "m_eff_round.png" 22 4 -Alpha
+New-UiText "球拍被缩小" "m_eff_shrunk.png" 26 4 -Alpha

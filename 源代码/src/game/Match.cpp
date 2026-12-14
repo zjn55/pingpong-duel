@@ -243,6 +243,15 @@ static const int   ITEM_EFFECT_TURNS = 2;		// 释放后只吃 2 个得分回合�
 
 static float pickPrevZ = 0.0f;					// 上一帧球的 z（判「穿过墙平面」用）
 
+// 选道具阶段也要让人物能走位，这几条移动函数定义在文件后面，先声明一下
+static void updatePlayerMove(float dt);
+static void updateNetMove(float dt);
+static void updateSlide(int side, float dt);
+
+// 有人放出道具就 +1，快照打包时看它变没变，变了就给客机塞一个「道具音效」事件
+static int itemSfxCounter = 0;
+int itemUseSfxCount() { return itemSfxCounter; }
+
 // ---------------------------------------------------------------------------
 // 球穿过道具墙时的横坐标 → 穿进了哪一格
 // 参数：x —— float，球穿过墙平面那一帧的世界 x
@@ -252,9 +261,30 @@ static float pickPrevZ = 0.0f;					// 上一帧球的 z（判「穿过墙平面�
 // ---------------------------------------------------------------------------
 static int padOfX(float x)
 {
-	if (x < -0.26f) return 0;
-	if (x >  0.26f) return 2;
+	if (x < -0.20f) return 0;
+	if (x >  0.20f) return 2;
 	return 1;
+}
+
+// ---------------------------------------------------------------------------
+// 球穿过墙、但落点落在「已经被先手选走的那一格」或者干脆打飞了的时候，
+// 从还活着的格子里挑一个最近的（按球穿墙时的 x 跟每格中心的距离）
+// 参数：x —— float，球穿过墙平面那一帧的世界 x；broken —— int，已经碎掉的格（-1 表示没碎）
+// 返回值：int，0 / 1 / 2，保证不是 broken
+// 说明：以前是「把球捡回来重发」，打歪一次就要重来一遍，很烦。
+//       现在只要你把球打出去了就直接算数，打偏了也给最近的格，省得卡在选道具这一步。
+// ---------------------------------------------------------------------------
+static int nearestAlivePad(float x, int broken)
+{
+	static const float CX[3] = { -0.39f, 0.0f, 0.39f };
+	int best = -1;
+	float bestD = 1e9f;
+	for (int i = 0; i < 3; i++) {
+		if (i == broken) continue;
+		float d = fabsf(x - CX[i]);
+		if (d < bestD) { bestD = d; best = i; }
+	}
+	return (best < 0) ? 1 : best;
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +416,7 @@ static void startItemPick(int firstSide)
 	for (int i = 0; i < 3; i++)
 		if (itemPad[i] != NULL) {
 			itemPad[i]->visible = 1;
-			itemPad[i]->alpha = 0.16f;
+			itemPad[i]->alpha = 0.065f;
 		}
 
 	resetBothForNextRound();
@@ -450,9 +480,21 @@ static void updateItemPick(float dt)
 		if (match.pickBreakT > 1.0f) match.pickBreakT = 1.0f;
 		SceneNode* pad = itemPad[match.pickBroken];
 		if (pad != NULL) {
-			pad->alpha = 0.55f * (1.0f - match.pickBreakT);
+			pad->alpha = 0.26f * (1.0f - match.pickBreakT);
 			if (match.pickBreakT >= 1.0f) pad->visible = 0;
 		}
+	}
+
+	// 选道具这一段玩家照样能走位（只是不跑 AI、不算分）：
+	// 想打哪一格就把身体挪到合适的位置，打歪了是自己走位的问题
+	if (netMode) {
+		updateNetMove(dt);
+		updateSlide(0, dt);
+		updateSlide(1, dt);
+	}
+	else {
+		updatePlayerMove(dt);
+		updateSlide(0, dt);
 	}
 
 	// 发球挥拍照常演，球到击球点就从手里飞出去
@@ -472,19 +514,17 @@ static void updateItemPick(float dt)
 		ballStep(dt);
 		if (match.pickZone < 0 && prevZ > ITEM_WALL_Z && ball.pos.z <= ITEM_WALL_Z) {
 			int z = padOfX(ball.pos.x);
-			if (z == match.pickBroken) {
-				// 打到已经碎掉的那一格：不算数，把球捡回来重发（后手只能选剩下两格）
-				audioPlay("bounce", 0.45f);
-				std::cout << "[道具] 打到了已经碎掉的那一格，重发" << std::endl;
-				resetPickBall(t);
-			}
-			else {
-				match.pickZone = z;
-			}
+			// 打到已经碎掉的那一格：不重发，顺延到最近的一个还在的格
+			if (z == match.pickBroken) z = nearestAlivePad(ball.pos.x, match.pickBroken);
+			match.pickZone = z;
 		}
 		pickPrevZ = ball.pos.z;
-		if (match.pickZone < 0 && ballOutOfPlay())
-			resetPickBall(t);			// 没上台（打飞了），把球捡回来重发
+		// 球提前飞出界（根本没摸到墙，比如直接打飞）：也算数，给最近的一个活格，
+		// 不再把球捡回来重发 —— 打歪了就是打歪了
+		if (match.pickZone < 0 && ballOutOfPlay()) {
+			match.pickZone = nearestAlivePad(ball.pos.x, match.pickBroken);
+			std::cout << "[道具] 球没穿墙就出界了，按打歪处理" << std::endl;
+		}
 	}
 
 	match.pickClock -= dt;
@@ -504,7 +544,7 @@ static void updateItemPick(float dt)
 				// 先选的人选完了 → 这一格墙碎掉，换后手
 				match.pickBroken = z;
 				match.pickBreakT = 0.0f;
-				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.55f;
+				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.26f;
 
 				int other = 1 - t;
 				match.pickTurn = other;
@@ -521,7 +561,7 @@ static void updateItemPick(float dt)
 				// 后手也选完了 → 展示结果
 				match.pickPhase = 2;
 				match.pickClock = ITEM_PICK_SHOW;
-				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.55f;
+				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.26f;
 			}
 		}
 		else if (match.pickClock <= 0.0f) {
@@ -574,7 +614,12 @@ static bool sideUseItem(int side)
 
 	s.itemHeld = ITEM_NONE;
 	s.itemHalf = false;
-	if (side == 0) audioPlay("round", 0.55f);	// 用掉时响一声，给个反馈
+	// 音效只由「跑规则的那一方」播：单机 / 联机主机自己播，
+	// 联机客机等主机的快照 evt 位再播，否则两边各响一次会变成双响
+	if (!netMode || netIsHost()) {
+		audioPlay("item", 0.72f);
+		itemSfxCounter++;						// 主机记一笔，快照里告诉客机「刚有人放道具了」
+	}
 	return true;
 }
 
@@ -679,6 +724,25 @@ int itemEffectTurnsLeft()
 	return (t > 0) ? t : 0;
 }
 
+// 某一边某一项道具效果还剩几个得分回合（HUD 显示用）
+// 参数：side —— int，0 近端 / 1 远端；kind —— int，0 拍子变大 / 1 对手变小 / 2 力量
+// 返回：int，剩几个得分回合（0 = 这一项没挂着）
+int itemEffectTurns(int side, int kind)
+{
+	const PlayerState& s = (side == 1) ? aiState : playerState;
+	if (kind == 0) return (s.bigTurns > 0) ? s.bigTurns : 0;
+	if (kind == 1) return (s.shrinkTurns > 0) ? s.shrinkTurns : 0;
+	return (s.powerTurns > 0) ? s.powerTurns : 0;
+}
+
+bool itemEffectHalf(int side, int kind)
+{
+	const PlayerState& s = (side == 1) ? aiState : playerState;
+	if (kind == 0) return s.bigHalf;
+	if (kind == 1) return s.shrinkHalf;
+	return s.powerHalf;
+}
+
 // 自检入口：直接跳进选道具阶段（不开新局、不加分），用于出图核对三块板的位置
 void matchDebugPick()
 {
@@ -717,6 +781,23 @@ void matchApplyNetItemState(int held0, int held1, bool half0, bool half1,
 
 	applyPaddleScale(0);
 	applyPaddleScale(1);
+}
+
+// ---------------------------------------------------------------------------
+// 联机客机：抄主机算好的「道具效果还剩几个回合」
+// 参数：b0/b1 —— int，0 侧 / 1 侧的拍子放大剩余回合（<=0 = 没有）
+//       s0/s1 —— int，0 侧 / 1 侧的拍子被缩小剩余回合
+//       p0/p1 —— int，0 侧 / 1 侧的击球力量 +30% 剩余回合
+// 说明：右边那块状态面板直接读这三对字段，缺了它就只显示「有增益」而看不出还剩几分
+// ---------------------------------------------------------------------------
+void matchApplyNetItemTurns(int b0, int b1, int s0, int s1, int p0, int p1)
+{
+	playerState.bigTurns = (b0 > 0) ? b0 : 0;
+	aiState.bigTurns = (b1 > 0) ? b1 : 0;
+	playerState.shrinkTurns = (s0 > 0) ? s0 : 0;
+	aiState.shrinkTurns = (s1 > 0) ? s1 : 0;
+	playerState.powerTurns = (p0 > 0) ? p0 : 0;
+	aiState.powerTurns = (p1 > 0) ? p1 : 0;
 }
 
 // 自检入口：直接发一个道具并立刻用掉（看拍子变大 / 变小的视觉效果）

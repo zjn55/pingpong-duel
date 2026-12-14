@@ -1026,26 +1026,36 @@ static void drawCoinHud(float cx, float hs)
 	float pw = 520.0f * hs, ph = 220.0f * hs;
 	float px = cx - pw * 0.5f, py = HEIGHT * 0.30f;
 
-	hudDrawRect(px, py, pw, ph, 0.02f, 0.05f, 0.09f, 0.86f);
-	drawHudCenter("m_coin_title", cx, py + 26.0f * hs, 40.0f * hs);
+	// 这块整体走「普通 alpha 混合」：贴图是 -Alpha 生成的（白笔画 + 透明底），
+	// 以前用加色混合画，笔画的亮度全被背景吃掉，压在球台 / 记分牌上就发灰看不清。
+	hudSetAdditive(false);
+
+	// 底板加深，上下各压一条青色细边，把文字从场景里「框」出来
+	hudDrawRect(px, py, pw, ph, 0.02f, 0.04f, 0.07f, 0.93f);
+	hudDrawRect(px, py, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
+	hudDrawRect(px, py + ph - 2.0f * hs, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
+
+	drawHudCenter("m_coin_title", cx, py + 24.0f * hs, 42.0f * hs);
 
 	if (match.coinPhase == 1) {
-		drawHudCenter("m_coin_tip", cx, py + 104.0f * hs, 26.0f * hs);
+		drawHudCenter("m_coin_tip", cx, py + 100.0f * hs, 30.0f * hs);
 		// 倒计时的细条：6 秒猜完，越少越短
 		float w = 320.0f * hs;
 		float k = match.coinClock / 6.0f;
 		if (k < 0.0f) k = 0.0f;
 		if (k > 1.0f) k = 1.0f;
-		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
-		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+		hudDrawRect(cx - w * 0.5f, py + 162.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
+		hudDrawRect(cx - w * 0.5f, py + 162.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
 	}
 	else {
 		// 联机时「我」可能是 1 号位，输赢要按本机在哪一侧算
 		int myS = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
 		bool won = (match.coinServFirst == myS);
 		drawHudCenter(won ? "m_coin_win" : "m_coin_lose",
-			cx, py + 108.0f * hs, 32.0f * hs);
+			cx, py + 106.0f * hs, 34.0f * hs);
 	}
+
+	hudSetAdditive(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1057,13 +1067,30 @@ static void drawItemPickHud(float cx, float hs)
 	// 顶部一条半透明底板放标题（避开上面的比分条，比分条底在 y≈64）
 	// 只留一行标题：操作说明就靠下面那三列（左/中/右 + 名字），多一行字会被手里的球挡住
 	float top = 68.0f * hs;
-	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.76f);
-	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 32.0f * hs);
+
+	// 这一整块都走普通 alpha 混合：贴图是 -Alpha 生成的（白笔画 + 透明底），
+	// 用加色混合压在球台 / 记分牌上会整片发灰
+	hudSetAdditive(false);
+
+	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.86f);
+	drawHudCenter("m_pick_title", cx, top + 9.0f * hs, 33.0f * hs);
 
 	// 轮到谁了：先选的人把那一格打碎之后，后手只剩两格
 	if (match.pickPhase == 1) {
 		const char* turnTex = (match.pickTurn == 0) ? "m_pick_you" : "m_pick_foe_turn";
-		drawHudCenter(turnTex, cx, top + 58.0f * hs, 24.0f * hs);
+		// 这两行字正好压在道具墙上，得自带一块底板，不然被墙的颜色糊掉
+		float th = 25.0f * hs;
+		float tw = hudWidth(turnTex, th);
+		hudDrawRect(cx - tw * 0.5f - 14.0f * hs, top + 56.0f * hs, tw + 28.0f * hs, th + 10.0f * hs,
+			0.02f, 0.04f, 0.07f, 0.88f);
+		drawHudCenter(turnTex, cx, top + 60.0f * hs, th);
+
+		// 这一阶段人可以走位，得告诉他球从哪来、按哪个键打哪格
+		float th2 = 20.0f * hs;
+		float tw2 = hudWidth("m_pick_tip", th2);
+		hudDrawRect(cx - tw2 * 0.5f - 12.0f * hs, top + 92.0f * hs, tw2 + 24.0f * hs, th2 + 10.0f * hs,
+			0.02f, 0.04f, 0.07f, 0.82f);
+		drawHudCenter("m_pick_tip", cx, top + 96.0f * hs, th2);
 	}
 
 	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与那面墙的三格一一对应
@@ -1075,22 +1102,35 @@ static void drawItemPickHud(float cx, float hs)
 		{ 0.26f, 0.62f, 0.96f }
 	};
 
-	float colH = 56.0f * hs;
+	float colH = 60.0f * hs;
 	float colW = 150.0f * hs;
-	float y0 = HEIGHT - 150.0f * hs;			// 屏幕底部一排（这一阶段底部按键提示不画）
+	float y0 = HEIGHT - 158.0f * hs;			// 屏幕底部一排（这一阶段底部按键提示不画）
 
+	// 三列改成「深色底板 + 顶部一条彩色标 + 白字」：
+	// 之前是整块半透明彩色压在球台上，字（加色混合）跟着发灰，看着很脏
+	hudSetAdditive(false);
 	for (int i = 0; i < 3; i++) {
 		float bx = cx + (float)(i - 1) * 172.0f * hs;
 		bool broken = (i == match.pickBroken);
-		float a = broken ? 0.10f : 0.26f;
-		if (match.pickPhase == 2 && match.pickZone == i) a = 0.68f;
-		hudDrawRect(bx - colW * 0.5f, y0, colW, colH, COL[i][0], COL[i][1], COL[i][2], a);
-		drawHudCenter(SIDE_TEX[i], bx, y0 + 4.0f * hs, 13.0f * hs);
-		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 20.0f * hs);
+		float x = bx - colW * 0.5f;
+
+		// 底板：选中那一格把底色提亮一点，其余是统一深底
+		if (match.pickPhase == 2 && match.pickZone == i)
+			hudDrawRect(x, y0, colW, colH, 0.10f, 0.24f, 0.30f, 0.95f);
+		else
+			hudDrawRect(x, y0, colW, colH, 0.03f, 0.06f, 0.10f, 0.93f);
+
+		// 顶部 4px 彩色条：跟 3D 那面墙的三格一个颜色，一眼对得上
+		hudDrawRect(x, y0, colW, 4.0f * hs, COL[i][0], COL[i][1], COL[i][2], 0.95f);
+
+		drawHudCenter(NAME_TEX[i], bx, y0 + 13.0f * hs, 21.0f * hs);
+		// 左 / 中 / 右 放名字下面：压在上面时会被彩色条衬得看不见
+		drawHudCenter(SIDE_TEX[i], bx, y0 + 40.0f * hs, 14.0f * hs);
+
 		if (broken) {
-			// 已经被人选走：压一行小字，说明这格没了
-			hudDrawRect(bx - colW * 0.5f, y0, colW, colH, 0.02f, 0.03f, 0.05f, 0.45f);
-			drawHudCenter("m_pick_broken", bx, y0 + 20.0f * hs, 15.0f * hs);
+			// 已经被人选走：整块压暗 + 一行小字，说明这格没了
+			hudDrawRect(x, y0, colW, colH, 0.01f, 0.02f, 0.03f, 0.62f);
+			drawHudCenter("m_pick_broken", bx, y0 + 22.0f * hs, 15.0f * hs);
 		}
 	}
 
@@ -1128,6 +1168,9 @@ static void drawItemPickHud(float cx, float hs)
 			drawHudCenter("m_item_half", cx, y1 + 76.0f * hs, 16.0f * hs);
 		}
 	}
+
+	// 这一段全部是普通混合画的，切回去给后面的 HUD 用
+	hudSetAdditive(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1150,6 +1193,100 @@ static void drawItemBadge(float hs)
 	hudDrawRect(bx, by, bw, bh, 0.05f, 0.09f, 0.14f, 0.58f);
 	drawHudImage("m_item_space", bx + 12.0f * hs, by + 13.0f * hs, 18.0f * hs);
 	drawHudImage(nm, bx + 12.0f * hs + wKey + 10.0f * hs, by + 9.0f * hs, 22.0f * hs);
+}
+
+// ---------------------------------------------------------------------------
+// 道具赛：双方当前挂着的增益 + 还剩几个得分回合
+// 参数：hs —— float，HUD 缩放倍率
+// 说明：放右下角、从下往上堆，一条一个效果。深色底板 + 实心白字，
+//       压在球台、木椅、后面的墙上都能看清；「对面」的那几条也画出来，
+//       不然自己被缩小了还以为是拍子坏了。
+// ---------------------------------------------------------------------------
+static void drawItemEffects(float hs)
+{
+	struct EffRow { int side; int kind; int turns; bool half; };
+	EffRow rows[6];
+	int n = 0;
+
+	int myS = (netInMatch() && netLocalSide() == 1) ? 1 : 0;
+	for (int k = 0; k < 2; k++) {
+		int side = (k == 0) ? myS : (1 - myS);
+		for (int kind = 0; kind < 3; kind++) {
+			int t = itemEffectTurns(side, kind);
+			if (t <= 0) continue;
+			rows[n].side = side;
+			rows[n].kind = kind;
+			rows[n].turns = t;
+			rows[n].half = itemEffectHalf(side, kind);
+			n++;
+		}
+	}
+	if (n <= 0) return;
+
+	// 各段字号
+	const float hLab = 15.0f * hs;		// 我方 / 对方
+	const float hName = 17.0f * hs;		// 效果名
+	const float hSmall = 14.0f * hs;	// 剩 / 回合
+	const float hNum = 16.0f * hs;		// 回合数
+
+	// 先算一条要多宽（所有行共用同一个板宽，右对齐才整齐）
+	float wMax = 0.0f;
+	for (int i = 0; i < n; i++) {
+		const char* lab = (rows[i].side == myS) ? "m_eff_me" : "m_eff_foe";
+		const char* nm = (rows[i].kind == 0) ? "m_item_big"
+			: (rows[i].kind == 1) ? "m_eff_shrunk" : "m_item_power";
+		float w = hudWidth(lab, hLab) + 8.0f * hs
+			+ hudWidth(nm, hName) + 10.0f * hs
+			+ hudWidth("m_eff_left", hSmall) + 4.0f * hs
+			+ hudNumberWidth(rows[i].turns, hNum) + 4.0f * hs
+			+ hudWidth("m_eff_round", hSmall);
+		if (w > wMax) wMax = w;
+	}
+	float rowH = 26.0f * hs;
+	float rowW = wMax + 22.0f * hs;
+	float x0 = WIDTH - 20.0f * hs - rowW;
+
+	// 普通 alpha 混合：这些贴图是 -Alpha 生成的（白笔画 + 透明底），
+	// 用加色混合会被背景一路加亮变糊，必须切成普通混合
+	hudSetAdditive(false);
+
+	float y = HEIGHT - 26.0f * hs;
+	for (int i = n - 1; i >= 0; i--) {
+		y -= rowH;
+		// 底板：我方偏青、对方偏红，一眼分清是谁的
+		if (rows[i].side == myS) hudDrawRect(x0, y, rowW, rowH, 0.03f, 0.10f, 0.13f, 0.62f);
+		else                    hudDrawRect(x0, y, rowW, rowH, 0.13f, 0.05f, 0.06f, 0.62f);
+
+		float cx = x0 + 10.0f * hs;
+		float cy = y + (rowH - hLab) * 0.5f;
+
+		const char* lab = (rows[i].side == myS) ? "m_eff_me" : "m_eff_foe";
+		drawHudImage(lab, cx, cy, hLab);
+		cx += hudWidth(lab, hLab) + 8.0f * hs;
+
+		const char* nm = (rows[i].kind == 0) ? "m_item_big"
+			: (rows[i].kind == 1) ? "m_eff_shrunk" : "m_item_power";
+		// 减半版挂个「半」字：效果只有一半，光看名字看不出来
+		drawHudImage(nm, cx, y + (rowH - hName) * 0.5f, hName);
+		cx += hudWidth(nm, hName) + 10.0f * hs;
+
+		drawHudImage("m_eff_left", cx, y + (rowH - hSmall) * 0.5f, hSmall);
+		cx += hudWidth("m_eff_left", hSmall) + 4.0f * hs;
+
+		drawHudNumberSolid(rows[i].turns, cx, y + (rowH - hNum) * 0.5f, hNum, 1.0f, 0.90f, 0.42f, 1.0f);
+		cx += hudNumberWidth(rows[i].turns, hNum) + 4.0f * hs;
+
+		drawHudImage("m_eff_round", cx, y + (rowH - hSmall) * 0.5f, hSmall);
+
+		if (rows[i].half) {
+			drawHudImage("m_item_half", cx + hudWidth("m_eff_round", hSmall) + 6.0f * hs,
+				y + (rowH - 11.0f * hs) * 0.5f, 11.0f * hs);
+		}
+
+		y -= 4.0f * hs;
+	}
+
+	hudSetAdditive(true);
 }
 
 void drawHud()
@@ -1269,6 +1406,11 @@ void drawHud()
 		// 道具赛：手上有道具时，左下角挂一个「空格释放 XXX」的角标
 		if (gameState == GS_PLAYING && match.pickPhase == 0) {
 			drawItemBadge(hs);
+		}
+
+		// 道具赛：右下角显示双方生效中的增益和剩余回合（只在道具模式、对局中）
+		if (itemMode && (gameState == GS_PLAYING || gameState == GS_OVER)) {
+			drawItemEffects(hs);
 		}
 
 		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
