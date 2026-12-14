@@ -199,12 +199,20 @@ bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 
 float itemPickClock();						// 当前阶段剩余秒数
 const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
 int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
+// 某一边某一项道具效果还剩几个得分回合（HUD 显示用）
+// 参数：side —— int，0 近端 / 1 远端；kind —— int，0 拍子变大 / 1 对手变小 / 2 力量
+// 返回：int，剩几个得分回合（0 = 这一项没挂着）
+int  itemEffectTurns(int side, int kind);
+bool itemEffectHalf(int side, int kind);	// 这一项是不是减半版（上一局胜者拿到的）
+int  itemUseSfxCount();						// 累计「有人用了道具」的次数（联机同步音效用）
 void matchDebugPick();						// 自检用：直接跳进「选道具」阶段（不开新局）
 void matchDebugCoin();						// 自检用：直接跳进「猜球定发球」画面
 
 // 联机客机：把主机算好的道具状态抄过来（道具 / 是否减半 / 拍子倍率 / 力度倍率）
 void matchApplyNetItemState(int held0, int held1, bool half0, bool half1,
 	float pad0, float pad1, float pw0, float pw1);
+// 联机客机：抄主机算好的道具效果剩余回合（HUD 状态面板要用）
+void matchApplyNetItemTurns(int b0, int b1, int s0, int s1, int p0, int p1);
 void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立刻用掉
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----

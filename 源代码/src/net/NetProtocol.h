@@ -190,6 +190,16 @@ struct NetSnapshotPkt
 	float    paddleK1;
 	float    powerK0;		// 0 侧击球力度倍率
 	float    powerK1;
+
+	// 道具效果还剩几个得分回合（客机右侧那块「我方 / 对方」状态要从这儿读，
+	// 光有倍率看不出来还剩几分）
+	int8_t   bigTurns0;
+	int8_t   bigTurns1;
+	int8_t   shrinkTurns0;
+	int8_t   shrinkTurns1;
+	int8_t   powerTurns0;
+	int8_t   powerTurns1;
+	uint8_t  effPad[2];		// 对齐
 };
 
 // ---------------------------------------------------------------------------

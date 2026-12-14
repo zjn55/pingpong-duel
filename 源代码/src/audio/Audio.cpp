@@ -235,7 +235,7 @@ static DWORD WINAPI mixThread(LPVOID)
 // ---------------------------------------------------------------------------
 bool audioInit(const std::string& dir)
 {
-	const char* names[] = { "hit", "bounce", "step", "round", "gong", NULL };
+	const char* names[] = { "hit", "bounce", "step", "round", "gong", "item", NULL };
 	for (int i = 0; names[i] != NULL; i++) {
 		Sound s;
 		std::string path = dir + "/" + names[i] + ".wav";
