@@ -82,6 +82,7 @@ MatchState match;
 PlayerState playerState;
 PlayerState aiState;
 int aiHitCount = 0;			// AI 成功回球次数（自检统计用）
+int playerHitCount = 0;		// 玩家成功回球次数（自检统计 + 新手教程判「会不会打」）
 PersonRig playerRig;
 PersonRig aiRig;
 PersonRig benchRig[2];		// 场下观战（坐长椅）的两个人
@@ -1176,6 +1177,7 @@ static void resolveHit(int side)
 	glm::vec3 v = solveShot(from, side, ps.pendingAction, ps.pendingZone, ps.powerMul);
 	ballLaunch(from, v, side);
 	if (side == 0) {
+		playerHitCount++;		// 玩家把球打回去了，记一笔（教程判这一步有没有做到）
 		// 新球来了：AI 重新准备，并按难度给这一拍定「反应延迟 + 预判误差」
 		aiState.aiTried = false;
 		aiState.aiReact = aiReactTime();
@@ -1798,6 +1800,7 @@ void matchStart()
 	aiState = PlayerState();
 	aiState.pos = glm::vec3(0.0f, 0.0f, AI_Z);
 	aiHitCount = 0;
+	playerHitCount = 0;
 
 	setScoreDisplay(0, 0);
 	setRoundDisplay(0, 0);			// 大比分也归零（match = MatchState() 已经把局分清了）

@@ -10,6 +10,7 @@
 #include "Angel.h"
 #include "Menu.h"
 #include "Hud.h"
+#include "Tutorial.h"
 #include "../core/Globals.h"
 #include "../game/Match.h"
 #include "../game/Appearance.h"
@@ -63,7 +64,7 @@ static Rect mainBtn[4];			// 人机对战 / 联机对战 / 设置 / 外观
 static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
 static Rect boBtn[4];			// 对战设置页：单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
-static Rect setBtn[11];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制
+static Rect setBtn[12];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制 新手教程
 static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
 static Rect ballSw[6];			// 球色色块
@@ -164,6 +165,10 @@ static void layout()
 		ph = 590.0f;
 		if (ph > H * 0.94f) ph = H * 0.94f;
 	}
+	if (menuPage == MP_SETTINGS) {				// 设置页多了一行「重看新手教程」，面板要再高一点
+		ph = H * 0.78f;
+		if (ph > 500.0f) ph = 500.0f;
+	}
 	panelRect.x = cx - pw * 0.5f;
 	panelRect.y = H * 0.5f - ph * 0.5f;
 	panelRect.w = pw;
@@ -214,10 +219,10 @@ static void layout()
 	diffBtn[5].w = 140.0f;
 	diffBtn[5].h = 40.0f;
 
-	// 设置页：六行 + 返回（多了「赛制」，行距收到 50，起点上提到 0.22）
+	// 设置页：七行 + 返回（多了「赛制」和「重看新手教程」，行距收到 46，起点上提到 0.22）
 	float rowH = 44.0f;
 	float rowY = panelRect.y + ph * 0.22f;
-	float stepY = 50.0f;
+	float stepY = 46.0f;
 	float rightX = panelRect.x + pw - 40.0f;
 	float smallW = 46.0f;
 
@@ -271,6 +276,12 @@ static void layout()
 	setBtn[10].y = rowY + 5.0f * stepY - rowH * 0.5f;
 	setBtn[10].w = 170.0f;
 	setBtn[10].h = rowH;
+
+	// 重看新手教程：点一下立刻重开教程（不影响「已看过」以外的任何设置）
+	setBtn[11].x = rightX - 170.0f;
+	setBtn[11].y = rowY + 6.0f * stepY - rowH * 0.5f;
+	setBtn[11].w = 170.0f;
+	setBtn[11].h = rowH;
 
 	// 返回
 	setBtn[8].x = cx - 90.0f;
@@ -1254,6 +1265,11 @@ void menuDraw()
 			drawButton(setBtn[10], boNames[idx], 24.0f, false);
 		}
 
+		// ---- 第 7 行：重看新手教程 ----
+		float rowY6 = setBtn[11].y + (setBtn[11].h - labelH) * 0.5f;
+		drawHudImage("m_tut_title", leftX, rowY6, labelH);
+		drawButton(setBtn[11], "m_tut_replay", 24.0f, false);
+
 		drawButton(setBtn[8], "m_back", 24.0f, false);
 	}
 	else if (menuPage == MP_NET) {
@@ -1740,7 +1756,7 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
-		for (int i = 0; i < 11; i++) if (setBtn[i].has(x, y)) return true;
+		for (int i = 0; i < 12; i++) if (setBtn[i].has(x, y)) return true;
 	}
 	else if (menuPage == MP_NET) {
 		// 联机中心整页都吃掉：点空白处也别让相机跟着飘
@@ -1832,6 +1848,13 @@ bool menuClick(double x, double y)
 		// 赛制：点一下循环 3 局 2 胜 → 5 局 3 胜 → 7 局 4 胜 → 3 …
 		if (setBtn[10].has(x, y)) {
 			matchBestOf = (matchBestOf == 3) ? 5 : ((matchBestOf == 5) ? 7 : 3);
+		}
+
+		// 怎么打：点一下就从这个设置页直接进新手教程（「已看过」以外的设置都不动）
+		if (setBtn[11].has(x, y)) {
+			tutorialResetSeen();
+			tutorialStart();
+			return true;
 		}
 
 		if (setBtn[8].has(x, y)) { menuPage = MP_MAIN; return true; }

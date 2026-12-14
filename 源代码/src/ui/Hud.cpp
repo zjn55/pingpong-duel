@@ -3,6 +3,7 @@
 // ===========================================================================
 #include "Angel.h"
 #include "Hud.h"
+#include "Tutorial.h"
 #include "../core/Renderer.h"
 #include "../core/Globals.h"
 #include "../game/Match.h"
@@ -1336,7 +1337,8 @@ void drawHud()
 		// 只在「球还在发球方手里、这一分正在进行」时出现——已经发出去就不该再催了。
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
-			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0) {
+			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0
+			&& !tutorialActive()) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
@@ -1414,7 +1416,8 @@ void drawHud()
 		}
 
 		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
-		if (match.pickPhase == 0 && match.coinPhase == 0) {
+		// 新手教程期间也不画：教程自己在屏幕下半部有一条更具体的提示，两条一起糊成一团
+		if (match.pickPhase == 0 && match.coinPhase == 0 && !tutorialActive()) {
 			if (netInMatch() && !netAmPlaying())
 				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 			else

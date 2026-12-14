@@ -267,3 +267,18 @@ New-UiText "对方" "m_eff_foe.png" 24 4 -Alpha
 New-UiText "剩" "m_eff_left.png" 22 4 -Alpha
 New-UiText "回合" "m_eff_round.png" 22 4 -Alpha
 New-UiText "球拍被缩小" "m_eff_shrunk.png" 26 4 -Alpha
+
+# ---- 新手教程（第 43 轮）：首次进游戏自动弹的六步引导 ----
+New-UiText "新手教程" "m_tut_title.png" 30 4 -Alpha
+New-UiText "欢迎！一分钟学会怎么打" "m_tut_intro.png" 34 4 -Alpha
+New-UiText "第 1 步 · A / D 左右移动，W / S 前后" "m_tut_move.png" 32 4 -Alpha
+New-UiText "第 2 步 · 站到球后面，按 R / F / V 发球" "m_tut_serve.png" 32 4 -Alpha
+New-UiText "第 3 步 · 球弹起来后，按 I / K / O 打回去" "m_tut_hit.png" 32 4 -Alpha
+New-UiText "11 分一局 · 每 2 分发球换人 · 领先 2 分取胜" "m_tut_rules.png" 30 4 -Alpha
+New-UiText "第 4 步 · 发球穿过中间那面墙，选一个道具" "m_tut_pick.png" 32 4 -Alpha
+New-UiText "第 5 步 · 按空格用掉手上的道具" "m_tut_use.png" 32 4 -Alpha
+New-UiText "教程完成，去比赛里练练吧" "m_tut_done.png" 32 4 -Alpha
+New-UiText "做得好！" "m_tut_ok.png" 38 4 -Alpha
+New-UiText "Esc 退出教程" "m_tut_esc.png" 24 4 -Alpha
+New-UiText "Enter 继续 / 跳过" "m_tut_skip.png" 24 4 -Alpha
+New-UiText "重看" "m_tut_replay.png" 26

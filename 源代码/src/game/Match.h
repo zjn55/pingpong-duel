@@ -264,3 +264,6 @@ void updatePlayCamera();
 
 // AI 这一局到目前为止成功回球的次数（自检日志用，纯统计，不参与玩法）
 extern int aiHitCount;
+// 玩家（0 号位）这一局到目前为止成功回球的次数。
+// 同样只是统计：自检日志用它，新手教程用它判断「第 3 步 击球」有没有做到。
+extern int playerHitCount;

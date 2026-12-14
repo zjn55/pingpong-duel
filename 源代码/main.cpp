@@ -38,6 +38,7 @@
 #include "game/Appearance.h"
 #include "ui/Hud.h"
 #include "ui/Menu.h"
+#include "ui/Tutorial.h"
 #include "audio/Audio.h"
 #include "net/NetGame.h"
 
@@ -232,6 +233,9 @@ void display()
 	// ---- 联机赛末「再来一局」的商量浮层（谁在等谁）----
 	drawRematchOverlay(netRematchState(), netRematchTimer());
 
+	// ---- 新手教程：叠在比赛 HUD 上面（只在教程进行时画）----
+	tutorialDraw();
+
 	// ---- 主菜单（单机 / 联机 / 设置）：盖在场景与 HUD 之上 ----
 	if (gameState == GS_MENU) {
 		menuDraw();
@@ -300,6 +304,11 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	}
 
 	if (action != GLFW_PRESS) {
+		return;
+	}
+
+	// ---- 新手教程：Esc 退出 / Enter 继续或跳过，其它键照常交给比赛 ----
+	if (tutorialActive() && tutorialKey(key)) {
 		return;
 	}
 
@@ -682,6 +691,7 @@ int main(int argc, char** argv)
 	bool debugPick = false;			// --pick：自检时直接进「选道具」画面
 	bool debugCoin = false;			// --coin：自检时直接进「猜球定发球」画面
 	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
+	int tutorialDebugN = -1;		// --tutorial N：自检时直接摆到新手教程的第 N 步
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -768,6 +778,13 @@ int main(int argc, char** argv)
 		if (a == "--ip-type" && i + 1 < argc) {	// 出图用：模拟在联机页输入一串 IP
 			menuTypeIP(argv[i + 1]);
 			autoMode = true;
+		}
+		// 出图用：直接摆到新手教程的第 N 步（0 欢迎 / 1 走位 / 2 发球 / 3 击球 /
+		//        4 规则 / 5 选道具 / 6 用道具 / 7 完成）
+		if (a == "--tutorial" && i + 1 < argc) {
+			tutorialDebugN = atoi(argv[i + 1]);
+			autoMode = true;
+			i++;
 		}
 
 		// ---- 联机自检：--host 开房间 / --join IP 加入 ----
@@ -958,6 +975,16 @@ int main(int argc, char** argv)
 		netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
 	}
 
+	// ---- 第一次玩：直接进新手教程 ----
+	// 只在真正「双击开游戏」时弹：出图自检（--menu/--pick/...）和联机自检都不打扰
+	if (tutorialDebugN >= 0) {
+		tutorialDebugStep(tutorialDebugN);
+		std::cout << "[自检] 新手教程第 " << tutorialDebugN << " 步" << std::endl;
+	}
+	else if (!tutorialSeen() && !autoMode && !autoGame && netAutoArgs == 0 && !netAutoBot) {
+		tutorialStart();
+	}
+
 	while (!glfwWindowShouldClose(window))
 	{
 		double dbgT0 = glfwGetTime();
@@ -1062,6 +1089,9 @@ int main(int argc, char** argv)
 		else if (posePreview < 0 && !walkPreview) {
 			matchUpdate(dt);
 		}
+
+		// 新手教程：只判断「这一步做到了没有」，不参与玩法
+		tutorialUpdate(dt);
 
 		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
 		if (debugRally >= 0) match.rally = debugRally;
