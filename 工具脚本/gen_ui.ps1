@@ -270,15 +270,30 @@ New-UiText "球拍被缩小" "m_eff_shrunk.png" 26 4 -Alpha
 
 # ---- 新手教程（第 43 轮）：首次进游戏自动弹的六步引导 ----
 New-UiText "新手教程" "m_tut_title.png" 30 4 -Alpha
-New-UiText "欢迎！一分钟学会怎么打" "m_tut_intro.png" 34 4 -Alpha
-New-UiText "第 1 步 · A / D 左右移动，W / S 前后" "m_tut_move.png" 32 4 -Alpha
-New-UiText "第 2 步 · 站到球后面，按 R / F / V 发球" "m_tut_serve.png" 32 4 -Alpha
-New-UiText "第 3 步 · 球弹起来后，按 I / K / O 打回去" "m_tut_hit.png" 32 4 -Alpha
-New-UiText "11 分一局 · 每 2 分发球换人 · 领先 2 分取胜" "m_tut_rules.png" 30 4 -Alpha
-New-UiText "第 4 步 · 发球穿过中间那面墙，选一个道具" "m_tut_pick.png" 32 4 -Alpha
-New-UiText "第 5 步 · 按空格用掉手上的道具" "m_tut_use.png" 32 4 -Alpha
 New-UiText "教程完成，去比赛里练练吧" "m_tut_done.png" 32 4 -Alpha
 New-UiText "做得好！" "m_tut_ok.png" 38 4 -Alpha
-New-UiText "Esc 退出教程" "m_tut_esc.png" 24 4 -Alpha
-New-UiText "Enter 继续 / 跳过" "m_tut_skip.png" 24 4 -Alpha
 New-UiText "重看" "m_tut_replay.png" 26
+
+# ---- 新手教程 v2（第 44 轮）：WASD 走位 → RFV 发球 → 停球接球 → 键位 → 实战 ----
+New-UiText "第 1 步 · 按 W A S D 走一走（四个键都要按一次）" "m_tut_s1.png" 30 4 -Alpha
+New-UiText "第 2 步 · 按 R / F / V 各发一个球（左 / 中 / 右）" "m_tut_s2.png" 30 4 -Alpha
+New-UiText "第 3 步 · 先走一步，再按 R / F / V 发球" "m_tut_s3.png" 30 4 -Alpha
+New-UiText "第 4 步 · 球停在你面前，按 J / K / L 打回去" "m_tut_s4.png" 30 4 -Alpha
+New-UiText "第 5 步 · U I O / M , . 也是击球键，只是方向不同" "m_tut_s5.png" 30 4 -Alpha
+New-UiText "第 6 步 · 和入门 AI 打一局，打完就毕业" "m_tut_s6.png" 30 4 -Alpha
+New-UiText "按 J / K / L 把球打回去！" "m_tut_hit_go.png" 30 4 -Alpha
+New-UiText "Enter 继续" "m_tut_enter.png" 22 4 -Alpha
+New-UiText "Esc 退出教程" "m_tut_esc.png" 22 4 -Alpha
+
+# 单个字母键（教程里当「按键进度块」用，按过的亮起来）
+foreach ($ch in @("W", "A", "S", "D", "R", "F", "V", "J", "K", "L")) {
+    New-UiText $ch ("m_key_" + $ch.ToLower() + ".png") 40 6 -Alpha
+}
+
+# 开场小对话
+New-UiText "第一次来？" "m_tut_dlg_title.png" 34 4 -Alpha
+New-UiText "用两分钟跟练一遍，" "m_tut_dlg_l1.png" 24 4 -Alpha
+New-UiText "走位、发球、接球就都会了。" "m_tut_dlg_l2.png" 24 4 -Alpha
+New-UiText "教程里随时按 Esc 退出；比赛中按 F3 可以再打开" "m_tut_dlg_l3.png" 20 4 -Alpha
+New-UiText "开始教程" "m_tut_dlg_go.png" 26 4 -Alpha
+New-UiText "先去打" "m_tut_dlg_later.png" 18 4 -Alpha

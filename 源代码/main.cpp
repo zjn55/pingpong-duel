@@ -239,6 +239,8 @@ void display()
 	// ---- 主菜单（单机 / 联机 / 设置）：盖在场景与 HUD 之上 ----
 	if (gameState == GS_MENU) {
 		menuDraw();
+		// 第一次玩的开场小对话：压在主菜单最上面
+		tutorialIntroDraw();
 	}
 }
 
@@ -314,6 +316,15 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// ---- 菜单里：菜单先吃按键（Esc 退出/返回、Enter 开局）----
 	if (gameState == GS_MENU) {
+		// 开场小对话开着：先把按键交给它（Enter 开始教程 / Esc 关掉）
+		if (tutorialIntroActive() && tutorialIntroKey(key)) return;
+
+		// F3：随时打开新手教程（快捷上手入口）
+		if (key == GLFW_KEY_F3 && !tutorialActive()) {
+			tutorialStart();
+			return;
+		}
+
 		// Ctrl+V：把剪贴板粘进当前的地址 / 房间号输入框（手打一串 IP 太难受）
 		if ((mode & GLFW_MOD_CONTROL) && key == GLFW_KEY_V) {
 			if (menuPaste()) return;
@@ -328,6 +339,12 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			return;
 		}
 		return;									// 菜单里不响应移动 / 击球 / 相机
+	}
+
+	// ---- F3：比赛里也能随时叫出新手教程（联机中不给，免得打断房间）----
+	if (key == GLFW_KEY_F3 && !tutorialActive() && !netInMatch()) {
+		tutorialStart();
+		return;
 	}
 
 	// ---- 相机调试模式（只在比赛中生效）----
@@ -498,6 +515,11 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 			glfwGetCursorPos(window, &rx, &ry);
 			double mx = rx, my = ry;
 			cursorToFramebuffer(window, mx, my);
+			// 开场小对话在最上层：先给它，点在对话上就别让菜单再处理
+			if (tutorialIntroActive() && tutorialIntroClick(mx, my)) {
+				dragging = false;
+				return;
+			}
 			if (menuHitAny(mx, my)) {
 				if (button == GLFW_MOUSE_BUTTON_LEFT) menuClick(mx, my);
 				dragging = false;
@@ -975,14 +997,20 @@ int main(int argc, char** argv)
 		netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
 	}
 
-	// ---- 第一次玩：直接进新手教程 ----
+	// ---- 第一次玩：停在主菜单，弹一个小对话，确认后强制进新手教程 ----
 	// 只在真正「双击开游戏」时弹：出图自检（--menu/--pick/...）和联机自检都不打扰
 	if (tutorialDebugN >= 0) {
 		tutorialDebugStep(tutorialDebugN);
 		std::cout << "[自检] 新手教程第 " << tutorialDebugN << " 步" << std::endl;
 	}
+	else if (tutorialDebugN == -2) {
+		// --tutorial -2：只弹「第一次来？」开场对话，停在主菜单（出图自检用）
+		menuOpen();
+		tutorialIntroShow();
+		std::cout << "[自检] 开场对话已弹出" << std::endl;
+	}
 	else if (!tutorialSeen() && !autoMode && !autoGame && netAutoArgs == 0 && !netAutoBot) {
-		tutorialStart();
+		tutorialIntroShow();
 	}
 
 	while (!glfwWindowShouldClose(window))

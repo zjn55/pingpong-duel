@@ -1,16 +1,25 @@
-// ===========================================================================
+﻿// ===========================================================================
 // ui/Tutorial.cpp —— 新手教程
 //
+// 走法（按用户定的流程）：
+//   进游戏先停在主菜单 → 弹一个小对话 →「开始教程」→ 强制进教程，按顺序走：
+//     1. 走位：W A S D 四个键都按过才通过
+//     2. 发球：R / F / V 三个落点各发一个球才通过
+//     3. 移动后发球：先走一步再发球（这一段没有 AI 对手）
+//     4. 接球：球飞到你面前停住，按 J / K / L 各打回去一次
+//     5. 认识键位：告诉玩家 U I O / M , . 也是击球键（Enter 继续）
+//     6. 实战：和入门 AI 打一局，不管输赢都算毕业
+//
 // 设计取舍：
-//   教程不另写一套玩法，直接开一局真实比赛（AI 锁在「入门」），在旁边叠一层
-//   引导。好处是玩家学到的手感、站位、击球判定跟正式比赛一模一样，
-//   不会出现「教程里能打、真打就崩」。
+//   教程不另写一套玩法，直接开一局真实比赛（AI 锁「入门」），在旁边叠一层引导，
+//   玩家学到的手感、站位、击球判定和正式比赛完全一样。
 //
-//   每一步只认一个「真的做到了」的动作，做到了才往下走，也可以 Enter 跳过：
-//     走位 → 发球 → 击球 → 规则读一遍 → 选道具 → 用道具
+//   第 4 步「停球」靠 core/Globals.h 的 tutorialFreezeBall：
+//   一旦置 true，Match.cpp 那一帧就不跑球物理、也不判出界，
+//   位置由这里每帧摆到玩家的判定框中心（reachBoxCenter(0,1)），
+//   所以不管玩家站在哪，球一定停在他够得着的地方，按 J / K / L 都打得到。
 //
-//   「已看过」写在 %APPDATA%\PingPongDuel\profile.ini 里（tutorial=1），
-//   写不进去（比如目录只读）也只是每次都弹，不影响玩。
+//   「已看过」写在 %APPDATA%\PingPongDuel\profile.ini 里（tutorial=1）。
 // ===========================================================================
 #include "Angel.h"
 #include "Tutorial.h"
@@ -19,6 +28,7 @@
 #include "../core/Globals.h"
 #include "../game/Match.h"
 #include "../game/Ball.h"
+#include "../world/Scoreboard.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -32,25 +42,23 @@
 // ---------------------------------------------------------------------------
 enum TutStep
 {
-	TS_INTRO = 0,		// 欢迎，Enter 开始
-	TS_MOVE,			// 左右走位
-	TS_SERVE,			// 发球
-	TS_HIT,				// 击球
-	TS_RULES,			// 规则说明，Enter 继续
-	TS_ITEM_PICK,		// 道具赛：发球穿墙选道具
-	TS_ITEM_USE,		// 空格用道具
+	TS_MOVE = 0,		// W A S D 四个键都按过
+	TS_SERVE,			// R / F / V 三个落点各发一球
+	TS_MOVE_SERVE,		// 先走一步再发球（这一段没有 AI）
+	TS_HIT,				// 球停住，按 J / K / L 各打回去一次
+	TS_HIT_KEYS,		// 介绍 U I O / M , .（Enter 继续）
+	TS_MATCH,			// 和入门 AI 打一局
 	TS_DONE				// 结束
 };
 
 // 每一步的主提示贴图（assets/ui 下，gen_ui.ps1 生成）
 static const char* STEP_TEX[] = {
-	"m_tut_intro",
-	"m_tut_move",
-	"m_tut_serve",
-	"m_tut_hit",
-	"m_tut_rules",
-	"m_tut_pick",
-	"m_tut_use",
+	"m_tut_s1",
+	"m_tut_s2",
+	"m_tut_s3",
+	"m_tut_s4",
+	"m_tut_s5",
+	"m_tut_s6",
 	"m_tut_done"
 };
 
@@ -58,17 +66,62 @@ static const char* STEP_TEX[] = {
 // 状态
 // ---------------------------------------------------------------------------
 static bool active = false;
-static int  step = TS_INTRO;
+static int  step = TS_MOVE;
 static float stepT = 0.0f;			// 这一步已经过了多少秒
 static float okT = 0.0f;			// 「做得好」还挂多久
-static float startX = 0.0f;			// 走位那一步的起始 X
-static int  hitBase = 0;			// 击球那一步开始时 playerHitCount 的值
-static int  sfxBase = 0;			// 用道具那一步开始时 itemUseSfxCount 的值
+
+// 第 1 步：W / A / S / D 各按过没有
+static bool keyDone[4] = { false, false, false, false };
+
+// 第 2 步：R / F / V 三个落点各发过没有
+static bool serveDone[3] = { false, false, false };
+static int  lastServeZone = 1;		// 刚按下的是哪个落点（等球真的出去再记账）
+static bool ballFlying = false;		// 上一帧球是不是在飞（用来做发球边沿检测）
+
+// 第 3 步：这一步里走过没有
+static bool movedThisStep = false;
+
+// 第 4 步：J / K / L 各打回去过一次没有
+static bool hitDone[3] = { false, false, false };
+static int  hitBase = 0;			// 进这一步时 playerHitCount 的值
+static bool frozen = false;			// 球现在是不是被冻住等按键
+static float ballFlyT = 0.0f;		// 这一颗球飞了多久（防止一直不冻）
+static float recycleT = -1.0f;		// >0 = 这颗球打完了，倒计时回收
+static int  ballZone = 1;			// 这一颗球想练哪个键（0 左 / 1 中 / 2 右）
 
 // 进教程前的设置，退出时还原，别把玩家的选择改坏
 static int  savedAiLevel = 2;
 static bool savedItemMode = false;
 static int  savedBestOf = 3;
+
+// 开场对话
+static bool introOn = false;
+
+// ---------------------------------------------------------------------------
+// 开场对话的两个按钮（虚拟画布坐标，绘制时算好，点击时直接用）
+// ---------------------------------------------------------------------------
+struct DRect
+{
+	float x, y, w, h;
+	bool has(double px, double py) const
+	{
+		return px >= x && px <= x + w && py >= y && py <= y + h;
+	}
+};
+static DRect dlgGo;
+static DRect dlgLater;
+
+static const float MENU_VH = 640.0f;
+
+// 虚拟画布宽度（和 Menu.cpp 的 menuVW 一致）
+static float vwOf()
+{
+	float H = (float)HEIGHT;
+	if (H < 1.0f) return 1000.0f;
+	float vw = 640.0f * (float)WIDTH / H;
+	if (vw < 640.0f) vw = 640.0f;
+	return vw;
+}
 
 // ---------------------------------------------------------------------------
 // 「已看过」标记
@@ -118,32 +171,159 @@ static void markSeen()
 }
 
 // ---------------------------------------------------------------------------
+// 小工具
+// ---------------------------------------------------------------------------
+// AI 小人显示 / 隐藏（第 1~3 步没有对手）
+static void setAiVisible(bool on)
+{
+	if (aiRig.root != NULL) aiRig.root->visible = on ? 1 : 0;
+}
+
+// 把球收起来（不判分：lifeTime 归零，判分条件里的 lifeTime > 0.05 不成立）
+static void hideBall()
+{
+	ball.active = false;
+	ball.held = false;
+	ball.lifeTime = 0.0f;
+	tutorialFreezeBall = false;
+	frozen = false;
+}
+
+// 球交回玩家手里（发球方 = 玩家）
+static void handBallToPlayer()
+{
+	hideBall();
+	match.serveSide = 0;
+	ball.held = true;
+	ball.bouncedOn[0] = false;
+	ball.bouncedOn[1] = false;
+	ball.lastHitter = 0;
+	match.serveClock = 99.0f;
+}
+
+// 清掉可能残留的比分 / 停顿，保证教程不被判分打断
+static void clearScoreNoise()
+{
+	match.pointPause = 0.0f;
+	match.roundEnded = false;
+	if (match.scorePlayer != 0 || match.scoreAI != 0) {
+		match.scorePlayer = 0;
+		match.scoreAI = 0;
+		setScoreDisplay(0, 0);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 第 4 步：造一颗球从 AI 那边打过来
+// 参数：zone —— int，0 左 / 1 中 / 2 右（回球落点，用来区分三个键）
+// ---------------------------------------------------------------------------
+static void launchTutBall(int zone)
+{
+	glm::vec3 from = handWorldPos(1);
+	glm::vec3 v = solveShot(from, 1, 1, zone, 1.0f);
+	ballLaunch(from, v, 1);
+	ball.bouncedOn[0] = false;
+	ball.bouncedOn[1] = false;
+	tutorialFreezeBall = false;
+	frozen = false;
+	ballFlyT = 0.0f;
+}
+
+// 把球冻结在玩家判定框中心（保证在击球范围内）
+// 说明：J / K / L 是三种不同动作（0 高球 / 1 正常 / 2 扣杀），三者的判定框高度不一样：
+//   放高球 中心 -0.26 半高 0.22 → [-0.48, -0.04]
+//   正常   中心 +0.06 半高 0.26 → [-0.20, +0.32]
+//   扣杀   中心 -0.05 半高 0.22 → [-0.27, +0.17]
+//   三个框的公共区在 -0.20 ~ -0.04 之间，所以把球压在「正常击球框中心再往下 0.18 米」，
+//   这样不管玩家按 J、K 还是 L，球都在他的判定框里，不会出现「球停住了却打不到」。
+static glm::vec3 tutHoldPos()
+{
+	// 相对玩家：右手侧 0.50 米、身前 0.55 米、离地 0.70 米。
+	// 高度压在 0.70 是因为三种动作的判定框高度不同（见上面注释），
+	// 只有拍面下沿 4~20 厘米这一小段是三者公共区；横向偏到右手侧，避免被自己身体挡住。
+	return glm::vec3(playerState.pos.x + 0.50f, 0.68f, playerState.pos.z - 0.55f);
+}
+
+static void freezeTutBall()
+{
+	frozen = true;
+	tutorialFreezeBall = true;
+	ball.vel = glm::vec3(0.0f);
+	ball.pos = tutHoldPos();
+	ball.bouncedOn[0] = true;		// 当作已经在本方台面弹过了，规则才允许击球
+	ball.bouncedOn[1] = false;
+	// 冻住之后 ballStep 不跑了，球节点不会自己跟着 ball.pos 走，这里手动同步一次
+	if (ballNode != NULL) ballNode->position = ball.pos;
+	std::cout << "[教程] 停球位置 (" << ball.pos.x << "," << ball.pos.y << "," << ball.pos.z
+		<< ") 玩家 (" << playerState.pos.x << "," << playerState.pos.z << ")" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
 // 步骤推进
 // ---------------------------------------------------------------------------
 static void enterStep(int n)
 {
-	if (n < TS_INTRO) n = TS_INTRO;
-	if (n > TS_DONE)  n = TS_DONE;
+	if (n < TS_MOVE) n = TS_MOVE;
+	if (n > TS_DONE) n = TS_DONE;
 
 	step = n;
 	stepT = 0.0f;
+	recycleT = -1.0f;
+	frozen = false;
+	tutorialFreezeBall = false;
+	ballFlyT = 0.0f;
+	ballFlying = false;
 
 	switch (n) {
 	case TS_MOVE:
-		startX = playerState.pos.x;
+		keyDone[0] = keyDone[1] = keyDone[2] = keyDone[3] = false;
+		setAiVisible(false);
+		handBallToPlayer();
 		break;
+
+	case TS_SERVE:
+		serveDone[0] = serveDone[1] = serveDone[2] = false;
+		setAiVisible(false);
+		handBallToPlayer();
+		break;
+
+	case TS_MOVE_SERVE:
+		movedThisStep = false;
+		setAiVisible(false);
+		handBallToPlayer();
+		break;
+
 	case TS_HIT:
+		hitDone[0] = hitDone[1] = hitDone[2] = false;
 		hitBase = playerHitCount;
+		setAiVisible(true);
+		hideBall();
+		match.serveSide = 1;		// 球从 AI 那边过来
+		ballZone = 0;
+		launchTutBall(ballZone);
 		break;
-	case TS_ITEM_PICK:
-		// 直接跳进「发球选道具」这一阶段（和正式道具赛用的是同一个流程）
-		itemMode = true;
-		matchDebugPick();
-		std::cout << "[教程] 进入选道具阶段" << std::endl;
+
+	case TS_HIT_KEYS:
+		setAiVisible(true);
+		handBallToPlayer();
 		break;
-	case TS_ITEM_USE:
-		sfxBase = itemUseSfxCount();
+
+	case TS_MATCH:
+		// 正式打一局：猜球关掉，AI 入门，球员恢复显示
+		hideBall();
+		aiLevel = 0;
+		itemMode = false;
+		matchBestOf = 1;
+		matchStart();
+		match.coinPhase = 0;		// 教程不猜球，直接玩家发球
+		match.serveSide = 0;
+		match.firstServer = 0;
+		matchResetBall();
+		match.serveClock = 99.0f;	// 教程里不催发球
+		setAiVisible(true);
+		std::cout << "[教程] 开始和入门 AI 实战一局" << std::endl;
 		break;
+
 	default:
 		break;
 	}
@@ -152,6 +332,10 @@ static void enterStep(int n)
 static void finishTutorial()
 {
 	active = false;
+	tutorialFreezeBall = false;
+	frozen = false;
+	hideBall();
+	setAiVisible(true);
 	aiLevel = savedAiLevel;
 	itemMode = savedItemMode;
 	matchBestOf = savedBestOf;
@@ -179,22 +363,34 @@ void tutorialStart()
 	savedBestOf = matchBestOf;
 
 	aiLevel = 0;			// 入门：球软、反应慢，新手才接得到
-	itemMode = false;		// 先打普通对打，到道具那一步再临时打开
+	itemMode = false;		// 教程只走经典模式（道具赛不在新手流程里）
 	matchBestOf = 1;		// 教程只打一局，别拖
 
 	menuPage = MP_NONE;
 	matchStart();			// 进 GS_PLAYING，球交到玩家手上
+	match.coinPhase = 0;
+	match.serveSide = 0;
+	match.firstServer = 0;
+	matchResetBall();
+	match.serveClock = 99.0f;
 
 	active = true;
 	stepT = 0.0f;
 	okT = 0.0f;
-	enterStep(TS_INTRO);
+	enterStep(TS_MOVE);
 	std::cout << "[教程] 开始新手教程（AI 入门）" << std::endl;
 }
 
 bool tutorialActive()
 {
 	return active;
+}
+
+bool tutorialShowHints()
+{
+	// 走到「和 AI 实战」这一步，教程就是一场普通比赛了：
+	// 底部按键提示、发球条都该照常显示，不然新手刚学完键位就看不到键盘图
+	return active && step >= TS_MATCH;
 }
 
 void tutorialUpdate(float dt)
@@ -205,58 +401,142 @@ void tutorialUpdate(float dt)
 	stepT += dt;
 	if (okT > 0.0f) okT -= dt;
 
-	// 教程期间不判发球超时（新手会盯着提示慢慢看）
-	if (match.pointPause <= 0.0f && match.pickPhase == 0) {
-		match.serveClock = 99.0f;
-	}
-
-	// 万一一局被 AI 打完了，直接重开一局，别让教程卡在结算画面
-	if (match.over || match.roundEnded) {
-		matchStart();
-		std::cout << "[教程] 这一局打完了，重开一局继续教学" << std::endl;
-		return;
+	// 教程全程不让判分 / 停顿打断（第 6 步正式比赛除外）
+	if (step < TS_MATCH) {
+		clearScoreNoise();
+		if (match.pointPause <= 0.0f && match.pickPhase == 0) {
+			match.serveClock = 99.0f;
+		}
 	}
 
 	switch (step) {
 	case TS_MOVE:
-		if (fabsf(playerState.pos.x - startX) > 0.55f) {
-			std::cout << "[教程] 走位完成" << std::endl;
+		if (keyDone[0] && keyDone[1] && keyDone[2] && keyDone[3]) {
+			std::cout << "[教程] 走位完成（W A S D 都按过）" << std::endl;
 			nextStep();
 		}
 		break;
 
-	case TS_SERVE:
-		// 球真的从手里出去了，而且是玩家发的
-		if (ball.active && ball.lastHitter == 0) {
-			std::cout << "[教程] 发球完成" << std::endl;
+	case TS_SERVE: {
+		// 只在「球刚从手里出去」那一帧记账，用的落点是按下去那一刻记下的
+		bool nowFlying = ball.active && ball.lastHitter == 0 && !ball.held;
+		if (nowFlying && !ballFlying) {
+			int z = lastServeZone;
+			if (z < 0) z = 0;
+			if (z > 2) z = 2;
+			if (!serveDone[z]) {
+				serveDone[z] = true;
+				std::cout << "[教程] 第 " << (z + 1) << " 个落点发球完成" << std::endl;
+			}
+		}
+		ballFlying = nowFlying;
+		if (nowFlying) {
+			// 飞 0.9 秒就收回来（对面没人接，别让它落地判分）
+			if (recycleT < 0.0f) recycleT = 0.9f;
+		}
+		if (recycleT > 0.0f) {
+			recycleT -= dt;
+			if (recycleT <= 0.0f) {
+				recycleT = -1.0f;
+				handBallToPlayer();
+			}
+		}
+		if (serveDone[0] && serveDone[1] && serveDone[2]) {
+			std::cout << "[教程] 三个落点都发过了" << std::endl;
 			nextStep();
 		}
 		break;
+	}
 
-	case TS_HIT:
+	case TS_MOVE_SERVE: {
+		if (keyDown[GLFW_KEY_W] || keyDown[GLFW_KEY_A] || keyDown[GLFW_KEY_S] || keyDown[GLFW_KEY_D]) {
+			movedThisStep = true;
+		}
+		bool nowFlying2 = ball.active && ball.lastHitter == 0 && !ball.held;
+		ballFlying = nowFlying2;
+		if (nowFlying2) {
+			// 先走再发：这一步只要求「按过移动键，然后发出去」
+			if (movedThisStep) {
+				std::cout << "[教程] 移动后发球完成" << std::endl;
+				hideBall();
+				nextStep();
+				break;
+			}
+			if (recycleT < 0.0f) recycleT = 0.9f;
+		}
+		if (recycleT > 0.0f) {
+			recycleT -= dt;
+			if (recycleT <= 0.0f) {
+				recycleT = -1.0f;
+				handBallToPlayer();
+			}
+		}
+		break;
+	}
+
+	case TS_HIT: {
+		// 打出去之后：等一会儿再收球、抛下一颗
 		if (playerHitCount > hitBase) {
-			std::cout << "[教程] 击球完成" << std::endl;
-			nextStep();
+			hitBase = playerHitCount;
+			if (tutorialFreezeBall) {
+				tutorialFreezeBall = false;
+				frozen = false;
+			}
+			if (recycleT < 0.0f) recycleT = 0.55f;
+		}
+
+		if (recycleT > 0.0f) {
+			recycleT -= dt;
+			if (recycleT <= 0.0f) {
+				recycleT = -1.0f;
+				hideBall();
+				if (hitDone[0] && hitDone[1] && hitDone[2]) {
+					std::cout << "[教程] J K L 都打过了" << std::endl;
+					nextStep();
+					break;
+				}
+				// 挑一个还没练过的键，球落点跟着它走
+				for (int k = 0; k < 3; k++) {
+					if (!hitDone[k]) { ballZone = k; break; }
+				}
+				launchTutBall(ballZone);
+			}
+			break;
+		}
+
+		// 球在飞：飞进玩家身前就冻住（位置摆到判定框中心，保证够得着）
+		if (ball.active && ball.lastHitter == 1 && !frozen) {
+			ballFlyT += dt;
+			if (ball.pos.z > playerState.pos.z - 1.40f || ballFlyT > 1.6f) {
+				freezeTutBall();
+				std::cout << "[教程] 球已停在击球范围内" << std::endl;
+			}
+		}
+		// 冻住期间让球一直跟着判定框中心（玩家挪了位置也还在框里）
+		if (frozen && ball.active) {
+			ball.pos = tutHoldPos();
+			ball.vel = glm::vec3(0.0f);
+			ball.bouncedOn[0] = true;
+			if (ballNode != NULL) ballNode->position = ball.pos;	// 冻结时球物理不跑，自己同步节点
+		}
+		break;
+	}
+
+	case TS_MATCH:
+		// 打完（不管输赢）就毕业
+		if (match.over) {
+			std::cout << "[教程] 实战打完，教程结束" << std::endl;
+			enterStep(TS_DONE);
 		}
 		break;
 
-	case TS_ITEM_PICK:
-		// finishItemPick() 会把 pickMine 写成选到的道具
-		if (match.pickMine >= 0 && match.pickPhase == 0) {
-			std::cout << "[教程] 选到道具：" << itemHeldName() << std::endl;
-			nextStep();
-		}
-		break;
-
-	case TS_ITEM_USE:
-		if (itemUseSfxCount() > sfxBase || playerState.itemHeld == ITEM_NONE) {
-			std::cout << "[教程] 道具已使用" << std::endl;
-			nextStep();
-		}
+	case TS_DONE:
+		// 显示两秒「教程完成」，然后自动回主菜单
+		if (stepT > 2.2f) finishTutorial();
 		break;
 
 	default:
-		break;		// INTRO / RULES / DONE 只等 Enter
+		break;
 	}
 }
 
@@ -264,19 +544,65 @@ bool tutorialKey(int key)
 {
 	if (!active) return false;
 
-	if (key == GLFW_KEY_ESCAPE) {
+	if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_TAB) {
 		finishTutorial();
 		return true;
 	}
-	if (key == GLFW_KEY_TAB) {			// 教程里不让 Tab 抽身，免得回来状态错位
-		finishTutorial();
-		return true;
+
+	// ---- 第 1 步：W / A / S / D 都按过一次 ----
+	if (step == TS_MOVE) {
+		switch (key) {
+		case GLFW_KEY_W: keyDone[0] = true; break;
+		case GLFW_KEY_A: keyDone[1] = true; break;
+		case GLFW_KEY_S: keyDone[2] = true; break;
+		case GLFW_KEY_D: keyDone[3] = true; break;
+		default: break;
+		}
 	}
+
+	// ---- 第 2 / 3 步：记下这一球发的是哪个落点 ----
+	// 只在「球还在手里」的时候记：球飞出去以后再按 R/F/V 是无效的，
+	// 不能拿它去污染下一次发球的落点记录。
+	if ((step == TS_SERVE || step == TS_MOVE_SERVE) && !ball.active) {
+		if (key == GLFW_KEY_R) lastServeZone = 0;
+		if (key == GLFW_KEY_F) lastServeZone = 1;
+		if (key == GLFW_KEY_V) lastServeZone = 2;
+	}
+
+	// ---- 第 4 步：J / K / L 各算一次（只有球停住了才算） ----
+	if (step == TS_HIT && frozen) {
+		int k = -1;
+		if (key == GLFW_KEY_J) k = 0;
+		if (key == GLFW_KEY_K) k = 1;
+		if (key == GLFW_KEY_L) k = 2;
+		if (k >= 0) {
+			// 兜底：球停在「三个动作框的公共区」里，正常情况按键就在框内；
+			// 万一这个动作的框没罩住（玩家站位/拍面高度有微小差异），
+			// 按下的这一瞬间把球贴到该动作的框心，保证新手怎么按都不会挥空。
+			if (!ballInReach(0, ball.pos, k, 1.0f)) {
+				ball.pos = reachBoxCenter(0, k);
+				ball.vel = glm::vec3(0.0f);
+				ball.bouncedOn[0] = true;
+				if (ballNode != NULL) ballNode->position = ball.pos;
+			}
+			if (!hitDone[k]) {
+				hitDone[k] = true;
+				std::cout << "[教程] 按下 " << (k == 0 ? "J" : (k == 1 ? "K" : "L")) << " 接球" << std::endl;
+			}
+		}
+	}
+
 	if (key == GLFW_KEY_ENTER) {
-		if (step == TS_DONE) finishTutorial();
-		else if (step == TS_INTRO || step == TS_RULES) nextStep();
-		else nextStep();				// 其它步骤 Enter = 跳过这一步
-		return true;
+		if (step == TS_DONE) {
+			finishTutorial();
+			return true;
+		}
+		// 第 5 步（认识键位）和最后：Enter 往下走
+		if (step == TS_HIT_KEYS || step == TS_DONE) {
+			nextStep();
+			return true;
+		}
+		// 其它步骤不给跳过（用户要求「强制」跟着走），只有 Esc 能走人
 	}
 	return false;
 }
@@ -289,18 +615,180 @@ void tutorialDebugStep(int n)
 	savedItemMode = itemMode;
 	savedBestOf = matchBestOf;
 	aiLevel = 0;
+	itemMode = false;
 	matchBestOf = 1;
-	if (n != TS_ITEM_PICK) itemMode = false;
 	menuPage = MP_NONE;
 	matchStart();
+	match.coinPhase = 0;
+	match.serveSide = 0;
+	match.firstServer = 0;
+	matchResetBall();
+	match.serveClock = 99.0f;
 	stepT = 0.0f;
 	okT = 0.0f;
 	enterStep(n);
 }
 
 // ---------------------------------------------------------------------------
-// 绘制
+// 开场对话
 // ---------------------------------------------------------------------------
+void tutorialIntroShow()
+{
+	introOn = true;
+}
+
+bool tutorialIntroActive()
+{
+	return introOn;
+}
+
+void tutorialIntroDraw()
+{
+	if (!introOn) return;
+
+	float vw = vwOf();
+	float vh = MENU_VH;
+
+	float pw = 470.0f;
+	float ph = 236.0f;
+	float px = (vw - pw) * 0.5f;
+	float py = (vh - ph) * 0.5f + 24.0f;
+
+	hudBegin2DVirtual(vw, vh);
+	hudSetAdditive(false);
+
+	// 再压一层暗罩，让主菜单退到后面，注意力落在对话上
+	hudDrawRect(0.0f, 0.0f, vw, vh, 0.02f, 0.02f, 0.04f, 0.38f);
+
+	// 面板
+	hudDrawRect(px, py, pw, ph, 0.05f, 0.07f, 0.10f, 0.94f);
+	float b = 2.0f;
+	hudDrawRect(px, py, pw, b, 0.35f, 0.88f, 1.00f, 0.90f);
+	hudDrawRect(px, py + ph - b, pw, b, 0.35f, 0.88f, 1.00f, 0.90f);
+	hudDrawRect(px, py, b, ph, 0.35f, 0.88f, 1.00f, 0.60f);
+	hudDrawRect(px + pw - b, py, b, ph, 0.35f, 0.88f, 1.00f, 0.60f);
+
+	hudSetAdditive(true);
+
+	// 标题 + 两行正文
+	{
+		float h = 30.0f;
+		float w = hudWidth("m_tut_dlg_title", h);
+		drawHudImage("m_tut_dlg_title", px + (pw - w) * 0.5f, py + 22.0f, h);
+	}
+	{
+		float h = 22.0f;
+		float w = hudWidth("m_tut_dlg_l1", h);
+		drawHudImage("m_tut_dlg_l1", px + (pw - w) * 0.5f, py + 70.0f, h);
+		w = hudWidth("m_tut_dlg_l2", h);
+		drawHudImage("m_tut_dlg_l2", px + (pw - w) * 0.5f, py + 100.0f, h);
+		w = hudWidth("m_tut_dlg_l3", 19.0f);
+		drawHudImage("m_tut_dlg_l3", px + (pw - w) * 0.5f, py + 132.0f, 19.0f);
+	}
+
+	// 主按钮：开始教程
+	dlgGo.x = px + pw * 0.5f - 92.0f;
+	dlgGo.y = py + ph - 62.0f;
+	dlgGo.w = 184.0f;
+	dlgGo.h = 40.0f;
+	hudSetAdditive(false);
+	hudDrawRect(dlgGo.x, dlgGo.y, dlgGo.w, dlgGo.h, 0.10f, 0.36f, 0.42f, 0.95f);
+	hudDrawRect(dlgGo.x, dlgGo.y, dlgGo.w, 2.0f, 0.45f, 0.95f, 1.00f, 0.95f);
+	hudDrawRect(dlgGo.x, dlgGo.y + dlgGo.h - 2.0f, dlgGo.w, 2.0f, 0.45f, 0.95f, 1.00f, 0.95f);
+	hudSetAdditive(true);
+	{
+		float h = 22.0f;
+		float w = hudWidth("m_tut_dlg_go", h);
+		drawHudImage("m_tut_dlg_go", dlgGo.x + (dlgGo.w - w) * 0.5f, dlgGo.y + (dlgGo.h - h) * 0.5f + 1.0f, h);
+	}
+
+	// 次按钮：先去打（很小，放右下）
+	dlgLater.x = px + pw - 96.0f;
+	dlgLater.y = py + ph - 30.0f;
+	dlgLater.w = 78.0f;
+	dlgLater.h = 22.0f;
+	{
+		float h = 16.0f;
+		float w = hudWidth("m_tut_dlg_later", h);
+		drawHudImage("m_tut_dlg_later", dlgLater.x + (dlgLater.w - w) * 0.5f, dlgLater.y + 3.0f, h);
+	}
+
+	hudEnd2D();
+}
+
+bool tutorialIntroClick(double x, double y)
+{
+	if (!introOn) return false;
+
+	double px = x * (double)MENU_VH / (double)HEIGHT;
+	double py = y * (double)MENU_VH / (double)HEIGHT;
+
+	if (dlgGo.has(px, py)) {
+		introOn = false;
+		tutorialStart();
+		return true;
+	}
+	if (dlgLater.has(px, py)) {
+		introOn = false;
+		return true;
+	}
+	return true;			// 点在对话层上就别让菜单再吃这次点击
+}
+
+bool tutorialIntroKey(int key)
+{
+	if (!introOn) return false;
+
+	if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE) {
+		introOn = false;
+		tutorialStart();
+		return true;
+	}
+	if (key == GLFW_KEY_ESCAPE) {
+		introOn = false;		// 关掉对话，留在菜单（下次启动还会弹）
+		return true;
+	}
+	return true;				// 对话开着的时候，其它键一律不往下传
+}
+
+// ---------------------------------------------------------------------------
+// 绘制（教程进行中）
+// ---------------------------------------------------------------------------
+// 画一排按键字母块：done[i] == true 的亮青色，没按的暗灰
+static void drawKeyRow(float cx, float cy, const char* const* texs, const bool* done,
+	int n, float h, float gap)
+{
+	float total = 0.0f;
+	for (int i = 0; i < n; i++) total += hudWidth(texs[i], h);
+	total += gap * (float)(n - 1);
+
+	float x = cx - total * 0.5f;
+	for (int i = 0; i < n; i++) {
+		float w = hudWidth(texs[i], h);
+
+		// 每颗键先垫一块深色小方底 + 边框，黑底字贴图压在深色底上才看得清
+		float pad = 7.0f;
+		hudSetAdditive(false);
+		hudDrawRect(x - pad, cy - pad, w + pad * 2.0f, h + pad * 2.0f, 0.04f, 0.06f, 0.09f, 0.88f);
+		float cr = done[i] ? 0.35f : 0.42f;
+		float cg = done[i] ? 0.92f : 0.50f;
+		float cb = done[i] ? 0.70f : 0.58f;
+		hudDrawRect(x - pad, cy - pad, w + pad * 2.0f, 2.0f, cr, cg, cb, 0.95f);
+		hudDrawRect(x - pad, cy + h + pad - 2.0f, w + pad * 2.0f, 2.0f, cr, cg, cb, 0.95f);
+		hudDrawRect(x - pad, cy - pad, 2.0f, h + pad * 2.0f, cr, cg, cb, 0.95f);
+		hudDrawRect(x + w + pad - 2.0f, cy - pad, 2.0f, h + pad * 2.0f, cr, cg, cb, 0.95f);
+		hudSetAdditive(true);
+
+		if (done[i]) {
+			drawHudImageColored(texs[i], x, cy, h, 0.50f, 1.00f, 0.70f);
+		}
+		else {
+			drawHudImageColored(texs[i], x, cy, h, 0.92f, 0.94f, 1.00f);
+		}
+		x += w + gap;
+	}
+}
+
 void tutorialDraw()
 {
 	if (!active) return;
@@ -312,28 +800,67 @@ void tutorialDraw()
 	hudSetAdditive(false);
 
 	// 只做一条贴着屏幕上沿的横带（比分条下面），不压球台、不挡球飞行的路线
-	float bandW = (float)WIDTH * 0.72f;
+	float bandW = (float)WIDTH * 0.74f;
 	float bandH = 58.0f * hs;
 	float bandX = cx - bandW * 0.5f;
 	float bandY = 62.0f * hs;
-	hudDrawRect(bandX, bandY, bandW, bandH, 0.02f, 0.05f, 0.08f, 0.82f);
+	hudDrawRect(bandX, bandY, bandW, bandH, 0.02f, 0.05f, 0.08f, 0.86f);
 	hudDrawRect(bandX, bandY, bandW, 3.0f * hs, 0.35f, 0.88f, 1.0f, 0.90f);		// 顶部一条青色细边
 	hudDrawRect(bandX, bandY + bandH - 3.0f * hs, bandW, 3.0f * hs, 0.35f, 0.88f, 1.0f, 0.90f);
 
 	hudSetAdditive(true);
 
 	// 当前这一步要做什么
-	const char* tex = (step >= 0 && step <= TS_DONE) ? STEP_TEX[step] : "m_tut_intro";
-	drawHudTextSolid(tex, cx, bandY + bandH * 0.5f, 28.0f * hs, 1.0f, 1.0f, 1.0f);
+	const char* tex = (step >= 0 && step <= TS_DONE) ? STEP_TEX[step] : "m_tut_s1";
+	drawHudTextSolid(tex, cx, bandY + bandH * 0.5f, 27.0f * hs, 1.0f, 1.0f, 1.0f);
 
 	// 「做得好！」短暂提示
 	if (okT > 0.0f) {
-		drawHudTextSolid("m_tut_ok", cx, bandY + bandH + 26.0f * hs, 32.0f * hs, 0.45f, 1.0f, 0.65f);
+		drawHudTextSolid("m_tut_ok", cx, bandY + bandH + 26.0f * hs, 30.0f * hs, 0.45f, 1.0f, 0.65f);
+	}
+
+	// ---- 进度：当前这一步还差什么 ----
+	float progY = (float)HEIGHT - 76.0f * hs;		// 放到屏幕下方，别压住对面的小人
+	if (okT <= 0.0f) {
+		if (step == TS_MOVE) {
+			static const char* const k[4] = { "m_key_w", "m_key_a", "m_key_s", "m_key_d" };
+			drawKeyRow(cx, progY, k, keyDone, 4, 26.0f * hs, 12.0f * hs);
+		}
+		else if (step == TS_SERVE) {
+			static const char* const k[3] = { "m_key_r", "m_key_f", "m_key_v" };
+			drawKeyRow(cx, progY, k, serveDone, 3, 26.0f * hs, 12.0f * hs);
+		}
+		else if (step == TS_HIT) {
+			static const char* const k[3] = { "m_key_j", "m_key_k", "m_key_l" };
+			drawKeyRow(cx, progY, k, hitDone, 3, 26.0f * hs, 12.0f * hs);
+
+			// 球停住了的时候，在屏幕中下方闪一句「按 J / K / L」
+			if (frozen) {
+				drawHudTextSolid("m_tut_hit_go", cx, (float)HEIGHT - 128.0f * hs, 26.0f * hs, 0.55f, 1.0f, 0.70f);
+			}
+		}
 	}
 
 	// 两个出口放在屏幕最下面两个角，别和中间的球台抢位置
-	drawHudTextSolid("m_tut_esc", 110.0f * hs, (float)HEIGHT - 22.0f * hs, 19.0f * hs, 0.85f, 0.85f, 0.85f);
-	drawHudTextSolid("m_tut_skip", (float)WIDTH - 150.0f * hs, (float)HEIGHT - 22.0f * hs, 19.0f * hs, 0.85f, 0.85f, 0.85f);
+	{
+		float ew = hudWidth("m_tut_esc", 21.0f * hs);
+		hudSetAdditive(false);
+		hudDrawRect(16.0f * hs, (float)HEIGHT - 44.0f * hs, ew + 26.0f * hs, 36.0f * hs,
+			0.04f, 0.06f, 0.09f, 0.78f);
+		hudSetAdditive(true);
+		drawHudTextSolid("m_tut_esc", 16.0f * hs + (ew + 24.0f * hs) * 0.5f,
+			(float)HEIGHT - 26.0f * hs, 21.0f * hs, 0.96f, 0.98f, 1.0f);
+	}
+	if (step == TS_HIT_KEYS) {
+		float ew = hudWidth("m_tut_enter", 21.0f * hs);
+		float bx = (float)WIDTH - 16.0f * hs - (ew + 24.0f * hs);
+		hudSetAdditive(false);
+		hudDrawRect(bx, (float)HEIGHT - 44.0f * hs, ew + 26.0f * hs, 36.0f * hs,
+			0.04f, 0.06f, 0.09f, 0.78f);
+		hudSetAdditive(true);
+		drawHudTextSolid("m_tut_enter", bx + (ew + 24.0f * hs) * 0.5f,
+			(float)HEIGHT - 26.0f * hs, 21.0f * hs, 0.96f, 0.98f, 1.0f);
+	}
 
 	hudEnd2D();
 }

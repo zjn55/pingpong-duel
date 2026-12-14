@@ -1,16 +1,21 @@
 #pragma once
 // ===========================================================================
-// ui/Tutorial.h —— 新手教程（首次启动自动播放，设置页可以重看）
+// ui/Tutorial.h —— 新手教程
 //
-// 做法：教程不是另写一套玩法，而是直接开一局真实比赛（AI 固定「入门」），
-// 在旁边叠一层引导。每一步只认一个「做到的动作」，做到了才往下走：
-//   1. 左右走位      → 玩家沿着 X 轴移动够 0.55 米
-//   2. 发球          → 球真的从手里飞出去（ball.active 且 lastHitter == 0）
-//   3. 击球          → playerHitCount 增加过
-//   4. 规则说明      → 按 Enter
-//   5. 选道具        → 发球穿墙拿到一个道具（match.pickMine 有效）
-//   6. 用道具        → 按空格用掉，itemUseSfxCount 增加
-// 每一步都可以按 Enter 跳过，Esc 随时退出。
+// 走法（按用户定的流程）：
+//   进游戏先停在主菜单 → 弹一个小对话 →「开始教程」→ 强制进教程，按顺序走：
+//     1. 走位：W A S D 四个键都按过才通过
+//     2. 发球：R / F / V 三个落点各发一个球才通过
+//     3. 移动后发球：先走一步再发球（这一段没有 AI 对手）
+//     4. 接球：AI 发球过来，球停在你面前，按 J / K / L 各打回去一次
+//     5. 认识键位：告诉玩家 U I O / M , . 也是击球键（Enter 继续）
+//     6. 实战：和入门 AI 打一局，不管输赢都算毕业
+//
+//   教程中途随时可以按 Esc / Tab 退出。
+//   比赛里按 F3 可以随时重新打开教程（快捷入口）。
+//
+//   「已看过」写在 %APPDATA%\PingPongDuel\profile.ini 里（tutorial=1），
+//   写不进去（比如目录只读）也只是每次都弹，不影响玩。
 // ===========================================================================
 
 // 开始新手教程（会自己切到比赛状态，替玩家开一局）
@@ -19,6 +24,10 @@ void tutorialStart();
 // 现在是否在教程里（main.cpp 用它决定要不要把按键先交给教程）
 bool tutorialActive();
 
+// 教程进行到「和 AI 实战」这一步了吗？
+// true = 已经进入正常比赛，HUD 的按键提示 / 发球条应该照常显示
+bool tutorialShowHints();
+
 // 每帧推进（在主循环 matchUpdate 之后调用）
 void tutorialUpdate(float dt);
 
@@ -26,7 +35,25 @@ void tutorialUpdate(float dt);
 void tutorialDraw();
 
 // 键盘入口。返回 true = 这个键被教程吃掉了，不要再往下传给比赛
+// 参数：key —— int，GLFW 键码
 bool tutorialKey(int key);
+
+// ---- 开场对话（挂在主菜单最上层，只在「第一次玩」时弹）----
+// 弹出对话（main 启动时调用一次）
+void tutorialIntroShow();
+
+// 对话是不是还开着
+bool tutorialIntroActive();
+
+// 画对话（在 menuDraw() 之后调用）
+void tutorialIntroDraw();
+
+// 鼠标点击。返回 true = 点在对话上（菜单不要再处理这次点击）
+// 参数：x, y —— double，光标在帧缓冲里的坐标
+bool tutorialIntroClick(double x, double y);
+
+// 键盘。返回 true = 这个键被对话吃掉了
+bool tutorialIntroKey(int key);
 
 // 教程是否已经看过（读 %APPDATA%\PingPongDuel\profile.ini 里的 tutorial=1）
 bool tutorialSeen();
@@ -35,4 +62,5 @@ bool tutorialSeen();
 void tutorialResetSeen();
 
 // 自检用：直接跳到第 n 步出图（0 起步），不改变「已看过」标记
+// 参数：n —— int，0 走位 / 1 发球 / 2 移动发球 / 3 接球 / 4 认识键位 / 5 实战 / 6 完成
 void tutorialDebugStep(int n);

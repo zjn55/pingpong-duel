@@ -69,6 +69,11 @@ extern float specDist;
 extern glm::vec3 camOffset;
 glm::vec3 cameraDefaultOffset();	// 默认偏移（复位用）
 
+// ---- 新手教程：把球「停住」----
+// 教程教接球那一步，球飞进玩家判定框后要悬停等他按键。
+// true = 这一帧跳过球物理积分（球停在原地、也不判出界），由 Tutorial.cpp 每帧摆位置。
+extern bool tutorialFreezeBall;
+
 // ---- 击球范围可视化（F1 切换）----
 extern bool showReach;			// true = 画出双方拍子的有效击球范围
 extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒

@@ -2077,7 +2077,9 @@ void matchUpdate(float dt)
 	aiState.pos = resolveTableCollision(aiState.pos);
 
 	// ---- 6) 球物理 ----
-	if (ball.active) {
+	// 教程「教接球」那一步：球飞进玩家判定框就被冻住（tutorialFreezeBall），
+	// 这一帧不积分、也不判出界，让新手从容按键。位置由 Tutorial.cpp 每帧摆。
+	if (ball.active && !tutorialFreezeBall) {
 		ballStep(dt);
 		if (ballOutOfPlay() && ball.active) {
 			ball.active = false;

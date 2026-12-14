@@ -1338,7 +1338,7 @@ void drawHud()
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
 			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0
-			&& !tutorialActive()) {
+			&& (!tutorialActive() || tutorialShowHints())) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
@@ -1417,7 +1417,7 @@ void drawHud()
 
 		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
 		// 新手教程期间也不画：教程自己在屏幕下半部有一条更具体的提示，两条一起糊成一团
-		if (match.pickPhase == 0 && match.coinPhase == 0 && !tutorialActive()) {
+		if (match.pickPhase == 0 && match.coinPhase == 0 && (!tutorialActive() || tutorialShowHints())) {
 			if (netInMatch() && !netAmPlaying())
 				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 			else

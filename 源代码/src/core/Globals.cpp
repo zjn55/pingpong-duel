@@ -67,6 +67,7 @@ glm::vec3 cameraDefaultOffset()
 glm::vec3 camOffset = cameraDefaultOffset();
 
 // ---- 击球范围可视化：默认开着，方便看清「拍子附近才算够得着」，F1 切换 ----
+bool tutorialFreezeBall = false;	// 教程「教接球」那一步把球悬停住（见 Tutorial.cpp）
 bool showReach = false;		// 默认不显示判定框（F1 打开，自检出图时再加 --reach）
 SceneNode* reachBoxNode = NULL;
 SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围盒
