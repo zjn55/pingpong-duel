@@ -71,6 +71,7 @@ static Rect ballSw[6];			// 球色色块
 static Rect trailSw[6];			// 拖尾色色块
 static Rect lookBack;			// 外观页的返回
 static Rect helpBtn;			// 右上角「?」操作说明按钮
+static Rect helpTutBtn;		// 操作说明面板底部的「新手教程」按钮（面板画的时候算，点击时用）
 
 // 左上角「我的头像」：头像 + 一颗球绕着头像转圈（球色 / 拖尾色都用玩家自己选的）
 static const float BADGE_X = 22.0f;
@@ -672,7 +673,11 @@ static void drawHelpPanel()
 	float gap = unit - kw;
 	float kmapH = 5.0f * unit;
 
-	float contentH = titleH + 14.0f + kmapH + 18.0f + (float)rowCount * lineH;
+	// 底部还要放一颗「新手教程」按钮：想重练的人不用再翻到设置页去找
+	float btnH = 34.0f * hs;
+	float btnW = 170.0f * hs;
+
+	float contentH = titleH + 14.0f + kmapH + 18.0f + (float)rowCount * lineH + 12.0f + btnH;
 	float ph = contentH + 40.0f;
 	if (ph > H * 0.94f) ph = H * 0.94f;
 	float px = (W - pw) * 0.5f;
@@ -716,6 +721,15 @@ static void drawHelpPanel()
 		drawHudImage(rows[i], px + (pw - w) * 0.5f, y, h);
 		y += lineH;
 	}
+
+	// 底部：新手教程入口（点一下就从第一步开始重练，不用先去设置页）
+	float bw = btnW;
+	if (bw > pw - 80.0f) bw = pw - 80.0f;
+	helpTutBtn.x = px + (pw - bw) * 0.5f;
+	helpTutBtn.y = y + 4.0f;
+	helpTutBtn.w = bw;
+	helpTutBtn.h = btnH;
+	drawButton(helpTutBtn, "m_tut_btn", 22.0f * hs, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -1793,8 +1807,15 @@ bool menuClick(double x, double y)
 		audioPlay("bounce", 0.5f);
 		return true;
 	}
-	// 面板展开时，点别处只负责收起面板，不穿透到下面的按钮
+	// 面板展开时：点底部「新手教程」就进教程，点别处只负责收起面板，不穿透到下面的按钮
 	if (helpOpen) {
+		// 按钮矩形要等面板真的画过一次才算得出来；没画过（宽为 0）时一律当「收起」
+		if (helpTutBtn.w > 1.0f && helpTutBtn.has(x, y)) {
+			helpOpen = false;
+			audioPlay("bounce", 0.5f);
+			tutorialStart();
+			return true;
+		}
 		helpOpen = false;
 		return true;
 	}

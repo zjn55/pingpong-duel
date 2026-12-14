@@ -297,3 +297,6 @@ New-UiText "走位、发球、接球就都会了。" "m_tut_dlg_l2.png" 24 4 -Al
 New-UiText "教程里随时按 Esc 退出；比赛中按 F3 可以再打开" "m_tut_dlg_l3.png" 20 4 -Alpha
 New-UiText "开始教程" "m_tut_dlg_go.png" 26 4 -Alpha
 New-UiText "先去打" "m_tut_dlg_later.png" 18 4 -Alpha
+
+# 「?」操作说明面板底部的入口按钮
+New-UiText "新手教程" "m_tut_btn.png" 24 4 -Alpha
