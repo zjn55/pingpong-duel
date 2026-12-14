@@ -298,6 +298,26 @@ static void printCamOffset(const char* tag)
 }
 
 // ---------------------------------------------------------------------------
+// 清空所有「按住型」按键状态
+//
+// 为什么要这个：keyDown 只在 key_callback 的 RELEASE 里清。
+// 一旦窗口失去焦点（切到别的程序、对方关游戏、Alt+Tab），这次 RELEASE 就收不到了，
+// keyDown[某个键] 会永远停在 true。而 updatePlayerMove 里有一条
+// 「按住 Shift = 调相机，人不许动」——Shift 一旦卡在 true，回到对局就彻底走不动，
+// 看起来就像「进对局以后人物不动」。回菜单、失焦时都应该把这张表清干净。
+// ---------------------------------------------------------------------------
+static void clearKeyStates()
+{
+	for (int i = 0; i < 512; ++i) keyDown[i] = false;
+}
+
+// 窗口焦点变化：失去焦点时清空按键，免得按键卡在「按下」状态
+static void focus_callback(GLFWwindow* window, int focused)
+{
+	if (!focused) clearKeyStates();
+}
+
+// ---------------------------------------------------------------------------
 // 键盘回调
 // ---------------------------------------------------------------------------
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mode)
@@ -717,6 +737,7 @@ int main(int argc, char** argv)
 	bool debugCoin = false;			// --coin：自检时直接进「猜球定发球」画面
 	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
 	int tutorialDebugN = -1;		// --tutorial N：自检时直接摆到新手教程的第 N 步
+	bool testMove = false;			// --test-move：自检「按键卡住 → 回菜单清键 → 人能不能走」
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -727,6 +748,9 @@ int main(int argc, char** argv)
 		if (a == "--item-mode") { itemMode = true; }						// 自检：按道具模式跑整局
 		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); itemMode = true; }
 		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
+		if (a == "--test-move") {					// 自检：模拟「Shift 卡住 + 回菜单清键」，看人能不能走
+			autoMode = true; autoGame = true; testMove = true; noAutoServe = true;
+		}
 		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
 		if (a == "--shot" && i + 1 < argc) {
 			autoShotType = atoi(argv[i + 1]);
@@ -898,6 +922,7 @@ int main(int argc, char** argv)
 	}
 	std::cout << (vsyncOn ? "[自检] 帧率：跟随显示器（垂直同步）" : "[自检] 帧率：已关闭垂直同步") << std::endl;
 	glfwSetKeyCallback(window, key_callback);
+	glfwSetWindowFocusCallback(window, focus_callback);		// 失焦清按键，防止 Shift 卡住把人锁死
 	glfwSetMouseButtonCallback(window, mouse_button_callback);
 	glfwSetCursorPosCallback(window, cursor_pos_callback);
 	glfwSetScrollCallback(window, scroll_callback);
@@ -1018,6 +1043,19 @@ int main(int argc, char** argv)
 
 	while (!glfwWindowShouldClose(window))
 	{
+		// ---- 状态切换（菜单 ↔ 对局 ↔ 结算）时把「按住型」按键表清空 ----
+		// 联机中途对面退出会直接回菜单（netTakePeerGone）；如果在场上按着 Shift 调相机、
+		// 又因为切窗口收不到 RELEASE，keyDown[Shift] 会一直为 true，
+		// 而 updatePlayerMove 里「按着 Shift 人不许动」那条会把人锁死——
+		// 表现就是「回到人机对战以后人物一步都走不了」。这里和失焦回调一起兜住。
+		{
+			static GameState prevState = GS_MENU;
+			if (gameState != prevState) {
+				clearKeyStates();
+				prevState = gameState;
+			}
+		}
+
 		double dbgT0 = glfwGetTime();
 		double now = glfwGetTime();
 		float dt = (float)(now - lastFrameTime);
@@ -1104,7 +1142,7 @@ int main(int argc, char** argv)
 			// （自动模式下没人按键，不这样跑就没法验证「拍面附近才接得住」）
 			// 教程实战里只在球被冻住之后才走：不然会在球还在飞的时候提前贴上去，
 			// 冻结判定就被带到球网附近，出图看着像「球停在桌子中间够不着」
-			if (!tutorialLockMove() && (!tutorialActive() || tutorialFreezeBall)
+			if (!testMove && !tutorialLockMove() && (!tutorialActive() || tutorialFreezeBall)
 				&& ball.active && ball.lastHitter == 1) {
 				float step = PLAYER_SPEED * dt;
 				float dx = ball.pos.x - playerState.pos.x;
@@ -1122,6 +1160,38 @@ int main(int argc, char** argv)
 				// ★自检模式直接改坐标，必须自己补一次球桌碰撞，
 				//   否则球一靠近球网，这里就把人挪到球台里面去了
 				playerState.pos = resolveTableCollision(playerState.pos);
+			}
+
+			// 自检：复现并验证「联机中途退出 → 回菜单 → 进人机，人走不动」
+			// 第 1 段：把 Shift 人为按死（模拟窗口失焦收不到 RELEASE），按住 D 不该能动
+			// 第 2 段：清一次按键（就是回菜单时做的清理），再按住 D，人应该能走
+			if (testMove) {
+				static int tmPhase = 0, tmFrame = 0;
+				static float tmX = 0.0f;
+				if (tmPhase == 0) {
+					keyDown[GLFW_KEY_LEFT_SHIFT] = true;
+					keyDown[GLFW_KEY_D] = true;
+					tmX = playerState.pos.x;
+					std::cout << "[自检] Shift 卡住，按住 D 走 40 帧，起始 x=" << tmX << std::endl;
+					tmPhase = 1; tmFrame = 0;
+				}
+				else if (tmPhase == 1) {
+					if (++tmFrame >= 40) {
+						std::cout << "[自检] 卡键状态 40 帧后 x=" << playerState.pos.x
+							<< "（没变 = 被 Shift 锁死，这就是那个 bug）" << std::endl;
+						clearKeyStates();			// 回到菜单时做的那一步清理
+						keyDown[GLFW_KEY_D] = true;
+						tmX = playerState.pos.x;
+						tmPhase = 2; tmFrame = 0;
+					}
+				}
+				else if (tmPhase == 2) {
+					if (++tmFrame >= 40) {
+						std::cout << "[自检] 清键后再走 40 帧 x=" << playerState.pos.x
+							<< "（比 " << tmX << " 大 = 人能动，修好了）" << std::endl;
+						tmPhase = 3;
+					}
+				}
 			}
 		}
 
