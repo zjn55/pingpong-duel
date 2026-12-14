@@ -1088,9 +1088,9 @@ int main(int argc, char** argv)
 			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
 			// 球被教程冻住的时候不许走这条路：否则会绕开 tutorialKey，球也飞不出去
 			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
-			// 教程里一律走 tutorialKey 那条路（第 4 步要三个键各一次、第 6 步要先走到球边），
-			// 这里插一脚会把球在 freeze 之前就抽回去，教程的停球判定直接被跳过
-			if (!tutorialActive() && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+			// 第 4 步是「球停着等玩家按键」，那一拍必须交给 tutorialKey 那条路，
+			// 这里插一脚会把球在 freeze 之前就抽回去；第 6 步实战已经不停球了，照常要打
+			if (!tutorialAwaitingHit() && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
 				&& playerState.swing <= 0.0f) {
 				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
 				if (ballInReach(0, ball.pos, act)) {

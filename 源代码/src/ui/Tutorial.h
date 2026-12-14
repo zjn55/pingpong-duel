@@ -33,6 +33,10 @@ bool tutorialShowHints();
 // 接口留着是为了调用点不用大改，始终返回 false。
 bool tutorialLockMove();
 
+// 教程是不是正处在「第 4 步：球停着等你按 J / K / L」这一段？
+// 自检要拿它判断「这一拍该由教程接管（别自动帮我打）」
+bool tutorialAwaitingHit();
+
 // 每帧推进（在主循环 matchUpdate 之后调用）
 void tutorialUpdate(float dt);
 

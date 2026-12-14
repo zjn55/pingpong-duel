@@ -439,6 +439,13 @@ bool tutorialLockMove()
 	return false;
 }
 
+bool tutorialAwaitingHit()
+{
+	// 只有第 4 步是「球停住、等玩家按 J / K / L」的状态；
+	// 第 6 步实战已经不停球了，那里该按正常比赛处理
+	return active && step == TS_HIT;
+}
+
 // ---------------------------------------------------------------------------
 // 停球的那一圈红色光圈：从球外面一圈圈产生、往球里收缩，提示「球就在这儿」
 //
@@ -672,29 +679,8 @@ void tutorialUpdate(float dt)
 			enterStep(TS_DONE);
 			break;
 		}
-		// ★实战也带辅助：AI 把球打回来、球在我方台面弹过，并且**真的飞出球台端线**之后，
-		//   才把它停在原处，让玩家自己走过去、站到了再按击球键——这一段教的是「跑位 + 出手」。
-		//   球台端线在 z ≈ 1.37，取 1.55 让它明确飞出台面再停：
-		//   球还在台面上方就冻住的话，中间隔着整张球桌，玩家怎么走都够不着（这就是上一版的 bug）。
-		if (!frozen && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
-			&& ball.pos.z > 1.55f) {
-			frozen = true;
-			tutorialFreezeBall = true;
-			// 高度同样摆到击球高度（横向、纵深一点都不动，球还是停在它自己飞到的位置）：
-			// 不然球在 1.1 米高停住，三个动作的判定框都在拍面附近，玩家走过去也够不着
-			holdPos = glm::vec3(ball.pos.x, tutHoldHeight(), ball.pos.z);
-			ball.pos = holdPos;
-			ball.vel = glm::vec3(0.0f);
-			if (ballNode != NULL) ballNode->position = ball.pos;
-			std::cout << "[教程] 实战：球停在 (" << ball.pos.x << "," << ball.pos.y << ","
-				<< ball.pos.z << ")，走过去打" << std::endl;
-		}
-		if (frozen && ball.active) {
-			ball.pos = holdPos;
-			ball.vel = glm::vec3(0.0f);
-			ball.bouncedOn[0] = true;
-			if (ballNode != NULL) ballNode->position = ball.pos;
-		}
+		// 实战这一局不再停球：前四步已经把走位、发球、三种击球都练过了，
+		// 这里就让玩家按真实节奏自己打，球该飞就飞、该抢就抢，输赢都算毕业
 		break;
 
 	case TS_DONE:
@@ -763,31 +749,7 @@ bool tutorialKey(int key)
 		}
 	}
 
-	// ---- 第 6 步实战：球停住了，先走过去，站到了再按键 ----
-	if (step == TS_MATCH && frozen) {
-		int k = -1;
-		if (key == GLFW_KEY_U || key == GLFW_KEY_J || key == GLFW_KEY_M) k = 0;
-		if (key == GLFW_KEY_I || key == GLFW_KEY_K || key == GLFW_KEY_COMMA) k = 1;
-		if (key == GLFW_KEY_O || key == GLFW_KEY_L || key == GLFW_KEY_PERIOD) k = 2;
-		if (k >= 0) {
-			// 「走到了」直接看判定框有没有罩住球：球停在原地不动，
-			// 位置对不对全看玩家自己走没走到（不再用「距离够近就把球贴过去」那一套）
-			if (!ballInReach(0, holdPos, k, 1.0f)) {
-				audioPlay("bounce", 0.45f);		// 让玩家听得出「这一下不算」，不是按键坏了
-				float dx = holdPos.x - playerState.pos.x;
-				float dz = holdPos.z - playerState.pos.z;
-				std::cout << "[教程] 实战：还没走到球那儿（水平距离 "
-					<< sqrtf(dx * dx + dz * dz) << " 米）" << std::endl;
-				return true;		// 吞掉按键：原地别空挥，走过去再按
-			}
-			// 到位了：什么都不动，直接放开冻结，这一拍交给比赛正常挥拍
-			frozen = false;
-			tutorialFreezeBall = false;
-			std::cout << "[教程] 实战：站到位了，出这一拍" << std::endl;
-			return false;			// 交给比赛去挥拍
-		}
-	}
-
+	// ---- 第 6 步实战：不停球，按键直接交给比赛（教程只在旁边看）----
 	if (key == GLFW_KEY_ENTER) {
 		if (step == TS_DONE) {
 			finishTutorial();
@@ -1015,10 +977,8 @@ void tutorialDraw()
 		drawHudTextSolid("m_tut_ok", cx, bandY + bandH + 26.0f * hs, 30.0f * hs, 0.45f, 1.0f, 0.65f);
 	}
 
-	// 第 6 步实战：AI 把球打回来、球停住了 → 提醒「走过去再打」
-	if (step == TS_MATCH && frozen) {
-		drawHudTextSolid("m_tut_walk_hit", cx, bandY + bandH + 26.0f * hs, 28.0f * hs, 0.55f, 1.0f, 0.70f);
-	}
+	// 第 6 步实战：不再停球，也就没有「走过去再打」的提示了
+	// （前四步练完，这一局就让玩家按真实节奏自己熟悉）
 
 	// ---- 进度：当前这一步还差什么 ----
 	float progY = (float)HEIGHT - 76.0f * hs;		// 放到屏幕下方，别压住对面的小人
