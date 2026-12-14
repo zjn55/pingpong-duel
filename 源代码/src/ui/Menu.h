@@ -32,12 +32,21 @@ bool menuClick(double x, double y);				// 鼠标左键
 // main.cpp 用它区分「点按钮」和「按空白处拖动看场景」。
 bool menuHitAny(double x, double y);
 bool menuKey(int key);							// 键盘
+// Ctrl+V：把剪贴板内容粘进当前输入框（IP / 服务器地址 / 房间号）
+// 返回：bool，true = 这次粘贴被菜单吃掉了
+bool menuPaste();
 
 // ---- 自检入口（--ip-type 用）：等价于「点一下输入框，再逐字符敲进去」----
 void menuTypeIP(const char* s);
 
 // ---- 自检入口（--help 用）：等价于「点一下右上角的 ?」，直接把操作说明展开 ----
 void menuShowHelp();
+
+// ---- 自检入口（--scan 用）：等价于「点一下『扫描房间』」，开一轮扫描 ----
+void menuScanPreview();
+
+// ---- 自检入口（--nettab 用）：切到联机中心的某个 tab（0 局域网 / 1 远程）----
+void menuNetTab(int t);
 
 // ---- 底部红色提示条：临时说一句（默认是「联机暂未开放」，联机异常时换成别的）----
 // 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png），例如 "m_rm_back"

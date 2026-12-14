@@ -19,10 +19,11 @@
     [4 字节小端长度][1 字节类型][负载...]
 
 客户端 → 服务器：
-    1  CREATE + 1 字节 BO     建房间（BO：整场打几局，1/3/5/7）
+    1  CREATE + 1 字节 BO + 1 字节模式   建房间（BO：整场打几局 1/3/5/7；模式：0 经典 / 1 道具）
     2  JOIN   + 6 字节房间号   进房间
     3  DATA   + 报文           转发给房间里其他人
     4  LEAVE                   我走了
+    5  LIST                    看看现在开着哪些房（不占座位，看完就能断）
 
 服务器 → 客户端：
     11 CREATED     + 6 字节房间号        （房主建房成功，座位固定 0）
@@ -36,6 +37,8 @@
     19 ROOM_CLOSED 房主把房间关了（或者房主掉线了）
     20 ROOM_INFO   + 1 字节 BO + 1 字节人数 + 每人 1 字节座位号
                    刚进房时发一份「现在房里都有谁」，新人不用等别人再进一次
+    21 LIST        + 1 字节房间数 + 每房 9 字节（6 房间号 + BO + 人数 + 模式）
+                   回给「想看看有哪些房」的人，一次最多 20 个
 
 DATA 转发出去的格式是：[1 字节发送者座位号] + 原始报文
 
@@ -53,10 +56,10 @@ import time
 
 MAX_MEMBERS = 4             # 房间座位数：2 人打、最多 2 人坐椅子
 
-C_CREATE, C_JOIN, C_DATA, C_LEAVE = 1, 2, 3, 4
+C_CREATE, C_JOIN, C_DATA, C_LEAVE, C_LIST = 1, 2, 3, 4, 5
 S_CREATED, S_JOINED, S_FULL, S_NOROOM = 11, 12, 13, 14
 S_PEER_JOINED, S_PEER_LEFT, S_ERROR, S_PONG = 15, 16, 17, 18
-S_ROOM_CLOSED, S_ROOM_INFO = 19, 20
+S_ROOM_CLOSED, S_ROOM_INFO, S_LIST = 19, 20, 21
 
 # 去掉 0/O/1/I，避免口头报房间号时听错、看错
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -134,6 +137,22 @@ def room_info_payload(room):
     """[BO][人数][座位号...]，给刚进来的人看「现在房里都有谁」"""
     slots = member_slots(room)
     return bytes([room["bo"], len(slots)] + slots)
+
+
+def list_payload(limit=20):
+    """[房间数][6 字节房间号 + BO + 人数 + 模式]...，给「看看有哪些房」的人"""
+    out = bytearray()
+    rows = []
+    with rooms_lock:
+        for code, room in rooms.items():
+            rows.append((code, room["bo"], len(member_slots(room)), room.get("item", 0)))
+    rows.sort(key=lambda r: (-r[2], r[0]))        # 人多的排前面，一眼看到能进的房
+    rows = rows[:limit]
+    out.append(len(rows))
+    for code, bo, cnt, item in rows:
+        out += code.encode("ascii")
+        out += bytes([bo, cnt, item])
+    return bytes(out)
 
 
 def broadcast(code, sender_conn, sender_slot, payload):
@@ -218,6 +237,9 @@ def handle(conn, addr):
                 bo = payload[0] if len(payload) >= 1 else 3
                 if bo not in (1, 3, 5, 7):
                     bo = 3
+                item = payload[1] if len(payload) >= 2 else 0     # 0 经典 / 1 道具
+                if item not in (0, 1):
+                    item = 0
                 c = new_code()
                 if c is None:
                     send(conn, S_ERROR, "服务器房间号用完了".encode("utf-8"))
@@ -227,11 +249,17 @@ def handle(conn, addr):
                         "members": [conn, None, None, None],   # 房主固定 0 号位
                         "host": conn,
                         "bo": bo,
+                        "item": item,
                         "born": time.time(),
                     }
                 code = c
                 send(conn, S_CREATED, c.encode("ascii"))
-                print(f"[建房间] {c}  by {addr}  赛制 BO{bo}")
+                print(f"[建房间] {c}  by {addr}  赛制 BO{bo}  {'道具' if item else '经典'}")
+
+            # ---- 列房间（不占座位，查完就走）----
+            elif t == C_LIST:
+                send(conn, S_LIST, list_payload())
+                print(f"[列房间] {addr}")
 
             # ---- 进房 ----
             elif t == C_JOIN:

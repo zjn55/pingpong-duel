@@ -58,6 +58,29 @@ const char* netIPHint();				// 主机建好房间后本机可能的地址提示�
 // 返回 int：实际写入条数（0 = 没取到）
 int  netLocalIPv4(char out[][32], int maxCount);
 
+// ---- 局域网自动发现（UDP 广播）----
+// 建房的人会自动应答；找房的人开一轮扫描，2 秒内把同网段开着的房收进来（最多 10 个）
+void netScanStart(float seconds);		// 开始一轮扫描（清空上一轮结果）
+void netScanPump();						// 每帧调：收答复、到期自动收尾
+bool netScanRunning();					// 还在扫？
+int  netScanCount();					// 这一轮找到几个（≤10）
+const char* netScanIP(int i);			// 第 i 个房主的 IP
+int  netScanMode(int i);				// 第 i 个房间的模式（0 经典 / 1 道具）
+int  netScanBo(int i);					// 第 i 个房间的赛制（1 / 3 / 5 / 7）
+int  netScanPlayers(int i);				// 第 i 个房间现在几个人
+
+// ---- 远程联机的房间列表（中继 LIST）----
+// 同步向中继要一份「现在开着哪些房」，最多 20 个；只在点「刷新」时调一次
+// 参数：addr —— const char*，"主机:端口"（省略端口按 45679）
+//       timeoutSec —— float，整轮预算秒数（建议 0.8）
+// 返回 int：拿到几个房（0 = 没连上 / 服务器上没房）
+int  netRelayListRooms(const char* addr, float timeoutSec);
+int  netRelayListCount();				// 上次列表拿到几个
+const char* netRelayListCode(int i);	// 第 i 个房间的房间号（6 位）
+int  netRelayListBo(int i);				// 第 i 个房间的赛制（1 / 3 / 5 / 7）
+int  netRelayListPlayers(int i);		// 第 i 个房间现在几个人
+int  netRelayListMode(int i);			// 第 i 个房间的模式（0 经典 / 1 道具）
+
 // ---- 开局 ----
 void netRequestStart();					// 按 Enter：本机开始，同时通知对方一起开始
 void netBeginMatchNow();				// 内部：真正 matchStart + 打开联机模式

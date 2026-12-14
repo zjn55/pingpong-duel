@@ -223,6 +223,475 @@ static void printLocalIPs()
 }
 
 // ---------------------------------------------------------------------------
+// 局域网自动发现（UDP 广播）
+//
+// 问题：局域网直连要对方手抄 IP，抄错一个数字就连不上。
+// 做法：建房的人在 45680 上挂一只「耳朵」听广播；找房的人广播一句「这网段里谁开着房」，
+//       收到耳朵回话就把 IP 记下来，最多记 10 个，点一下直接连。
+//
+// 为什么另开一个端口：45678 是真正打球的通道，被 NetUdp 独占着；
+// 发现包只在建房/找房时用，用一个独立端口就不会和比赛流量互相干扰。
+// ---------------------------------------------------------------------------
+#define NET_SCAN_PORT   45680
+#define NET_SCAN_MAGIC  0x50444651u		// "PDFQ"
+#define NET_SCAN_ASK    1				// 找房的人 → 广播
+#define NET_SCAN_ANSWER 2				// 建房的人 → 回话
+
+struct NetScanHit
+{
+	char ip[24];		// 房主地址
+	int  mode;			// 0 经典 / 1 道具
+	int  bo;			// 几局几胜：1 / 3 / 5 / 7
+	int  players;		// 房里现在几个人
+	uint32_t hostId;	// 房主的随机标识（同一台机器的多个网卡只算一个房）
+};
+
+static SOCKET gScanSock = INVALID_SOCKET;		// 找房的人：广播 + 收答复
+static SOCKET gScanEar = INVALID_SOCKET;		// 建房的人：听广播 + 回话
+static bool   gScanRunning = false;
+static double gScanDeadline = 0.0;				// 这一轮扫到什么时候
+static NetScanHit gHits[10];					// 最多显示 10 个
+static int    gHitCount = 0;
+static uint32_t gScanMyId = 0;					// 建房时摇一个，用来让别人认出「同一个房」
+
+// 扫描用的包：很小，就是一个头 + 两个字段
+#pragma pack(push, 1)
+struct NetScanPkt
+{
+	uint32_t magic;
+	uint8_t  kind;			// NET_SCAN_ASK / NET_SCAN_ANSWER
+	uint8_t  mode;			// 应答时才有意义：0 经典 / 1 道具
+	uint8_t  bo;			// 应答时才有意义：1 / 3 / 5 / 7
+	uint8_t  players;		// 应答时才有意义：房里几个人
+	uint32_t hostId;		// 房主的随机标识：一台机器有多个网卡时，靠它认出「同一个房」
+
+	// 房主的全部 IPv4（网络序）+ 个数。
+	// 为什么要带：房主装了 VMware / Hyper-V 的话，UDP 回包的源地址常常是那张虚拟网卡
+	// （192.168.x），对面拿去连是连不通的。把真实网卡地址一起带过去，
+	// 找房方就能挑「和我同一网段」的那个 IP 去连。
+	uint32_t addrs[4];
+	uint8_t  addrCount;
+	uint8_t  pad[3];
+};
+#pragma pack(pop)
+
+// ---------------------------------------------------------------------------
+// 扫描前先把 Winsock 拉起来
+// 为什么单独来一手：NetUdp / NetTcp 都是在自己 start 里做 WSAStartup 的，
+// 而「只扫描、没建房、没连人」这一路根本不会走到它们，socket() 会直接失败。
+// ---------------------------------------------------------------------------
+static void scanWsaUp()
+{
+#ifndef NET_DISABLED
+	static bool ready = false;
+	if (ready) return;
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) ready = true;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 关掉扫描用的两只 socket（扫描结束、切页、关机都走这里）
+// ---------------------------------------------------------------------------
+static void scanSocketsClose()
+{
+#ifndef NET_DISABLED
+	if (gScanSock != INVALID_SOCKET) { closesocket(gScanSock); gScanSock = INVALID_SOCKET; }
+	if (gScanEar != INVALID_SOCKET) { closesocket(gScanEar); gScanEar = INVALID_SOCKET; }
+#endif
+	gScanRunning = false;
+}
+
+// ---------------------------------------------------------------------------
+// 建房的人：挂一只耳朵听「谁在找房」
+// ---------------------------------------------------------------------------
+static void scanEarOpen()
+{
+#ifndef NET_DISABLED
+	if (gScanEar != INVALID_SOCKET) return;
+	scanWsaUp();
+	// 摇一个房号标识：别人靠它分辨「这台机器的几块网卡其实是同一个房」
+	if (gScanMyId == 0) gScanMyId = (uint32_t)rand() * 2654435761u + (uint32_t)GetTickCount64();
+	SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (s == INVALID_SOCKET) return;
+
+	sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = INADDR_ANY;
+	a.sin_port = htons(NET_SCAN_PORT);
+	if (bind(s, (sockaddr*)&a, sizeof(a)) != 0) {
+		closesocket(s);			// 端口被别的程序占了（比如另一个窗口也建了房）就算了
+		return;
+	}
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	gScanEar = s;
+	std::cout << "[联机] 已开启局域网发现（UDP " << NET_SCAN_PORT << "），同网段的人点「扫描房间」就能看见你" << std::endl;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 建房的人：把收到的广播挨个回一句「我这有房」
+// ---------------------------------------------------------------------------
+static void scanEarPump()
+{
+#ifndef NET_DISABLED
+	if (gScanEar == INVALID_SOCKET) return;
+	while (true) {
+		char buf[128];
+		sockaddr_in from;
+		int fromLen = (int)sizeof(from);
+		int n = recvfrom(gScanEar, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
+		if (n <= 0) return;
+		if (n < (int)sizeof(NetScanPkt)) continue;
+		NetScanPkt* p = (NetScanPkt*)buf;
+		if (p->magic != NET_SCAN_MAGIC || p->kind != NET_SCAN_ASK) continue;
+
+		// 同一个广播会被重复收到几次，日志按秒限流，别刷屏
+		static DWORD lastLog = 0;
+		DWORD nowMs = (DWORD)GetTickCount64();
+		if (nowMs - lastLog > 1000) {
+			lastLog = nowMs;
+			std::cout << "[联机] 有人在扫描，回话：" << inet_ntoa(from.sin_addr) << std::endl;
+		}
+
+		NetScanPkt r;
+		memset(&r, 0, sizeof(r));
+		r.magic = NET_SCAN_MAGIC;
+		r.kind = NET_SCAN_ANSWER;
+		r.mode = itemMode ? 1 : 0;
+		r.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
+		r.players = (uint8_t)(gRoomCount > 0 ? gRoomCount : 1);
+		r.hostId = gScanMyId;
+
+		// 把所有网卡地址都塞进去（最多 4 个），对面按同网段挑一个
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			if (mn > 4) mn = 4;
+			for (int k = 0; k < mn; k++) {
+				unsigned long a = inet_addr(mine[k]);
+				if (a == INADDR_NONE) continue;
+				r.addrs[r.addrCount++] = a;
+			}
+		}
+		sendto(gScanEar, (const char*)&r, sizeof(r), 0, (sockaddr*)&from, fromLen);
+	}
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 找房的人：开一轮扫描（2 秒），同时把这一轮之前的结果清掉
+// 参数：seconds —— float，扫多久；默认 2 秒足够局域网来回
+// ---------------------------------------------------------------------------
+void netScanStart(float seconds)
+{
+#ifndef NET_DISABLED
+	scanSocketsClose();
+	gHitCount = 0;
+
+	scanWsaUp();
+	SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (s == INVALID_SOCKET) {
+		std::cout << "[联机] 扫描开不起来（socket 创建失败）" << std::endl;
+		return;
+	}
+	BOOL bc = TRUE;
+	setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char*)&bc, sizeof(bc));
+
+	sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = INADDR_ANY;
+	a.sin_port = 0;						// 随便找个本地端口收答复
+	if (bind(s, (sockaddr*)&a, sizeof(a)) != 0) { closesocket(s); return; }
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	gScanSock = s;
+
+	gScanRunning = true;
+	gScanDeadline = (double)GetTickCount64() + (double)(seconds * 1000.0f);
+
+	// 广播：先把「谁能看见」这条退路走通（255.255.255.255）
+	NetScanPkt q;
+	q.magic = NET_SCAN_MAGIC;
+	q.kind = NET_SCAN_ASK;
+	q.mode = 0;
+	q.bo = 0;
+	q.players = 0;
+	q.hostId = 0;
+
+	sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons(NET_SCAN_PORT);
+	to.sin_addr.s_addr = INADDR_BROADCAST;
+	sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+
+	// 再按每块网卡的子网广播地址各发一份（有些路由器会拦 255.255.255.255）
+	char ips[4][32] = { {0} };
+	int n = netLocalIPv4(ips, 4);
+	for (int i = 0; i < n; i++) {
+		unsigned a1 = 0, b1 = 0, c1 = 0;
+		if (sscanf_s(ips[i], "%u.%u.%u", &a1, &b1, &c1) != 3) continue;
+		char bcast[32];
+		sprintf_s(bcast, "%u.%u.%u.255", a1, b1, c1);
+		to.sin_addr.s_addr = inet_addr(bcast);
+		if (to.sin_addr.s_addr == INADDR_NONE) continue;
+		sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+	}
+
+	// 本机自己也可能开着房（同一台机器开两个窗口调试），单播问一下回环
+	to.sin_addr.s_addr = inet_addr("127.0.0.1");
+	sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 两个点分地址是不是同一 /24 网段（同一台机器上常有好几块网卡，得挑能通的那块）
+// ---------------------------------------------------------------------------
+static bool scanSameSubnet(const char* x, const char* y)
+{
+	unsigned a1 = 0, b1 = 0, c1 = 0, a2 = 0, b2 = 0, c2 = 0;
+	if (sscanf_s(x, "%u.%u.%u", &a1, &b1, &c1) != 3) return false;
+	if (sscanf_s(y, "%u.%u.%u", &a2, &b2, &c2) != 3) return false;
+	return (a1 == a2 && b1 == b2 && c1 == c2);
+}
+
+// ---------------------------------------------------------------------------
+// 找房的人：每帧收答复、记进列表（同一个 IP 只记一次，满了就不再加）
+// ---------------------------------------------------------------------------
+void netScanPump()
+{
+#ifndef NET_DISABLED
+	if (!gScanRunning || gScanSock == INVALID_SOCKET) return;
+
+	while (true) {
+		char buf[256];
+		sockaddr_in from;
+		int fromLen = (int)sizeof(from);
+		int n = recvfrom(gScanSock, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
+		if (n <= 0) break;
+		if (n < (int)sizeof(NetScanPkt)) continue;
+		NetScanPkt* p = (NetScanPkt*)buf;
+		if (p->magic != NET_SCAN_MAGIC || p->kind != NET_SCAN_ANSWER) continue;
+
+		// 先在「房主报上来的所有地址」里挑一个：优先和我同一 /24 段的，
+		// 都不在同一段就用第一个（单网卡 / 同机自测就是它）
+		char cand[24];
+		strncpy_s(cand, sizeof(cand), inet_ntoa(from.sin_addr), _TRUNCATE);
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			bool got = false;					// 是否已经有一个「兜底」候选
+			for (int k = 0; k < (int)p->addrCount && k < 4; k++) {
+				in_addr a;
+				a.s_addr = p->addrs[k];
+				const char* s = inet_ntoa(a);
+				if (s == NULL || s[0] == '\0') continue;
+
+				bool same = false;
+				for (int m = 0; m < mn; m++) {
+					if (scanSameSubnet(mine[m], s)) { same = true; break; }
+				}
+				if (same) {						// 同网段：直接用它，最可能连得通
+					strncpy_s(cand, sizeof(cand), s, _TRUNCATE);
+					got = false;
+					break;
+				}
+				if (!got) {						// 先记下第一个不同网段的当兜底
+					strncpy_s(cand, sizeof(cand), s, _TRUNCATE);
+					got = true;
+				}
+			}
+		}
+
+		// 去重：同一台机器有几块网卡就会回好几份，用 hostId 认出来是同一个房
+		bool sameSubnet = false;
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			for (int k = 0; k < mn; k++) {
+				if (scanSameSubnet(mine[k], cand)) { sameSubnet = true; break; }
+			}
+		}
+
+		int exist = -1;
+		for (int i = 0; i < gHitCount; i++) {
+			if (gHits[i].hostId == p->hostId) { exist = i; break; }
+			if (strcmp(gHits[i].ip, cand) == 0) { exist = i; break; }
+		}
+		if (exist >= 0) {
+			if (sameSubnet) {
+				strncpy_s(gHits[exist].ip, sizeof(gHits[exist].ip), cand, _TRUNCATE);
+				gHits[exist].hostId = p->hostId;
+			}
+			continue;
+		}
+		if (gHitCount >= 10) continue;
+
+		NetScanHit& h = gHits[gHitCount++];
+		strncpy_s(h.ip, sizeof(h.ip), cand, _TRUNCATE);
+		h.mode = p->mode;
+		h.bo = p->bo;
+		h.players = p->players;
+		h.hostId = p->hostId;
+	}
+
+	if ((double)GetTickCount64() > gScanDeadline) {
+		gScanRunning = false;
+		if (gScanSock != INVALID_SOCKET) { closesocket(gScanSock); gScanSock = INVALID_SOCKET; }
+		std::cout << "[联机] 扫描结束，找到 " << gHitCount << " 个房间" << std::endl;
+	}
+#endif
+}
+
+bool netScanRunning() { return gScanRunning; }
+int  netScanCount()   { return gHitCount; }
+const char* netScanIP(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].ip : ""; }
+int  netScanMode(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].mode : 0; }
+int  netScanBo(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].bo : 0; }
+int  netScanPlayers(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].players : 0; }
+
+// ---------------------------------------------------------------------------
+// 远程联机：向中继要一份「现在开着哪些房」的清单
+//
+// 为什么是同步的：这一步只在用户点「刷新房间」时跑一次，跑完就关连接，
+// 不像对局那样每帧都要收发。给它 0.8 秒的总预算，超时就当没找到，
+// 卡顿上限也就这么长；换来的是「不用为它维护一整套异步状态机」。
+// ---------------------------------------------------------------------------
+static char gRelayCode[20][8];
+static int  gRelayBo[20];
+static int  gRelayPlayers[20];
+static int  gRelayMode[20];
+static int  gRelayListCount = 0;
+
+static bool relayRecvAll(SOCKET s, char* buf, int need)
+{
+	int got = 0;
+	while (got < need) {
+		int n = recv(s, buf + got, need - got, 0);
+		if (n <= 0) return false;
+		got += n;
+	}
+	return true;
+}
+
+// 参数：addr —— const char*，"主机:端口"（省略端口按 NET_RELAY_PORT）
+//       timeoutSec —— float，整轮预算秒数
+// 返回：int，拿到几个房间（同时写进 gRelayCode 等，最多 20）
+int netRelayListRooms(const char* addr, float timeoutSec)
+{
+	gRelayListCount = 0;
+#ifndef NET_DISABLED
+	if (addr == NULL || addr[0] == '\0') return 0;
+
+	char host[192];
+	uint16_t port = NET_RELAY_PORT;
+	const char* colon = strrchr(addr, ':');
+	if (colon != NULL) {
+		size_t hl = (size_t)(colon - addr);
+		if (hl >= sizeof(host)) return 0;
+		memcpy(host, addr, hl);
+		host[hl] = '\0';
+		int p = atoi(colon + 1);
+		if (p > 0 && p < 65536) port = (uint16_t)p;
+	}
+	else {
+		strncpy_s(host, sizeof(host), addr, _TRUNCATE);
+	}
+
+	scanWsaUp();
+	addrinfo hints;
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	addrinfo* res = NULL;
+	if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
+
+	sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_addr = ((sockaddr_in*)res->ai_addr)->sin_addr;
+	sa.sin_port = htons(port);
+	freeaddrinfo(res);
+
+	SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s == INVALID_SOCKET) return 0;
+
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	bool ok = false;
+	if (connect(s, (sockaddr*)&sa, sizeof(sa)) == 0) {
+		ok = true;									// 本机/局域网：直接就通了
+	}
+	else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+		// 这里手写 fd_set 而不用 FD_ZERO/FD_SET 宏：那套宏在 winsock2.h 里靠 FAR 展开，
+		// 本工程 include 顺序（Angel.h 在前面）会让 FAR 变成未定义标识符，编译直接报错
+		fd_set wf;
+		memset(&wf, 0, sizeof(wf));
+		wf.fd_count = 1;
+		wf.fd_array[0] = s;
+		timeval tv;
+		tv.tv_sec = (long)timeoutSec;
+		tv.tv_usec = 0;
+		if (select(0, NULL, &wf, NULL, &tv) > 0) {
+			int err = 0;
+			int len = (int)sizeof(err);
+			getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len);
+			ok = (err == 0);
+		}
+	}
+	if (!ok) { closesocket(s); return 0; }
+
+	nb = 0;
+	ioctlsocket(s, FIONBIO, &nb);
+	DWORD tmo = (DWORD)(timeoutSec * 1000.0f);
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tmo, sizeof(tmo));
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tmo, sizeof(tmo));
+
+	// 发 [4 字节小端长度=1][类型 5 LIST]
+	char frame[5];
+	frame[0] = 1; frame[1] = 0; frame[2] = 0; frame[3] = 0;
+	frame[4] = 5;
+	if (send(s, frame, 5, 0) != 5) { closesocket(s); return 0; }
+
+	char head[4];
+	if (!relayRecvAll(s, head, 4)) { closesocket(s); return 0; }
+	int len = (int)(unsigned char)head[0] | ((int)(unsigned char)head[1] << 8)
+		| ((int)(unsigned char)head[2] << 16) | ((int)(unsigned char)head[3] << 24);
+	if (len < 1 || len > 512) { closesocket(s); return 0; }
+
+	char body[512];
+	if (!relayRecvAll(s, body, len)) { closesocket(s); return 0; }
+	closesocket(s);
+
+	if (body[0] != 21) return 0;					// S_LIST
+	int cnt = (unsigned char)body[1];
+	if (cnt > 20) cnt = 20;
+	for (int i = 0; i < cnt; i++) {
+		const char* p = body + 2 + i * 9;
+		if (p + 9 > body + len) break;
+		memcpy(gRelayCode[gRelayListCount], p, 6);
+		gRelayCode[gRelayListCount][6] = '\0';
+		gRelayBo[gRelayListCount] = (unsigned char)p[6];
+		gRelayPlayers[gRelayListCount] = (unsigned char)p[7];
+		gRelayMode[gRelayListCount] = (unsigned char)p[8];
+		gRelayListCount++;
+	}
+	std::cout << "[联机] 服务器上有 " << gRelayListCount << " 个房间" << std::endl;
+#endif
+	return gRelayListCount;
+}
+
+int  netRelayListCount() { return gRelayListCount; }
+const char* netRelayListCode(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayCode[i] : ""; }
+int  netRelayListBo(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayBo[i] : 0; }
+int  netRelayListPlayers(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayPlayers[i] : 0; }
+int  netRelayListMode(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayMode[i] : 0; }
+
+// ---------------------------------------------------------------------------
 // 建 / 关 会话
 // ---------------------------------------------------------------------------
 bool netBeginHost()
@@ -237,7 +706,9 @@ bool netBeginHost()
 	}
 	gNet = s;
 	gIsHost = true;
+	netHostAuthority = true;			// 局域网直连：本机也跑规则
 	gLocalSide = 0;
+	scanEarOpen();						// 顺手挂上「局域网发现」的耳朵，别人一扫就能看见我
 	std::cout << "[联机] 房间已开，等待对手加入（端口 " << (int)NET_PORT << "）" << std::endl;
 	printLocalIPs();
 	return true;
@@ -258,6 +729,7 @@ bool netBeginJoin(const char* ip)
 	}
 	gNet = s;
 	gIsHost = false;
+	netHostAuthority = true;			// 局域网直连锁步：两边各自跑同一份规则
 	gLocalSide = 1;
 	std::cout << "[联机] 正在连接 " << ip << ":" << (int)NET_PORT << " …" << std::endl;
 	return true;
@@ -268,6 +740,7 @@ bool netBeginJoin(const char* ip)
 
 void netShutdown()
 {
+	scanSocketsClose();				// 扫描/应答用的 socket 一并收掉
 	if (gInMatch) {
 		matchSetNetMode(false, 0);
 		gInMatch = false;
@@ -280,6 +753,7 @@ void netShutdown()
 	gServeQ.clear();
 	gSwingQ.clear();
 	gIsHost = false;
+	netHostAuthority = false;
 	gRematch = NR_NONE;
 	gRematchT = 0.0f;
 	gPeerGone = false;
@@ -306,6 +780,7 @@ bool netBeginServerHost(const char* serverAddr, int bo)
 	}
 	gNet = s;
 	gIsHost = true;
+	netHostAuthority = true;			// 中继主机：道具赛的流程由我推进
 	gLocalSide = 0;
 	gMySlot = 0;
 	gPlaySide[0] = 0;
@@ -335,6 +810,7 @@ bool netBeginServerJoin(const char* serverAddr, const char* roomCode)
 	}
 	gNet = s;
 	gIsHost = false;
+	netHostAuthority = false;			// 中继客机：道具赛只照抄主机快照
 	gLocalSide = 1;
 	gMySlot = -1;					// 等服务器 S_JOINED 告诉我们坐几号
 	gMyPlaySide = -1;
@@ -440,6 +916,8 @@ static void hostBroadcastRoom()
 	memset(&p, 0, sizeof(p));
 	p.bo = gBo;
 	p.phase = gPhase;
+	// 模式是房主建房时定的，全房统一：这里把本机当前模式顺带广播下去
+	p.itemMode = itemMode ? 1 : 0;
 	p.playing[0] = (uint8_t)(gPlaySide[0] < 0 ? 0 : gPlaySide[0]);
 	p.playing[1] = (uint8_t)(gPlaySide[1] < 0 ? 1 : gPlaySide[1]);
 
@@ -641,6 +1119,10 @@ void netPoll(float dt)
 	if (dt > 0.25f) dt = 0.25f;		// 掉帧/暂停的极端情况下别一下跳过去
 	gNet->update();
 
+	// 局域网发现：建房的一侧回「我这有房」，找房的一侧把答复收进列表
+	scanEarPump();
+	netScanPump();
+
 #ifndef NET_DISABLED
 	// ---- 多人房间：成员表、座位、谁上谁下 ----
 	{
@@ -655,6 +1137,8 @@ void netPoll(float dt)
 			while (t->pollRoom(rp)) {
 				gBo = (rp.bo == 1 || rp.bo == 3 || rp.bo == 5 || rp.bo == 7) ? rp.bo : gBo;
 				gPhase = rp.phase;
+				// 模式跟房主走：客机进来就把自己的模式对齐，菜单/对局/HUD 都读这个值
+				if (!gIsHost) itemMode = (rp.itemMode != 0);
 				gPlaySide[0] = (rp.playing[0] < NET_MAX_MEMBERS) ? rp.playing[0] : -1;
 				gPlaySide[1] = (rp.playing[1] < NET_MAX_MEMBERS) ? rp.playing[1] : -1;
 				gRoomCount = rp.count;
@@ -982,6 +1466,38 @@ static void sendSnapshot(float dt)
 
 	lookPack(lookLocal, p.look);		// 我的外观也一起发，客机拿去贴「对面」的脸
 
+	// ---- 道具赛：整条流程（猜球 → 选道具 → 效果到期）都由主机推进 ----
+	// 客机不跑 update，所以这里把「进行到哪一步、轮到谁、球拍多大」全打包发过去
+	p.coinPhase = (uint8_t)match.coinPhase;
+	p.coinServFirst = (uint8_t)match.coinServFirst;
+	p.coinClock = match.coinClock;
+	p.pickPhase = (uint8_t)match.pickPhase;
+	p.pickTurn = (uint8_t)match.pickTurn;
+	p.pickFirst = (uint8_t)match.pickFirst;
+	p.pickBroken = (int8_t)match.pickBroken;
+	p.pickZone = (int8_t)itemPickZone();
+	p.pickGot0 = (int8_t)match.pickGot[0];
+	p.pickGot1 = (int8_t)match.pickGot[1];
+	p.pickHalf0 = match.pickHalfOf[0] ? 1 : 0;
+	p.pickHalf1 = match.pickHalfOf[1] ? 1 : 0;
+	p.pickClock = match.pickClock;
+	p.itemHeld0 = (int8_t)playerState.itemHeld;
+	p.itemHeld1 = (int8_t)aiState.itemHeld;
+	p.itemHalf0 = playerState.itemHalf ? 1 : 0;
+	p.itemHalf1 = aiState.itemHalf ? 1 : 0;
+	p.paddleK0 = playerState.paddleScale;
+	p.paddleK1 = aiState.paddleScale;
+	p.powerK0 = playerState.powerMul;
+	p.powerK1 = aiState.powerMul;
+
+	// 道具效果的剩余回合：客机右边那块状态面板要显示「剩几回合」，倍率本身看不出来
+	p.bigTurns0 = (int8_t)playerState.bigTurns;
+	p.bigTurns1 = (int8_t)aiState.bigTurns;
+	p.shrinkTurns0 = (int8_t)playerState.shrinkTurns;
+	p.shrinkTurns1 = (int8_t)aiState.shrinkTurns;
+	p.powerTurns0 = (int8_t)playerState.powerTurns;
+	p.powerTurns1 = (int8_t)aiState.powerTurns;
+
 	// 音效事件：这一帧新发生的「击球 / 落台 / 得分」，让客机也能听见
 	uint8_t evt = 0;
 	if ((float)ball.lastHitter != gPrevHitter) {
@@ -996,6 +1512,15 @@ static void sendSnapshot(float dt)
 		evt |= 4;
 		gPrevScoreP = match.scorePlayer;
 		gPrevScoreAI = match.scoreAI;
+	}
+	// 有人放出道具：客机也响一声，别让对面「凭空」被缩小 / 被加速
+	{
+		static int gPrevItemSfx = 0;
+		int nowSfx = itemUseSfxCount();
+		if (nowSfx != gPrevItemSfx) {
+			evt |= 8;
+			gPrevItemSfx = nowSfx;
+		}
 	}
 	p.evt = evt;
 
@@ -1064,9 +1589,37 @@ static void applySnapshot(const NetSnapshotPkt& p)
 	adoptRemoteLook(p.look);
 	lookApplyBall(ball.lastHitter < 0 ? 0 : ball.lastHitter);
 
+	// ---- 道具赛：流程状态整块照抄主机的 ----
+	// 这里的值决定客机画哪一屏（猜球 / 选道具 / 正常对局），以及 HUD 上
+	// 「轮到你选」「已选走」「还剩几个回合」这些字，所以必须逐帧跟着主机走。
+	match.coinPhase = p.coinPhase;
+	match.coinServFirst = p.coinServFirst;
+	match.coinClock = p.coinClock;
+	match.pickPhase = p.pickPhase;
+	match.pickTurn = p.pickTurn;
+	match.pickFirst = p.pickFirst;
+	match.pickBroken = p.pickBroken;
+	match.pickZone = p.pickZone;
+	match.pickGot[0] = p.pickGot0;
+	match.pickGot[1] = p.pickGot1;
+	match.pickHalfOf[0] = (p.pickHalf0 != 0);
+	match.pickHalfOf[1] = (p.pickHalf1 != 0);
+	match.pickClock = p.pickClock;
+
+	// 球拍大小、力度倍率、手上道具：客机只显示，不参与判定
+	matchApplyNetItemState(p.itemHeld0, p.itemHeld1,
+		p.itemHalf0 != 0, p.itemHalf1 != 0,
+		p.paddleK0, p.paddleK1, p.powerK0, p.powerK1);
+
+	// 剩余回合一起抄过来，客机右边那块状态面板才显示得出「剩几分」
+	matchApplyNetItemTurns(p.bigTurns0, p.bigTurns1,
+		p.shrinkTurns0, p.shrinkTurns1,
+		p.powerTurns0, p.powerTurns1);
+
 	if (p.evt & 1) audioPlay("hit", 0.75f);
 	if (p.evt & 2) audioPlay("bounce", 0.5f);
 	if (p.evt & 4) audioPlay("round", 0.5f);
+	if (p.evt & 8) audioPlay("item", 0.72f);		// 对面放道具了，这边也听得见
 
 	gSnapCount++;
 	if (gSnapCount % 300 == 0) {
@@ -1147,6 +1700,11 @@ static void rematchBotStep(float dt)
 // ---------------------------------------------------------------------------
 void netStep(float dt)
 {
+	// 道具赛里「谁说了算」：
+//   服务器中继（TCP）——只有主机跑规则（猜球、选道具、效果到期），客机整条流程靠快照抄；
+//   局域网直连（UDP）——两边本来就锁步各跑一份，都算「跑规则」，靠同一随机序列保持一致。
+	netHostAuthority = !(dynamic_cast<NetTcp*>(gNet) != NULL && gNet->ready() && !gIsHost);
+
 	if (!gInMatch || !gNet->ready()) return;
 	if (gBot && gIsHost) botDriveHost(dt);
 	if (gRematchBot) rematchBotStep(dt);

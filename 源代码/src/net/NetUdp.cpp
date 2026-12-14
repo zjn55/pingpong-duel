@@ -5,6 +5,7 @@
 // 把对面发来的输入存进一张表里。所有玩法相关的东西都不在这里。
 // ===========================================================================
 #include "NetUdp.h"
+#include "../core/Globals.h"			// 握手时要读 itemMode / matchBestOf 发给对面
 
 #include <cstring>
 #include <cstdio>
@@ -132,11 +133,14 @@ void NetUdp::update()
 		double now = (double)GetTickCount64();
 		if (now - helloClock > 250.0) {
 			helloClock = now;
-			NetPktHeader h;
-			h.magic = NET_MAGIC;
-			h.type = NETPKT_HELLO;
-			h.side = (uint16_t)mySide;
-			sendToPeer(&h, sizeof(h));
+			NetHelloPkt hello;
+			memset(&hello, 0, sizeof(hello));
+			hello.h.magic = NET_MAGIC;
+			hello.h.type = NETPKT_HELLO;
+			hello.h.side = (uint16_t)mySide;
+			hello.itemMode = itemMode ? 1 : 0;
+			hello.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
+			sendToPeer(&hello, sizeof(hello));
 		}
 		return;
 	}
@@ -170,10 +174,14 @@ void NetUdp::recvAll()
 			havePeer = true;
 			status = 2;
 			{
-				NetPktHeader w;
-				w.magic = NET_MAGIC;
-				w.type = NETPKT_WELCOME;
-				w.side = 1;						// 客机是 1 号位
+				// 回一个 WELCOME，把自己这边的模式和赛制带过去（以房主为准）
+				NetHelloPkt w;
+				memset(&w, 0, sizeof(w));
+				w.h.magic = NET_MAGIC;
+				w.h.type = NETPKT_WELCOME;
+				w.h.side = 1;					// 客机是 1 号位
+				w.itemMode = itemMode ? 1 : 0;
+				w.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
 				sendToPeer(&w, sizeof(w));
 			}
 			break;
@@ -181,6 +189,12 @@ void NetUdp::recvAll()
 		case NETPKT_WELCOME:
 			if (isHost) break;
 			status = 2;							// 客机连上了
+			// 模式和赛制跟房主走，别自己菜单里那套覆盖掉对方的选择
+			if (n >= (int)sizeof(NetHelloPkt)) {
+				NetHelloPkt* w = (NetHelloPkt*)buf;
+				itemMode = (w->itemMode != 0);
+				if (w->bo == 1 || w->bo == 3 || w->bo == 5 || w->bo == 7) matchBestOf = w->bo;
+			}
 			break;
 
 		case NETPKT_INPUTS:

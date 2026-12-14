@@ -53,6 +53,7 @@ static int debugRally = -1;
 // 出图用：--netwait 停在联机页并直接开一个房间，检查「取消房间」按钮
 static bool netWaitPreview = false;
 static bool netCancelPreview = false;	// --netcancel：再模拟点一下「取消房间」，看是否回到未连接
+static bool scanPreview = false;		// --scan：直接进「扫描房间」结果页出图
 static bool helpPreview = false;		// --help：主菜单展开「?」操作说明，出图用
 
 void init()
@@ -304,6 +305,10 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// ---- 菜单里：菜单先吃按键（Esc 退出/返回、Enter 开局）----
 	if (gameState == GS_MENU) {
+		// Ctrl+V：把剪贴板粘进当前的地址 / 房间号输入框（手打一串 IP 太难受）
+		if ((mode & GLFW_MOD_CONTROL) && key == GLFW_KEY_V) {
+			if (menuPaste()) return;
+		}
 		if (menuKey(key)) return;
 		if (key == GLFW_KEY_F12) {
 			saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
@@ -439,6 +444,13 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			camera->radius = 7.0f;
 			camera->rotateAngle = 22.0f;
 			camera->upAngle = 17.0f;
+		}
+		else if (gameState == GS_PLAYING) {
+			// 比赛中按空格 = 释放手上的道具（道具赛）
+			const char* used = itemHeldName();
+			if (playerUseItem()) {
+				std::cout << "[道具] 释放：" << used << std::endl;
+			}
 		}
 		break;
 
@@ -667,10 +679,18 @@ int main(int argc, char** argv)
 	switchToExeDirectory();
 #endif
 
+	bool debugPick = false;			// --pick：自检时直接进「选道具」画面
+	bool debugCoin = false;			// --coin：自检时直接进「猜球定发球」画面
+	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
+
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--auto") autoMode = true;
 		if (a == "--auto-game") { autoMode = true; autoGame = true; }
+		if (a == "--pick") { autoMode = true; autoGame = true; debugPick = true; itemMode = true; }	// 自检：直接看选道具界面
+		if (a == "--coin") { autoMode = true; autoGame = true; debugCoin = true; itemMode = true; }	// 自检：直接看猜球界面
+		if (a == "--item-mode") { itemMode = true; }						// 自检：按道具模式跑整局
+		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); itemMode = true; }
 		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
 		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
 		if (a == "--shot" && i + 1 < argc) {
@@ -753,6 +773,18 @@ int main(int argc, char** argv)
 		// ---- 联机自检：--host 开房间 / --join IP 加入 ----
 		// 配合 --netbot（双方机器人对打）和 --netframes N（跑够 N 帧退出）做连通与同步验证
 		if (a == "--host") { netAutoArgs = 1; autoMode = false; menuPage = MP_NET; }
+		// 出图用：直接进「扫描房间」的结果页（配合另一个已建房的进程看列表）
+		if (a == "--scan") { autoMode = true; menuPage = MP_NET; scanPreview = true; }
+		// 出图用：只切到联机中心的某个 tab（0 局域网 / 1 远程），不发起任何连接
+		if (a == "--nettab" && i + 1 < argc) { autoMode = true; menuPage = MP_NET; menuNetTab(atoi(argv[i + 1])); i++; }
+		// 出图用：连中继取一次房间列表，停在远程 tab 上截图
+		if (a == "--relaylist" && i + 1 < argc) {
+			autoMode = true;
+			menuPage = MP_NET;
+			menuNetTab(1);
+			netRelayListRooms(argv[i + 1], 1.0f);
+			i++;
+		}
 		if (a == "--join" && i + 1 < argc) { netAutoArgs = 2; netJoinIP = argv[i + 1]; autoMode = false; menuPage = MP_NET; }
 		// 服务器联机（中继 + 房间号）自检：--srvhost 地址 / --srvjoin 地址 房间号
 		// 配合 --netbot --netframes N 可以两个进程隔着中继打完整局，验证异地这条路
@@ -760,7 +792,8 @@ int main(int argc, char** argv)
 			netAutoArgs = 3;
 			netSrvAddr = argv[i + 1];
 			autoMode = false;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;			// 输入已经搬到联机中心的「远程」tab
+			menuNetTab(1);
 			i++;
 		}
 		if (a == "--srvjoin" && i + 2 < argc) {
@@ -768,7 +801,8 @@ int main(int argc, char** argv)
 			netSrvAddr = argv[i + 1];
 			netSrvCode = argv[i + 2];
 			autoMode = false;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;
+			menuNetTab(1);
 			i += 2;
 		}
 		// 出图用：连中继、停在「房间大厅」截一张（配 --frames 240 让它握手完再拍）
@@ -776,7 +810,8 @@ int main(int argc, char** argv)
 			netAutoArgs = 3;
 			netSrvAddr = argv[i + 1];
 			autoMode = true;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;
+			menuNetTab(1);
 			i++;
 		}
 		if (a == "--netbot") { netAutoBot = true; }
@@ -894,6 +929,17 @@ int main(int argc, char** argv)
 		matchStart();
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 400;
 	}
+	if (debugPick) {
+		matchDebugPick();					// 自检：直接摆在「选道具」画面上
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
+	}
+	if (debugCoin) {
+		matchDebugCoin();					// 自检：直接摆在「猜球定发球」画面上
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
+	}
+	if (debugItem >= 0) {
+		matchDebugGiveItem(debugItem);		// 自检：立刻用掉一个道具，看拍子大小变化
+	}
 
 	lastFrameTime = glfwGetTime();
 
@@ -952,6 +998,8 @@ int main(int argc, char** argv)
 
 		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
 		if (autoGame && gameState == GS_PLAYING) {
+			// 自检：手上有道具就立刻放掉，用来验证「效果管 2 个得分回合」
+			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) { playerServe(1); autoServeDelay = 0.6f; }
@@ -1023,6 +1071,12 @@ int main(int argc, char** argv)
 			netShutdown();
 			netCancelPreview = false;
 			std::cout << "[自检] 已模拟点「取消房间」，状态码=" << netStatusCode() << std::endl;
+		}
+
+		// 出图用：--scan 第 1 帧就开一轮扫描并切到结果页
+		if (scanPreview && frameCount == 5) {
+			menuScanPreview();
+			std::cout << "[自检] 已切到「扫描房间」结果页" << std::endl;
 		}
 
 		// 出图用：--rm N 时每帧都重新按一下（否则「被拒绝」那种 3 秒就自动消失了，截不到）

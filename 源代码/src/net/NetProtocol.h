@@ -166,6 +166,40 @@ struct NetSnapshotPkt
 	// 观战者靠这两个字节知道该给谁贴谁的脸、谁的名字。
 	uint8_t  playing[2];	// playing[0] = 近端座位号, playing[1] = 远端座位号
 	uint8_t  pad2[2];		// 对齐，别让 sizeof 变奇数
+
+	// ---- 道具赛（联机）：主机跑规则，客机照抄着画 ----
+	// 猜球、选道具、道具效果全都由主机算，客机只负责显示和自己的按键
+	uint8_t  coinPhase;		// 0 没有 / 1 猜球 / 2 展示结果
+	uint8_t  coinServFirst;	// 猜球结果：谁先发球（0 / 1）
+	float    coinClock;		// 猜球倒计时
+	uint8_t  pickPhase;		// 0 / 1 等发球 / 2 展示
+	uint8_t  pickTurn;		// 轮到哪一侧
+	uint8_t  pickFirst;		// 谁先选
+	int8_t   pickBroken;	// 已经碎掉的那一格（-1 无）
+	int8_t   pickZone;		// 这一球穿到哪格
+	int8_t   pickGot0;		// 0 侧选到的道具
+	int8_t   pickGot1;
+	uint8_t  pickHalf0;		// 0 侧这次是否减半
+	uint8_t  pickHalf1;
+	float    pickClock;		// 选道具倒计时
+	int8_t   itemHeld0;		// 0 侧手上还没用的道具
+	int8_t   itemHeld1;
+	uint8_t  itemHalf0;
+	uint8_t  itemHalf1;
+	float    paddleK0;		// 0 侧球拍倍率（1.0 / 1.5 / 0.5）
+	float    paddleK1;
+	float    powerK0;		// 0 侧击球力度倍率
+	float    powerK1;
+
+	// 道具效果还剩几个得分回合（客机右侧那块「我方 / 对方」状态要从这儿读，
+	// 光有倍率看不出来还剩几分）
+	int8_t   bigTurns0;
+	int8_t   bigTurns1;
+	int8_t   shrinkTurns0;
+	int8_t   shrinkTurns1;
+	int8_t   powerTurns0;
+	int8_t   powerTurns1;
+	uint8_t  effPad[2];		// 对齐
 };
 
 // ---------------------------------------------------------------------------
@@ -204,9 +238,22 @@ struct NetRoomPkt
 	uint8_t  count;			// 房间里一共几个人
 	uint8_t  bo;			// 几局几胜：1 = 一局定胜负 / 2 = 三局两胜 / 3 = 五局三胜
 	uint8_t  phase;			// NetRoomPhase
-	uint8_t  pad;
+	uint8_t  itemMode;		// 房主建房时选的模式：0 = 经典 / 1 = 道具赛（全房跟着房主）
 	uint8_t  playing[2];	// 场上两个座位号（和快照里的含义一致）
 	NetMemberInfo m[NET_MAX_MEMBERS];
+};
+
+// ---------------------------------------------------------------------------
+// 局域网直连（UDP）的握手包：HELLO 和 WELCOME 共用这一份小结构
+// 目的：把「建房时选的模式」和「整场打几局」捎过去。
+// 之前这两个值只有各自菜单知道，两边设置不一样就会一边道具一边经典。
+// ---------------------------------------------------------------------------
+struct NetHelloPkt
+{
+	NetPktHeader h;			// magic / type（HELLO 或 WELCOME）/ side
+	uint8_t itemMode;		// 0 = 经典 / 1 = 道具赛（以房主为准）
+	uint8_t bo;				// 整场打几局：1 / 3 / 5 / 7
+	uint8_t pad[2];			// 对齐
 };
 
 // ---------------------------------------------------------------------------
