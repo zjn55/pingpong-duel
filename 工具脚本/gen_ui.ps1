@@ -79,6 +79,10 @@ New-UiText "道具模式" "m_mode_item.png" 40
 New-UiText "AI 强度" "m_lv_label.png" 30
 New-UiText "赛制" "m_bo_label.png" 30
 New-UiText "模式" "m_srv_mode.png" 30
+New-UiText "扫描房间" "m_scan.png" 34
+New-UiText "正在扫描…" "m_scanning.png" 26
+New-UiText "没找到房间" "m_scan_none.png" 26
+New-UiText "重新扫描" "m_rescan.png" 30
 New-UiText "选择 AI 强度" "m_choose.png" 52
 New-UiText "入门" "m_lv0.png" 44
 New-UiText "简单" "m_lv1.png" 44

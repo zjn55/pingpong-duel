@@ -111,6 +111,10 @@ static float srvCursorT = 0.0f;			// 光标闪烁计时
 static int  srvBo = 3;
 static Rect srvBoBtn;					// 建房前：点一下换赛制
 static Rect srvModeBtn;					// 建房前：点一下换「经典 / 道具」（联机也有两种模式）
+static Rect netModeBtn;					// 局域网页：同样的模式切换按钮
+static Rect netScanBtn;					// 局域网页：「扫描房间」按钮
+static Rect scanBtn[10];				// 扫描结果：最多 10 个房间，两列五行
+static bool netScanView = false;		// 是否正把「扫描结果」铺在页面上
 static Rect srvLeaveBtn;				// 大厅右上角：离开房间 / 解散房间
 static Rect srvStartBtn;				// 大厅底部：房主「开始比赛」
 static float srvLobbyT = 0.0f;			// 大厅动画计时（信号格呼吸、等待点点点）
@@ -270,6 +274,32 @@ static void layout()
 		netBtn[2].y = by + 90.0f;
 		netBtn[2].w = pw - 80.0f;
 		netBtn[2].h = 50.0f;
+
+		// 局域网页也有模式（经典 / 道具）：建房的一方点它切，进房后跟房主一致
+		// 放在「对方 IP」那一行的右半边，和左边的标签各占一头，互不压字
+		netModeBtn.w = 176.0f;
+		netModeBtn.h = 30.0f;
+		netModeBtn.x = netBtn[2].x + netBtn[2].w - netModeBtn.w;
+		netModeBtn.y = by + 52.0f;
+
+		// 「扫描房间」：在「服务器联机」上方占一行
+		netScanBtn.w = 200.0f;
+		netScanBtn.h = 34.0f;
+		netScanBtn.x = cx - netScanBtn.w * 0.5f;
+		netScanBtn.y = netSrvBtn.y - 46.0f;
+
+		// 扫描结果列表：两列 × 五行（最多 10 个），铺在 IP 框下面那块地方
+		{
+			float rowH = 26.0f, rowGap = 5.0f, colGap = 10.0f;
+			float colW = (pw - 80.0f - colGap) * 0.5f;
+			for (int i = 0; i < 10; i++) {
+				int col = i / 5, row = i % 5;
+				scanBtn[i].x = netBtn[2].x + col * (colW + colGap);
+				scanBtn[i].y = netBtn[2].y + netBtn[2].h + 14.0f + row * (rowH + rowGap);
+				scanBtn[i].w = colW;
+				scanBtn[i].h = rowH;
+			}
+		}
 
 		// 跨网/异地走服务器中继：单独一个窄条按钮，放在返回上面
 		netSrvBtn.x = cx - 150.0f;
@@ -688,6 +718,17 @@ void menuStartMatch()
 void menuShowHelp()
 {
 	helpOpen = true;
+}
+
+// ---------------------------------------------------------------------------
+// 自检入口（--scan 用）：等价于点一下「扫描房间」——开一轮扫描并切到结果页
+// ---------------------------------------------------------------------------
+void menuScanPreview()
+{
+	// 自检时窗口关着垂直同步，帧数跑得飞快，2 秒的扫描等不到结束就截图了，
+	// 所以这条专用入口只扫 0.6 秒；真实点击「扫描房间」还是 2 秒。
+	netScanStart(0.6f);
+	netScanView = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,6 +1217,37 @@ void menuDraw()
 			float ew = hudWidth("m_net_esc", eh);
 			drawHudImage("m_net_esc", (W - ew) * 0.5f, H * 0.5f + h * 0.5f + 14.0f, eh);
 		}
+		else if (netScanView) {
+			// ---- 扫描结果页：把同网段开着的房列出来，点一行就直接进 ----
+			drawTitle("m_net_title", NULL);
+			// 「重新扫描」借用底部那条原本给「服务器联机」的位置，别压在列表上
+			drawButton(netSrvBtn, netScanRunning() ? "m_scanning" : "m_rescan", 20.0f, false);
+
+			int cnt = netScanCount();
+			if (cnt > 10) cnt = 10;
+			if (!netScanRunning() && cnt == 0) {
+				hudSetAdditive(true);
+				float nh = 24.0f;
+				float nw = hudWidth("m_scan_none", nh);
+				drawHudImage("m_scan_none", (W - nw) * 0.5f, netBtn[2].y + 40.0f, nh);
+			}
+
+			for (int i = 0; i < cnt; i++) {
+				Rect& r = scanBtn[i];
+				hudSetAdditive(false);
+				hudDrawRect(r.x, r.y, r.w, r.h, 0.10f, 0.14f, 0.18f, 0.85f);
+				hudSetAdditive(true);
+
+				// 左边 IP、右边模式小标：一行就能判断该进哪个房
+				drawGlyphText(netScanIP(i), r.x + 10.0f, r.y + 4.0f, 17.0f);
+				const char* mt = netScanMode(i) ? "m_mode_item" : "m_mode_classic";
+				float mh = 13.0f;
+				float mw = hudWidth(mt, mh);
+				drawHudImage(mt, r.x + r.w - mw - 8.0f, r.y + 7.0f, mh);
+			}
+
+			drawButton(netBtn[3], "m_back", 24.0f, false);
+		}
 		else {
 		// ---- 联机页：建立房间 / 加入房间 / IP 输入框 / 状态 ----
 		drawTitle("m_net_title", NULL);
@@ -1184,6 +1256,12 @@ void menuDraw()
 		bool netWaiting = (netStatusCode() == 1);
 		drawButton(netBtn[0], netWaiting ? "m_cancel" : "m_host", 26.0f, false);
 		drawButton(netBtn[1], "m_join", 26.0f, false);
+
+		// 模式：经典 / 道具（和远程联机页一致，建房的一方定，进房后跟房主）
+		drawButton(netModeBtn, itemMode ? "m_mode_item" : "m_mode_classic", 18.0f, false);
+
+		// 扫描房间：一键找同网段开着的房，省得手抄 IP
+		drawButton(netScanBtn, netScanRunning() ? "m_scanning" : "m_scan", 22.0f, false);
 
 		// IP 输入框
 		float labH = 24.0f;
@@ -1647,6 +1725,39 @@ bool menuClick(double x, double y)
 		return true;			// 设置页里点哪儿都算菜单自己处理
 	}
 	else if (menuPage == MP_NET) {
+		// ---- 扫描结果页：点一行直接进房，点「返回」回联机页 ----
+		if (netScanView) {
+			if (netSrvBtn.has(x, y)) {			// 重新扫一轮
+				netScanStart(2.0f);
+				return true;
+			}
+			int cnt = netScanCount();
+			if (cnt > 10) cnt = 10;
+			for (int i = 0; i < cnt; i++) {
+				if (scanBtn[i].has(x, y)) {
+					strncpy_s(netIP, sizeof(netIP), netScanIP(i), _TRUNCATE);
+					netIPFresh = false;
+					netIPBad = false;
+					netIPFocus = false;
+					netScanView = false;
+					netBeginJoin(netIP);
+					return true;
+				}
+			}
+			if (netBtn[3].has(x, y)) { netScanView = false; return true; }
+			return true;
+		}
+		if (netScanBtn.has(x, y)) {				// 扫描房间：开一轮广播，切到结果页
+			netScanStart(2.0f);
+			netScanView = true;
+			audioPlay("bounce", 0.45f);
+			return true;
+		}
+		if (netModeBtn.has(x, y)) {				// 模式：经典 ⇄ 道具（建房前定）
+			itemMode = !itemMode;
+			audioPlay("bounce", 0.45f);
+			return true;
+		}
 		if (netBtn[0].has(x, y)) {				// 建立房间 / 取消房间（同一个按钮）
 			netIPFocus = false;
 			if (netStatusCode() == 1) {

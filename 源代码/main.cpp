@@ -53,6 +53,7 @@ static int debugRally = -1;
 // 出图用：--netwait 停在联机页并直接开一个房间，检查「取消房间」按钮
 static bool netWaitPreview = false;
 static bool netCancelPreview = false;	// --netcancel：再模拟点一下「取消房间」，看是否回到未连接
+static bool scanPreview = false;		// --scan：直接进「扫描房间」结果页出图
 static bool helpPreview = false;		// --help：主菜单展开「?」操作说明，出图用
 
 void init()
@@ -772,6 +773,8 @@ int main(int argc, char** argv)
 		// ---- 联机自检：--host 开房间 / --join IP 加入 ----
 		// 配合 --netbot（双方机器人对打）和 --netframes N（跑够 N 帧退出）做连通与同步验证
 		if (a == "--host") { netAutoArgs = 1; autoMode = false; menuPage = MP_NET; }
+		// 出图用：直接进「扫描房间」的结果页（配合另一个已建房的进程看列表）
+		if (a == "--scan") { autoMode = true; menuPage = MP_NET; scanPreview = true; }
 		if (a == "--join" && i + 1 < argc) { netAutoArgs = 2; netJoinIP = argv[i + 1]; autoMode = false; menuPage = MP_NET; }
 		// 服务器联机（中继 + 房间号）自检：--srvhost 地址 / --srvjoin 地址 房间号
 		// 配合 --netbot --netframes N 可以两个进程隔着中继打完整局，验证异地这条路
@@ -1055,6 +1058,12 @@ int main(int argc, char** argv)
 			netShutdown();
 			netCancelPreview = false;
 			std::cout << "[自检] 已模拟点「取消房间」，状态码=" << netStatusCode() << std::endl;
+		}
+
+		// 出图用：--scan 第 1 帧就开一轮扫描并切到结果页
+		if (scanPreview && frameCount == 5) {
+			menuScanPreview();
+			std::cout << "[自检] 已切到「扫描房间」结果页" << std::endl;
 		}
 
 		// 出图用：--rm N 时每帧都重新按一下（否则「被拒绝」那种 3 秒就自动消失了，截不到）

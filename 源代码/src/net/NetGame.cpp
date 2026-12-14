@@ -223,6 +223,292 @@ static void printLocalIPs()
 }
 
 // ---------------------------------------------------------------------------
+// 局域网自动发现（UDP 广播）
+//
+// 问题：局域网直连要对方手抄 IP，抄错一个数字就连不上。
+// 做法：建房的人在 45680 上挂一只「耳朵」听广播；找房的人广播一句「这网段里谁开着房」，
+//       收到耳朵回话就把 IP 记下来，最多记 10 个，点一下直接连。
+//
+// 为什么另开一个端口：45678 是真正打球的通道，被 NetUdp 独占着；
+// 发现包只在建房/找房时用，用一个独立端口就不会和比赛流量互相干扰。
+// ---------------------------------------------------------------------------
+#define NET_SCAN_PORT   45680
+#define NET_SCAN_MAGIC  0x50444651u		// "PDFQ"
+#define NET_SCAN_ASK    1				// 找房的人 → 广播
+#define NET_SCAN_ANSWER 2				// 建房的人 → 回话
+
+struct NetScanHit
+{
+	char ip[24];		// 房主地址
+	int  mode;			// 0 经典 / 1 道具
+	int  bo;			// 几局几胜：1 / 3 / 5 / 7
+	int  players;		// 房里现在几个人
+	uint32_t hostId;	// 房主的随机标识（同一台机器的多个网卡只算一个房）
+};
+
+static SOCKET gScanSock = INVALID_SOCKET;		// 找房的人：广播 + 收答复
+static SOCKET gScanEar = INVALID_SOCKET;		// 建房的人：听广播 + 回话
+static bool   gScanRunning = false;
+static double gScanDeadline = 0.0;				// 这一轮扫到什么时候
+static NetScanHit gHits[10];					// 最多显示 10 个
+static int    gHitCount = 0;
+static uint32_t gScanMyId = 0;					// 建房时摇一个，用来让别人认出「同一个房」
+
+// 扫描用的包：很小，就是一个头 + 两个字段
+#pragma pack(push, 1)
+struct NetScanPkt
+{
+	uint32_t magic;
+	uint8_t  kind;			// NET_SCAN_ASK / NET_SCAN_ANSWER
+	uint8_t  mode;			// 应答时才有意义：0 经典 / 1 道具
+	uint8_t  bo;			// 应答时才有意义：1 / 3 / 5 / 7
+	uint8_t  players;		// 应答时才有意义：房里几个人
+	uint32_t hostId;		// 房主的随机标识：一台机器有多个网卡时，靠它认出「同一个房」
+};
+#pragma pack(pop)
+
+// ---------------------------------------------------------------------------
+// 扫描前先把 Winsock 拉起来
+// 为什么单独来一手：NetUdp / NetTcp 都是在自己 start 里做 WSAStartup 的，
+// 而「只扫描、没建房、没连人」这一路根本不会走到它们，socket() 会直接失败。
+// ---------------------------------------------------------------------------
+static void scanWsaUp()
+{
+#ifndef NET_DISABLED
+	static bool ready = false;
+	if (ready) return;
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) ready = true;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 关掉扫描用的两只 socket（扫描结束、切页、关机都走这里）
+// ---------------------------------------------------------------------------
+static void scanSocketsClose()
+{
+#ifndef NET_DISABLED
+	if (gScanSock != INVALID_SOCKET) { closesocket(gScanSock); gScanSock = INVALID_SOCKET; }
+	if (gScanEar != INVALID_SOCKET) { closesocket(gScanEar); gScanEar = INVALID_SOCKET; }
+#endif
+	gScanRunning = false;
+}
+
+// ---------------------------------------------------------------------------
+// 建房的人：挂一只耳朵听「谁在找房」
+// ---------------------------------------------------------------------------
+static void scanEarOpen()
+{
+#ifndef NET_DISABLED
+	if (gScanEar != INVALID_SOCKET) return;
+	scanWsaUp();
+	// 摇一个房号标识：别人靠它分辨「这台机器的几块网卡其实是同一个房」
+	if (gScanMyId == 0) gScanMyId = (uint32_t)rand() * 2654435761u + (uint32_t)GetTickCount64();
+	SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (s == INVALID_SOCKET) return;
+
+	sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = INADDR_ANY;
+	a.sin_port = htons(NET_SCAN_PORT);
+	if (bind(s, (sockaddr*)&a, sizeof(a)) != 0) {
+		closesocket(s);			// 端口被别的程序占了（比如另一个窗口也建了房）就算了
+		return;
+	}
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	gScanEar = s;
+	std::cout << "[联机] 已开启局域网发现（UDP " << NET_SCAN_PORT << "），同网段的人点「扫描房间」就能看见你" << std::endl;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 建房的人：把收到的广播挨个回一句「我这有房」
+// ---------------------------------------------------------------------------
+static void scanEarPump()
+{
+#ifndef NET_DISABLED
+	if (gScanEar == INVALID_SOCKET) return;
+	while (true) {
+		char buf[128];
+		sockaddr_in from;
+		int fromLen = (int)sizeof(from);
+		int n = recvfrom(gScanEar, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
+		if (n <= 0) return;
+		if (n < (int)sizeof(NetScanPkt)) continue;
+		NetScanPkt* p = (NetScanPkt*)buf;
+		if (p->magic != NET_SCAN_MAGIC || p->kind != NET_SCAN_ASK) continue;
+
+		// 同一个广播会被重复收到几次，日志按秒限流，别刷屏
+		static DWORD lastLog = 0;
+		DWORD nowMs = (DWORD)GetTickCount64();
+		if (nowMs - lastLog > 1000) {
+			lastLog = nowMs;
+			std::cout << "[联机] 有人在扫描，回话：" << inet_ntoa(from.sin_addr) << std::endl;
+		}
+
+		NetScanPkt r;
+		r.magic = NET_SCAN_MAGIC;
+		r.kind = NET_SCAN_ANSWER;
+		r.mode = itemMode ? 1 : 0;
+		r.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
+		r.players = (uint8_t)(gRoomCount > 0 ? gRoomCount : 1);
+		r.hostId = gScanMyId;
+		sendto(gScanEar, (const char*)&r, sizeof(r), 0, (sockaddr*)&from, fromLen);
+	}
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 找房的人：开一轮扫描（2 秒），同时把这一轮之前的结果清掉
+// 参数：seconds —— float，扫多久；默认 2 秒足够局域网来回
+// ---------------------------------------------------------------------------
+void netScanStart(float seconds)
+{
+#ifndef NET_DISABLED
+	scanSocketsClose();
+	gHitCount = 0;
+
+	scanWsaUp();
+	SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (s == INVALID_SOCKET) {
+		std::cout << "[联机] 扫描开不起来（socket 创建失败）" << std::endl;
+		return;
+	}
+	BOOL bc = TRUE;
+	setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char*)&bc, sizeof(bc));
+
+	sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = INADDR_ANY;
+	a.sin_port = 0;						// 随便找个本地端口收答复
+	if (bind(s, (sockaddr*)&a, sizeof(a)) != 0) { closesocket(s); return; }
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	gScanSock = s;
+
+	gScanRunning = true;
+	gScanDeadline = (double)GetTickCount64() + (double)(seconds * 1000.0f);
+
+	// 广播：先把「谁能看见」这条退路走通（255.255.255.255）
+	NetScanPkt q;
+	q.magic = NET_SCAN_MAGIC;
+	q.kind = NET_SCAN_ASK;
+	q.mode = 0;
+	q.bo = 0;
+	q.players = 0;
+	q.hostId = 0;
+
+	sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons(NET_SCAN_PORT);
+	to.sin_addr.s_addr = INADDR_BROADCAST;
+	sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+
+	// 再按每块网卡的子网广播地址各发一份（有些路由器会拦 255.255.255.255）
+	char ips[4][32] = { {0} };
+	int n = netLocalIPv4(ips, 4);
+	for (int i = 0; i < n; i++) {
+		unsigned a1 = 0, b1 = 0, c1 = 0;
+		if (sscanf_s(ips[i], "%u.%u.%u", &a1, &b1, &c1) != 3) continue;
+		char bcast[32];
+		sprintf_s(bcast, "%u.%u.%u.255", a1, b1, c1);
+		to.sin_addr.s_addr = inet_addr(bcast);
+		if (to.sin_addr.s_addr == INADDR_NONE) continue;
+		sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+	}
+
+	// 本机自己也可能开着房（同一台机器开两个窗口调试），单播问一下回环
+	to.sin_addr.s_addr = inet_addr("127.0.0.1");
+	sendto(s, (const char*)&q, sizeof(q), 0, (sockaddr*)&to, sizeof(to));
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// 两个点分地址是不是同一 /24 网段（同一台机器上常有好几块网卡，得挑能通的那块）
+// ---------------------------------------------------------------------------
+static bool scanSameSubnet(const char* x, const char* y)
+{
+	unsigned a1 = 0, b1 = 0, c1 = 0, a2 = 0, b2 = 0, c2 = 0;
+	if (sscanf_s(x, "%u.%u.%u", &a1, &b1, &c1) != 3) return false;
+	if (sscanf_s(y, "%u.%u.%u", &a2, &b2, &c2) != 3) return false;
+	return (a1 == a2 && b1 == b2 && c1 == c2);
+}
+
+// ---------------------------------------------------------------------------
+// 找房的人：每帧收答复、记进列表（同一个 IP 只记一次，满了就不再加）
+// ---------------------------------------------------------------------------
+void netScanPump()
+{
+#ifndef NET_DISABLED
+	if (!gScanRunning || gScanSock == INVALID_SOCKET) return;
+
+	while (true) {
+		char buf[128];
+		sockaddr_in from;
+		int fromLen = (int)sizeof(from);
+		int n = recvfrom(gScanSock, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
+		if (n <= 0) break;
+		if (n < (int)sizeof(NetScanPkt)) continue;
+		NetScanPkt* p = (NetScanPkt*)buf;
+		if (p->magic != NET_SCAN_MAGIC || p->kind != NET_SCAN_ANSWER) continue;
+
+		const char* ip = inet_ntoa(from.sin_addr);
+		if (ip == NULL || ip[0] == '\0') continue;
+
+		// 去重：同一台机器有几块网卡（有线 + 虚拟网卡 + 回环）就会回好几份，
+		// 用 hostId 认出来是同一个房，只留一条；若来的这条和我在同一 /24 段，
+		// 就把原来那条换成它（同网段的地址最可能连得通）
+		bool sameSubnet = false;
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			for (int k = 0; k < mn; k++) {
+				if (scanSameSubnet(mine[k], ip)) { sameSubnet = true; break; }
+			}
+		}
+
+		int exist = -1;
+		for (int i = 0; i < gHitCount; i++) {
+			if (gHits[i].hostId == p->hostId) { exist = i; break; }
+			if (strcmp(gHits[i].ip, ip) == 0) { exist = i; break; }
+		}
+		if (exist >= 0) {
+			if (sameSubnet) {
+				strncpy_s(gHits[exist].ip, sizeof(gHits[exist].ip), ip, _TRUNCATE);
+				gHits[exist].hostId = p->hostId;
+			}
+			continue;
+		}
+		if (gHitCount >= 10) continue;
+
+		NetScanHit& h = gHits[gHitCount++];
+		strncpy_s(h.ip, sizeof(h.ip), ip, _TRUNCATE);
+		h.mode = p->mode;
+		h.bo = p->bo;
+		h.players = p->players;
+		h.hostId = p->hostId;
+	}
+
+	if ((double)GetTickCount64() > gScanDeadline) {
+		gScanRunning = false;
+		if (gScanSock != INVALID_SOCKET) { closesocket(gScanSock); gScanSock = INVALID_SOCKET; }
+		std::cout << "[联机] 扫描结束，找到 " << gHitCount << " 个房间" << std::endl;
+	}
+#endif
+}
+
+bool netScanRunning() { return gScanRunning; }
+int  netScanCount()   { return gHitCount; }
+const char* netScanIP(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].ip : ""; }
+int  netScanMode(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].mode : 0; }
+int  netScanBo(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].bo : 0; }
+int  netScanPlayers(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].players : 0; }
+
+// ---------------------------------------------------------------------------
 // 建 / 关 会话
 // ---------------------------------------------------------------------------
 bool netBeginHost()
@@ -239,6 +525,7 @@ bool netBeginHost()
 	gIsHost = true;
 	netHostAuthority = true;			// 局域网直连：本机也跑规则
 	gLocalSide = 0;
+	scanEarOpen();						// 顺手挂上「局域网发现」的耳朵，别人一扫就能看见我
 	std::cout << "[联机] 房间已开，等待对手加入（端口 " << (int)NET_PORT << "）" << std::endl;
 	printLocalIPs();
 	return true;
@@ -270,6 +557,7 @@ bool netBeginJoin(const char* ip)
 
 void netShutdown()
 {
+	scanSocketsClose();				// 扫描/应答用的 socket 一并收掉
 	if (gInMatch) {
 		matchSetNetMode(false, 0);
 		gInMatch = false;
@@ -647,6 +935,10 @@ void netPoll(float dt)
 	if (dt < 0.0f) dt = 0.0f;
 	if (dt > 0.25f) dt = 0.25f;		// 掉帧/暂停的极端情况下别一下跳过去
 	gNet->update();
+
+	// 局域网发现：建房的一侧回「我这有房」，找房的一侧把答复收进列表
+	scanEarPump();
+	netScanPump();
 
 #ifndef NET_DISABLED
 	// ---- 多人房间：成员表、座位、谁上谁下 ----
