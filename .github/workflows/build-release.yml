@@ -1,0 +1,116 @@
+# ===========================================================================
+# 推 tag（v*）时自动在 Windows 上编译，并把「解压即玩」的 zip 挂到 Release 页面
+#
+# 为什么需要它：仓库里只放代码，build/ 是 .gitignore 的，别人从 Code 那里下载
+# 拿到的是源码，没有 exe 自然双击不运行。这个流水线负责把 exe + 资源 + 中继
+# 服务器打成 zip 发布出去，别人点 Release 下载就能玩。
+#
+# 发版流程：git tag v1.0.1 && git push origin v1.0.1
+# ===========================================================================
+name: 编译并发布
+
+on:
+  push:
+    tags:
+      - "v*"
+  # 也可以在 GitHub 网页 Actions 里手动点运行，填一个已存在的 tag
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的版本标签，例如 v1.0.1（必须已存在）"
+        required: true
+
+permissions:
+  contents: write      # 创建 Release、上传附件需要
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      # vcpkg 装一次 glad/glfw3/glm 要几分钟，缓存下来以后每次都直接复用
+      - name: 缓存 vcpkg 依赖
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-x64-windows-glad-glfw3-glm-v1
+
+      - name: 准备 vcpkg 与依赖
+        shell: pwsh
+        run: |
+          chcp 65001 | Out-Null
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not (Test-Path "$root\vcpkg.exe")) { & "$root\bootstrap-vcpkg.bat" }
+          $env:VCPKG_ROOT = $root
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & "$root\vcpkg.exe" install glad:x64-windows glfw3:x64-windows glm:x64-windows --clean-after-build
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg 安装依赖失败" }
+
+      # 源码目录叫「源代码」，中文路径不能直接当命令行参数传给 cmake，
+      # 所以先 Set-Location 进去再用 -S .，路径全程不经过命令行编码
+      - name: 配置 CMake
+        shell: pwsh
+        run: |
+          chcp 65001 | Out-Null
+          Push-Location 源代码
+          cmake -S . -B ..\build -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw "CMake 配置失败" }
+
+      - name: 编译 Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "编译失败" }
+
+      # 云端 runner 只有基础显示适配器，未必能建 OpenGL 3.3 上下文，
+      # 所以这一步允许失败：真跑不起来只记个警告，不影响出包
+      - name: 冒烟测试（无 GPU 环境可跳过）
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          chcp 65001 | Out-Null
+          Push-Location build\Release
+          .\PingPongDuel.exe --frames 60 --shotname ci.bmp
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { Write-Warning "程序在无 GPU 环境下启动失败，退出码 $code" }
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          chcp 65001 | Out-Null
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $OutputEncoding = [Text.Encoding]::UTF8
+          pwsh -NoProfile -File .\打包.ps1
+          if (-not (Test-Path "乒乓对决.zip")) { throw "没生成 zip" }
+          # 附件用英文名上传，避免个别客户端把中文名存坏
+          Copy-Item "乒乓对决.zip" "PingPongDuel-win64.zip" -Force
+          $mb = [math]::Round((Get-Item "乒乓对决.zip").Length / 1MB, 2)
+          Write-Host "包大小 $mb MB"
+
+      - name: 发布到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: 乒乓对决 ${{ github.event.inputs.tag || github.ref_name }}
+          files: PingPongDuel-win64.zip
+          draft: false
+          generate_release_notes: true
+          body: |
+            解压后双击 `PingPongDuel.exe` 直接开玩，不需要装任何运行环境。
+
+            - 单机：经典模式 / 道具赛，五档 AI
+            - 联机：局域网直连，或异地用包内「一键开房」+ 6 位房间号
+            - 详细说明见包内 `远程联机使用说明.md`
+
+            想从源码自己编译：需要 Visual Studio 2022+、CMake 3.20+、vcpkg
+            （glad / glfw3 / glm），命令见 README 的「编译」一节。
