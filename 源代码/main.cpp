@@ -775,6 +775,16 @@ int main(int argc, char** argv)
 		if (a == "--host") { netAutoArgs = 1; autoMode = false; menuPage = MP_NET; }
 		// 出图用：直接进「扫描房间」的结果页（配合另一个已建房的进程看列表）
 		if (a == "--scan") { autoMode = true; menuPage = MP_NET; scanPreview = true; }
+		// 出图用：只切到联机中心的某个 tab（0 局域网 / 1 远程），不发起任何连接
+		if (a == "--nettab" && i + 1 < argc) { autoMode = true; menuPage = MP_NET; menuNetTab(atoi(argv[i + 1])); i++; }
+		// 出图用：连中继取一次房间列表，停在远程 tab 上截图
+		if (a == "--relaylist" && i + 1 < argc) {
+			autoMode = true;
+			menuPage = MP_NET;
+			menuNetTab(1);
+			netRelayListRooms(argv[i + 1], 1.0f);
+			i++;
+		}
 		if (a == "--join" && i + 1 < argc) { netAutoArgs = 2; netJoinIP = argv[i + 1]; autoMode = false; menuPage = MP_NET; }
 		// 服务器联机（中继 + 房间号）自检：--srvhost 地址 / --srvjoin 地址 房间号
 		// 配合 --netbot --netframes N 可以两个进程隔着中继打完整局，验证异地这条路
@@ -782,7 +792,8 @@ int main(int argc, char** argv)
 			netAutoArgs = 3;
 			netSrvAddr = argv[i + 1];
 			autoMode = false;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;			// 输入已经搬到联机中心的「远程」tab
+			menuNetTab(1);
 			i++;
 		}
 		if (a == "--srvjoin" && i + 2 < argc) {
@@ -790,7 +801,8 @@ int main(int argc, char** argv)
 			netSrvAddr = argv[i + 1];
 			netSrvCode = argv[i + 2];
 			autoMode = false;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;
+			menuNetTab(1);
 			i += 2;
 		}
 		// 出图用：连中继、停在「房间大厅」截一张（配 --frames 240 让它握手完再拍）
@@ -798,7 +810,8 @@ int main(int argc, char** argv)
 			netAutoArgs = 3;
 			netSrvAddr = argv[i + 1];
 			autoMode = true;
-			menuPage = MP_SERVER;
+			menuPage = MP_NET;
+			menuNetTab(1);
 			i++;
 		}
 		if (a == "--netbot") { netAutoBot = true; }
