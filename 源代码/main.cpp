@@ -1057,7 +1057,15 @@ int main(int argc, char** argv)
 			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
-				if (autoServeDelay <= 0.0f) { playerServe(1); autoServeDelay = 0.6f; }
+				if (autoServeDelay <= 0.0f) {
+					// 教程第 2 步要求三个落点各发一球：自检按 R / F / V 轮流发（走真实按键路径，
+					// 教程才能记下这一球是哪个落点）
+					static int autoServeZone = 0;
+					static const int autoServeKeys[3] = { GLFW_KEY_R, GLFW_KEY_F, GLFW_KEY_V };
+					key_callback(window, autoServeKeys[autoServeZone % 3], 0, GLFW_PRESS, 0);
+					autoServeZone++;
+					autoServeDelay = 0.6f;
+				}
 			}
 			// 自检专用：教程第 4 步球是钉死不动等玩家按键的。这里不替玩家走位、也不按球高挑动作，
 			// 改成「球一停住就敲一下 J / K / L」—— 把 tutorialKey 记账 + 真实挥拍这条链路一起跑一遍

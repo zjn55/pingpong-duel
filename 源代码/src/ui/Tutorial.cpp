@@ -78,6 +78,10 @@ static bool serveDone[3] = { false, false, false };
 static int  lastServeZone = 1;		// 刚按下的是哪个落点（等球真的出去再记账）
 static bool ballFlying = false;		// 上一帧球是不是在飞（用来做发球边沿检测）
 
+// 第 2 / 3 步：最后一颗球发出去之后，还要等它飞一段（秒）再换下一步的提示。
+// 不然球刚离手就跳步，玩家根本没看清这一球是怎么飞过去的。-1 = 还没开始等
+static float serveWaitT = -1.0f;
+
 // 第 3 步：这一步里走过没有
 static bool movedThisStep = false;
 
@@ -276,6 +280,7 @@ static void enterStep(int n)
 	step = n;
 	stepT = 0.0f;
 	recycleT = -1.0f;
+	serveWaitT = -1.0f;
 	frozen = false;
 	tutorialFreezeBall = false;
 	ballFlyT = 0.0f;
@@ -435,6 +440,17 @@ void tutorialUpdate(float dt)
 		break;
 
 	case TS_SERVE: {
+		// 最后一颗球已经出去了：等它真的飞一段再换提示，
+		// 不然第三球刚离手就跳到下一步，玩家根本没看清球是怎么飞过去的
+		if (serveWaitT > 0.0f) {
+			serveWaitT -= dt;
+			if (serveWaitT <= 0.0f) {
+				std::cout << "[教程] 发球看完了，进下一步" << std::endl;
+				nextStep();
+			}
+			break;
+		}
+
 		// 只在「球刚从手里出去」那一帧记账，用的落点是按下去那一刻记下的
 		bool nowFlying = ball.active && ball.lastHitter == 0 && !ball.held;
 		if (nowFlying && !ballFlying) {
@@ -459,13 +475,25 @@ void tutorialUpdate(float dt)
 			}
 		}
 		if (serveDone[0] && serveDone[1] && serveDone[2]) {
-			std::cout << "[教程] 三个落点都发过了" << std::endl;
-			nextStep();
+			// 三个落点都发过了，但别急着走：让最后这颗球飞完再从这一步毕业
+			serveWaitT = 1.15f;
+			recycleT = -1.0f;			// 等待期间不许把球收走，要一直看得到它
+			std::cout << "[教程] 三个落点都发过了（等球飞完再进下一步）" << std::endl;
 		}
 		break;
 	}
 
 	case TS_MOVE_SERVE: {
+		// 这一球已经发出去了：等它飞完再进下一步（别球刚离手就换提示）
+		if (serveWaitT > 0.0f) {
+			serveWaitT -= dt;
+			if (serveWaitT <= 0.0f) {
+				std::cout << "[教程] 移动发球看完了，进下一步" << std::endl;
+				nextStep();
+			}
+			break;
+		}
+
 		if (keyDown[GLFW_KEY_W] || keyDown[GLFW_KEY_A] || keyDown[GLFW_KEY_S] || keyDown[GLFW_KEY_D]) {
 			movedThisStep = true;
 		}
@@ -474,9 +502,9 @@ void tutorialUpdate(float dt)
 		if (nowFlying2) {
 			// 先走再发：这一步只要求「按过移动键，然后发出去」
 			if (movedThisStep) {
-				std::cout << "[教程] 移动后发球完成" << std::endl;
-				hideBall();
-				nextStep();
+				serveWaitT = 1.15f;
+				recycleT = -1.0f;			// 等待期间不许收球，让玩家把这球看完
+				std::cout << "[教程] 移动后发球完成（等球飞完再进下一步）" << std::endl;
 				break;
 			}
 			if (recycleT < 0.0f) recycleT = 0.9f;
