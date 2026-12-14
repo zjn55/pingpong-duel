@@ -1,4 +1,4 @@
-// ===========================================================================
+﻿// ===========================================================================
 // core/Globals.cpp —— 全局上下文定义
 // ===========================================================================
 #include "Angel.h"
@@ -36,6 +36,8 @@ float camSens = 1.0f;			// 默认灵敏度
 bool fullscreenOn = false;
 int resolutionIndex = 0;
 int matchBestOf = 5;			// 默认 5 局 3 胜，设置页可改 3 / 5 / 7
+bool itemMode = false;			// 默认经典模式；在「对战设置」里切到道具赛
+bool netHostAuthority = false;	// 联机时本机是不是跑规则的那一侧（主机）
 
 // ---- 键盘状态 ----
 bool keyDown[512] = { false };
@@ -70,6 +72,8 @@ SceneNode* reachBoxNode = NULL;
 SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围盒
 int reachPreview = -1;
 SceneNode* ballShadowNode = NULL;		// 球的落地影子（Scene.cpp 里创建）
+SceneNode* itemPad[3] = { NULL, NULL, NULL };	// 道具赛三格道具墙
+const float ITEM_WALL_Z = -0.30f;				// 道具墙的位置（AI 半场靠网，球一过网就要穿它）
 SceneNode* ballTrailNodes[BALL_TRAIL_COUNT] = { NULL };
 
 // ---- 自检 / 预览 ----

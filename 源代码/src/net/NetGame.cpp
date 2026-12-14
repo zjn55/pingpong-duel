@@ -237,6 +237,7 @@ bool netBeginHost()
 	}
 	gNet = s;
 	gIsHost = true;
+	netHostAuthority = true;			// 局域网直连：本机也跑规则
 	gLocalSide = 0;
 	std::cout << "[联机] 房间已开，等待对手加入（端口 " << (int)NET_PORT << "）" << std::endl;
 	printLocalIPs();
@@ -258,6 +259,7 @@ bool netBeginJoin(const char* ip)
 	}
 	gNet = s;
 	gIsHost = false;
+	netHostAuthority = true;			// 局域网直连锁步：两边各自跑同一份规则
 	gLocalSide = 1;
 	std::cout << "[联机] 正在连接 " << ip << ":" << (int)NET_PORT << " …" << std::endl;
 	return true;
@@ -280,6 +282,7 @@ void netShutdown()
 	gServeQ.clear();
 	gSwingQ.clear();
 	gIsHost = false;
+	netHostAuthority = false;
 	gRematch = NR_NONE;
 	gRematchT = 0.0f;
 	gPeerGone = false;
@@ -306,6 +309,7 @@ bool netBeginServerHost(const char* serverAddr, int bo)
 	}
 	gNet = s;
 	gIsHost = true;
+	netHostAuthority = true;			// 中继主机：道具赛的流程由我推进
 	gLocalSide = 0;
 	gMySlot = 0;
 	gPlaySide[0] = 0;
@@ -335,6 +339,7 @@ bool netBeginServerJoin(const char* serverAddr, const char* roomCode)
 	}
 	gNet = s;
 	gIsHost = false;
+	netHostAuthority = false;			// 中继客机：道具赛只照抄主机快照
 	gLocalSide = 1;
 	gMySlot = -1;					// 等服务器 S_JOINED 告诉我们坐几号
 	gMyPlaySide = -1;
@@ -440,6 +445,8 @@ static void hostBroadcastRoom()
 	memset(&p, 0, sizeof(p));
 	p.bo = gBo;
 	p.phase = gPhase;
+	// 模式是房主建房时定的，全房统一：这里把本机当前模式顺带广播下去
+	p.itemMode = itemMode ? 1 : 0;
 	p.playing[0] = (uint8_t)(gPlaySide[0] < 0 ? 0 : gPlaySide[0]);
 	p.playing[1] = (uint8_t)(gPlaySide[1] < 0 ? 1 : gPlaySide[1]);
 
@@ -655,6 +662,8 @@ void netPoll(float dt)
 			while (t->pollRoom(rp)) {
 				gBo = (rp.bo == 1 || rp.bo == 3 || rp.bo == 5 || rp.bo == 7) ? rp.bo : gBo;
 				gPhase = rp.phase;
+				// 模式跟房主走：客机进来就把自己的模式对齐，菜单/对局/HUD 都读这个值
+				if (!gIsHost) itemMode = (rp.itemMode != 0);
 				gPlaySide[0] = (rp.playing[0] < NET_MAX_MEMBERS) ? rp.playing[0] : -1;
 				gPlaySide[1] = (rp.playing[1] < NET_MAX_MEMBERS) ? rp.playing[1] : -1;
 				gRoomCount = rp.count;
@@ -982,6 +991,30 @@ static void sendSnapshot(float dt)
 
 	lookPack(lookLocal, p.look);		// 我的外观也一起发，客机拿去贴「对面」的脸
 
+	// ---- 道具赛：整条流程（猜球 → 选道具 → 效果到期）都由主机推进 ----
+	// 客机不跑 update，所以这里把「进行到哪一步、轮到谁、球拍多大」全打包发过去
+	p.coinPhase = (uint8_t)match.coinPhase;
+	p.coinServFirst = (uint8_t)match.coinServFirst;
+	p.coinClock = match.coinClock;
+	p.pickPhase = (uint8_t)match.pickPhase;
+	p.pickTurn = (uint8_t)match.pickTurn;
+	p.pickFirst = (uint8_t)match.pickFirst;
+	p.pickBroken = (int8_t)match.pickBroken;
+	p.pickZone = (int8_t)itemPickZone();
+	p.pickGot0 = (int8_t)match.pickGot[0];
+	p.pickGot1 = (int8_t)match.pickGot[1];
+	p.pickHalf0 = match.pickHalfOf[0] ? 1 : 0;
+	p.pickHalf1 = match.pickHalfOf[1] ? 1 : 0;
+	p.pickClock = match.pickClock;
+	p.itemHeld0 = (int8_t)playerState.itemHeld;
+	p.itemHeld1 = (int8_t)aiState.itemHeld;
+	p.itemHalf0 = playerState.itemHalf ? 1 : 0;
+	p.itemHalf1 = aiState.itemHalf ? 1 : 0;
+	p.paddleK0 = playerState.paddleScale;
+	p.paddleK1 = aiState.paddleScale;
+	p.powerK0 = playerState.powerMul;
+	p.powerK1 = aiState.powerMul;
+
 	// 音效事件：这一帧新发生的「击球 / 落台 / 得分」，让客机也能听见
 	uint8_t evt = 0;
 	if ((float)ball.lastHitter != gPrevHitter) {
@@ -1063,6 +1096,28 @@ static void applySnapshot(const NetSnapshotPkt& p)
 	// 主机的外观：换头像就重贴对面小人的脸，球色每帧跟着 lastHitter 刷
 	adoptRemoteLook(p.look);
 	lookApplyBall(ball.lastHitter < 0 ? 0 : ball.lastHitter);
+
+	// ---- 道具赛：流程状态整块照抄主机的 ----
+	// 这里的值决定客机画哪一屏（猜球 / 选道具 / 正常对局），以及 HUD 上
+	// 「轮到你选」「已选走」「还剩几个回合」这些字，所以必须逐帧跟着主机走。
+	match.coinPhase = p.coinPhase;
+	match.coinServFirst = p.coinServFirst;
+	match.coinClock = p.coinClock;
+	match.pickPhase = p.pickPhase;
+	match.pickTurn = p.pickTurn;
+	match.pickFirst = p.pickFirst;
+	match.pickBroken = p.pickBroken;
+	match.pickZone = p.pickZone;
+	match.pickGot[0] = p.pickGot0;
+	match.pickGot[1] = p.pickGot1;
+	match.pickHalfOf[0] = (p.pickHalf0 != 0);
+	match.pickHalfOf[1] = (p.pickHalf1 != 0);
+	match.pickClock = p.pickClock;
+
+	// 球拍大小、力度倍率、手上道具：客机只显示，不参与判定
+	matchApplyNetItemState(p.itemHeld0, p.itemHeld1,
+		p.itemHalf0 != 0, p.itemHalf1 != 0,
+		p.paddleK0, p.paddleK1, p.powerK0, p.powerK1);
 
 	if (p.evt & 1) audioPlay("hit", 0.75f);
 	if (p.evt & 2) audioPlay("bounce", 0.5f);
@@ -1147,6 +1202,11 @@ static void rematchBotStep(float dt)
 // ---------------------------------------------------------------------------
 void netStep(float dt)
 {
+	// 道具赛里「谁说了算」：
+//   服务器中继（TCP）——只有主机跑规则（猜球、选道具、效果到期），客机整条流程靠快照抄；
+//   局域网直连（UDP）——两边本来就锁步各跑一份，都算「跑规则」，靠同一随机序列保持一致。
+	netHostAuthority = !(dynamic_cast<NetTcp*>(gNet) != NULL && gNet->ready() && !gIsHost);
+
 	if (!gInMatch || !gNet->ready()) return;
 	if (gBot && gIsHost) botDriveHost(dt);
 	if (gRematchBot) rematchBotStep(dt);

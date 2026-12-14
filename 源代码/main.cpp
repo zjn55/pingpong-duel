@@ -304,6 +304,10 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// ---- 菜单里：菜单先吃按键（Esc 退出/返回、Enter 开局）----
 	if (gameState == GS_MENU) {
+		// Ctrl+V：把剪贴板粘进当前的地址 / 房间号输入框（手打一串 IP 太难受）
+		if ((mode & GLFW_MOD_CONTROL) && key == GLFW_KEY_V) {
+			if (menuPaste()) return;
+		}
 		if (menuKey(key)) return;
 		if (key == GLFW_KEY_F12) {
 			saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
@@ -439,6 +443,13 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			camera->radius = 7.0f;
 			camera->rotateAngle = 22.0f;
 			camera->upAngle = 17.0f;
+		}
+		else if (gameState == GS_PLAYING) {
+			// 比赛中按空格 = 释放手上的道具（道具赛）
+			const char* used = itemHeldName();
+			if (playerUseItem()) {
+				std::cout << "[道具] 释放：" << used << std::endl;
+			}
 		}
 		break;
 
@@ -667,10 +678,18 @@ int main(int argc, char** argv)
 	switchToExeDirectory();
 #endif
 
+	bool debugPick = false;			// --pick：自检时直接进「选道具」画面
+	bool debugCoin = false;			// --coin：自检时直接进「猜球定发球」画面
+	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
+
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--auto") autoMode = true;
 		if (a == "--auto-game") { autoMode = true; autoGame = true; }
+		if (a == "--pick") { autoMode = true; autoGame = true; debugPick = true; itemMode = true; }	// 自检：直接看选道具界面
+		if (a == "--coin") { autoMode = true; autoGame = true; debugCoin = true; itemMode = true; }	// 自检：直接看猜球界面
+		if (a == "--item-mode") { itemMode = true; }						// 自检：按道具模式跑整局
+		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; debugItem = atoi(argv[i + 1]); itemMode = true; }
 		if (a == "--noserve") noAutoServe = true;	// 自检用：不自动发球，验发球时限判罚
 		if (a == "--frames" && i + 1 < argc) AUTO_MODE_FRAMES = atoi(argv[i + 1]);
 		if (a == "--shot" && i + 1 < argc) {
@@ -894,6 +913,17 @@ int main(int argc, char** argv)
 		matchStart();
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 400;
 	}
+	if (debugPick) {
+		matchDebugPick();					// 自检：直接摆在「选道具」画面上
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
+	}
+	if (debugCoin) {
+		matchDebugCoin();					// 自检：直接摆在「猜球定发球」画面上
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
+	}
+	if (debugItem >= 0) {
+		matchDebugGiveItem(debugItem);		// 自检：立刻用掉一个道具，看拍子大小变化
+	}
 
 	lastFrameTime = glfwGetTime();
 
@@ -952,6 +982,8 @@ int main(int argc, char** argv)
 
 		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
 		if (autoGame && gameState == GS_PLAYING) {
+			// 自检：手上有道具就立刻放掉，用来验证「效果管 2 个得分回合」
+			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) { playerServe(1); autoServeDelay = 0.6f; }

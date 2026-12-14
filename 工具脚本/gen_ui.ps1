@@ -69,10 +69,16 @@ for ($i = 0; $i -le 9; $i++) {
 # 主菜单（单机 / 联机 / 设置）用到的文字
 # ---------------------------------------------------------------------------
 New-UiText "乒乓对决" "m_title.png" 76
-New-UiText "OpenGL 3D 乒乓球 · 单机 / 联机对战" "m_sub.png" 30
-New-UiText "单机" "m_single.png" 48
-New-UiText "联机" "m_online.png" 48
+New-UiText "OpenGL 3D 乒乓球 · 经典模式 / 道具赛" "m_sub.png" 30
+New-UiText "人机对战" "m_single.png" 48
+New-UiText "联机对战" "m_online.png" 48
 New-UiText "设置" "m_settings.png" 48
+New-UiText "对战设置" "m_setup.png" 52
+New-UiText "经典模式" "m_mode_classic.png" 40
+New-UiText "道具模式" "m_mode_item.png" 40
+New-UiText "AI 强度" "m_lv_label.png" 30
+New-UiText "赛制" "m_bo_label.png" 30
+New-UiText "模式" "m_srv_mode.png" 30
 New-UiText "选择 AI 强度" "m_choose.png" 52
 New-UiText "入门" "m_lv0.png" 44
 New-UiText "简单" "m_lv1.png" 44
@@ -221,3 +227,24 @@ New-UiText "." "s_dot.png" 34 1 -Alpha
 New-UiText ":" "s_colon.png" 34 1 -Alpha
 New-UiText "-" "s_dash.png" 34 2 -Alpha
 
+
+# ---------------- 道具赛 ----------------
+New-UiText "猜球定发球" "m_coin_title.png" 44
+New-UiText "R 猜正面    F 猜反面" "m_coin_tip.png" 26
+New-UiText "猜中了 · 你先发球" "m_coin_win.png" 34
+New-UiText "没猜中 · 对方先发球" "m_coin_lose.png" 34
+New-UiText "轮到你选" "m_pick_you.png" 26
+New-UiText "对方正在选…" "m_pick_foe_turn.png" 26
+New-UiText "已选走" "m_pick_broken.png" 18
+New-UiText "发球选道具" "m_pick_title.png" 46 4 -Alpha
+New-UiText "把球打到哪块板子上，就拿哪个道具" "m_pick_tip.png" 26 4 -Alpha
+New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
+New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
+New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
+New-UiText "你选到" "m_item_got.png" 40 4 -Alpha
+New-UiText "对手选到" "m_item_foe.png" 32 4 -Alpha
+New-UiText "空格释放" "m_item_space.png" 26 4 -Alpha
+New-UiText "左" "m_item_l.png" 30 4 -Alpha
+New-UiText "中" "m_item_m.png" 30 4 -Alpha
+New-UiText "右" "m_item_r.png" 30 4 -Alpha
+New-UiText "上一局胜者 · 效果减半" "m_item_half.png" 24 4 -Alpha

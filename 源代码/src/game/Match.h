@@ -25,6 +25,18 @@ extern const float ROUND_PAUSE;		// 每分之间停 2 秒
 extern const float ROUND_END_PAUSE;	// 一局打完停 10 秒
 extern const float SERVE_TIME;		// 发球时限（秒）：超时不发球就判这一分输
 
+// ---- 道具（道具赛）----
+// 只做三种，选法：每局（大比分）结束时玩家发球，球落到对面台面哪一块就选哪个
+enum ItemKind
+{
+	ITEM_NONE        = -1,
+	ITEM_BIG_PADDLE  = 0,		// 自己的球拍与判定框都放大 50%
+	ITEM_SHRINK_FOE  = 1,		// 对手的球拍与判定框都缩小 50%
+	ITEM_POWER       = 2,		// 自己击球力度 +30%
+	ITEM_KIND_COUNT  = 3
+};
+extern const char* itemName(int kind);			// 道具名（日志 / 提示用）
+
 // ---- 比分与发球权 ----
 struct MatchState
 {
@@ -56,6 +68,33 @@ struct MatchState
 	// 这一分直接判给对面（发球超时）。HUD 用它画那条递减的进度条。
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
+
+	// ---- 道具赛：每局结束后的「发球选道具」----
+	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
+	int pickPhase = 0;
+	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
+	int pickZone = -1;			// 当前这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
+	int pickMine = -1;			// 玩家手上的道具（ItemKind）
+	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
+	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
+	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
+	bool pickShow = false;		// 三格道具墙是否要显示
+
+	// ---- 轮流选：先 0 侧再 1 侧（两人对局，谁都躲不掉）----
+	int pickTurn = 0;					// 现在轮到哪一侧选（0 / 1）
+	int pickFirst = 0;					// 这一轮谁先选（输的人先选；开局是后发球的人先选）
+	int pickBroken = -1;				// 被先选走、已经碎掉的那一格（后手只能二选一）
+	float pickBreakT = 0.0f;			// 碎墙动画进度 0→1（1 = 已经收干净）
+	int pickGot[2] = { -1, -1 };		// 两侧各自选到的道具
+	bool pickHalfOf[2] = { false, false };	// 两侧这次是不是减半
+
+	// ---- 开局猜球：定谁先发球（和真实比赛开球一样，猜正反）----
+	int coinPhase = 0;					// 0 不用猜 / 1 等玩家猜 / 2 展示结果
+	float coinClock = 0.0f;				// 阶段倒计时
+	int coinFace = -1;					// 掷出来的面：0 正 / 1 反
+	int coinGuess = -1;					// 玩家猜的面
+	int coinServFirst = 0;				// 猜球结果：谁先发球（0 玩家 / 1 对手）
+	bool coinPlayerWon = false;			// 玩家猜中了没（HUD 显示用）
 };
 extern MatchState match;
 
@@ -101,6 +140,22 @@ struct PlayerState
 	float aiReact = 0.0f;				// 反应延迟倒计时（这段时间不跑位）
 	float aiErrX = 0.0f;				// 这一拍预判在左右方向上的误差（按难度给）
 	float aiErrZ = 0.0f;				// 这一拍预判在前后方向上的误差
+
+	// ---- 道具效果（每局开始清零，选完道具按空格释放才生效）----
+	int   itemHeld = ITEM_NONE;			// 手上还没用的道具
+	bool  itemHalf = false;				// 这个道具是「上一局胜者的」→ 效果只有一半
+	float paddleScale = 1.0f;			// 球拍视觉大小 + 判定框倍率（1.5 = 放大一半）
+	float powerMul = 1.0f;				// 击球力度倍率（1.3 = 快三成）
+
+	// ---- 道具效果的寿命：释放后只吃 2 个得分回合 ----
+	// 三种效果各自记「还剩几个得分回合」，任意一方每得 1 分全体一起减 1，
+	// 减到 0 就撤掉（拍子缩回原大小、力度回 1.0）。
+	int   bigTurns = 0;					// 「球拍变大」还剩几回合
+	int   shrinkTurns = 0;				// 「球拍变小」（被别人砸的）还剩几回合
+	int   powerTurns = 0;				// 「力量 +30%」还剩几回合
+	bool  bigHalf = false;				// 上面这三种各自是不是减半版
+	bool  shrinkHalf = false;
+	bool  powerHalf = false;
 };
 extern PlayerState playerState;
 extern PlayerState aiState;
@@ -127,6 +182,30 @@ void matchResetBall();				// 把球交到当前发球方手里
 // ---- 玩家操作 ----
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
+
+// ---- 道具赛 ----
+// 参数：无
+// 返回：bool，true = 真的用掉了（手上没道具 / 不在对局中都是 false）
+bool playerUseItem();						// 空格：释放手上的道具
+bool aiUseItemTick(float dt);				// AI 的道具释放节奏（每帧调）
+bool itemPickActive();						// 现在是不是正在「发球选道具」
+int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
+int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
+int  itemPickFirst();						// 这一轮谁先选（0 / 1）
+int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）
+int  itemPickZone();						// 这一球穿到了哪一格（-1 = 还在飞）
+int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 猜 / 2 展示结果
+bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 0 正 / 1 反）
+float itemPickClock();						// 当前阶段剩余秒数
+const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
+int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
+void matchDebugPick();						// 自检用：直接跳进「选道具」阶段（不开新局）
+void matchDebugCoin();						// 自检用：直接跳进「猜球定发球」画面
+
+// 联机客机：把主机算好的道具状态抄过来（道具 / 是否减半 / 拍子倍率 / 力度倍率）
+void matchApplyNetItemState(int held0, int held1, bool half0, bool half1,
+	float pad0, float pad1, float pw0, float pw1);
+void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立刻用掉
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----
 // 注意：这几个函数只「吃输入」，不知道输入是从键盘来的还是从网络来的

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 // ===========================================================================
 // core/Globals.h —— 全局上下文（窗口 / 相机 / 光源 / 场景根 / 游戏状态 / 自检开关）
 //
@@ -49,6 +49,9 @@ extern float camSens;			// 鼠标转视角灵敏度倍率（0.3~2.0）
 extern bool fullscreenOn;		// 当前是不是全屏
 extern int resolutionIndex;		// 窗口分辨率档位：0 1000x640 / 1 1280x800 / 2 1600x900
 extern int matchBestOf;			// 赛制：3 / 5 / 7 局几胜（赢 (matchBestOf+1)/2 局拿下整场）
+extern bool itemMode;			// 模式：false = 经典（纯对打）/ true = 道具赛（局间选道具）
+// 联机时谁在跑规则（主机权威）：道具赛只由这一侧推进流程，另一侧照抄快照
+extern bool netHostAuthority;
 
 // ---- 键盘状态（WASD 之类的持续按键）----
 extern bool keyDown[512];
@@ -71,6 +74,12 @@ extern bool showReach;			// true = 画出双方拍子的有效击球范围
 extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
 extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
+
+// ---- 道具赛：对面台面上的三块道具板（左 / 中 / 右）----
+// 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡
+extern SceneNode* itemPad[3];		// 0 左（红）/ 1 中（黄）/ 2 右（蓝）
+// 道具墙所在的 z 平面（在 AI 半场靠网的位置）：球穿过这个平面时判「进了哪一格」
+extern const float ITEM_WALL_Z;
 
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球

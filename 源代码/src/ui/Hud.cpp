@@ -1,4 +1,4 @@
-// ===========================================================================
+﻿// ===========================================================================
 // ui/Hud.cpp —— 屏幕中文提示（预渲染贴图 + 正交投影 + 加色混合）
 // ===========================================================================
 #include "Angel.h"
@@ -1002,6 +1002,156 @@ static void drawRallyBadge(float cx, float cyCenter)
 // ---------------------------------------------------------------------------
 // 绘制整个 HUD 层（在场景画完之后调用，盖在最上面）
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 道具 → 文字贴图名（HUD 用）
+// 参数：kind —— int，ItemKind（ITEM_BIG_PADDLE / ITEM_SHRINK_FOE / ITEM_POWER）
+// 返回值：const char*，assets/ui 里对应的 png 文件名（没有道具返回空串）
+// ---------------------------------------------------------------------------
+static const char* itemTexName(int kind)
+{
+	switch (kind) {
+	case ITEM_BIG_PADDLE: return "m_item_big";
+	case ITEM_SHRINK_FOE: return "m_item_small";
+	case ITEM_POWER:      return "m_item_power";
+	}
+	return "";
+}
+
+// ---------------------------------------------------------------------------
+// 猜球定发球：开局那一下（中间一块深色面板，猜完显示结果）
+// 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawCoinHud(float cx, float hs)
+{
+	float pw = 520.0f * hs, ph = 220.0f * hs;
+	float px = cx - pw * 0.5f, py = HEIGHT * 0.30f;
+
+	hudDrawRect(px, py, pw, ph, 0.02f, 0.05f, 0.09f, 0.86f);
+	drawHudCenter("m_coin_title", cx, py + 26.0f * hs, 40.0f * hs);
+
+	if (match.coinPhase == 1) {
+		drawHudCenter("m_coin_tip", cx, py + 104.0f * hs, 26.0f * hs);
+		// 倒计时的细条：6 秒猜完，越少越短
+		float w = 320.0f * hs;
+		float k = match.coinClock / 6.0f;
+		if (k < 0.0f) k = 0.0f;
+		if (k > 1.0f) k = 1.0f;
+		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
+		hudDrawRect(cx - w * 0.5f, py + 160.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+	}
+	else {
+		// 联机时「我」可能是 1 号位，输赢要按本机在哪一侧算
+		int myS = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+		bool won = (match.coinServFirst == myS);
+		drawHudCenter(won ? "m_coin_win" : "m_coin_lose",
+			cx, py + 108.0f * hs, 32.0f * hs);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 道具赛：选道具的浮层（标题 + 三块板的名字 + 选中的结果）
+// 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawItemPickHud(float cx, float hs)
+{
+	// 顶部一条半透明底板放标题（避开上面的比分条，比分条底在 y≈64）
+	// 只留一行标题：操作说明就靠下面那三列（左/中/右 + 名字），多一行字会被手里的球挡住
+	float top = 68.0f * hs;
+	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.76f);
+	drawHudCenter("m_pick_title", cx, top + 10.0f * hs, 32.0f * hs);
+
+	// 轮到谁了：先选的人把那一格打碎之后，后手只剩两格
+	if (match.pickPhase == 1) {
+		const char* turnTex = (match.pickTurn == 0) ? "m_pick_you" : "m_pick_foe_turn";
+		drawHudCenter(turnTex, cx, top + 58.0f * hs, 24.0f * hs);
+	}
+
+	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与那面墙的三格一一对应
+	static const char* NAME_TEX[3] = { "m_item_big", "m_item_small", "m_item_power" };
+	static const char* SIDE_TEX[3] = { "m_item_l", "m_item_m", "m_item_r" };
+	static const float COL[3][3] = {
+		{ 0.95f, 0.28f, 0.26f },
+		{ 0.96f, 0.78f, 0.22f },
+		{ 0.26f, 0.62f, 0.96f }
+	};
+
+	float colH = 56.0f * hs;
+	float colW = 150.0f * hs;
+	float y0 = HEIGHT - 150.0f * hs;			// 屏幕底部一排（这一阶段底部按键提示不画）
+
+	for (int i = 0; i < 3; i++) {
+		float bx = cx + (float)(i - 1) * 172.0f * hs;
+		bool broken = (i == match.pickBroken);
+		float a = broken ? 0.10f : 0.26f;
+		if (match.pickPhase == 2 && match.pickZone == i) a = 0.68f;
+		hudDrawRect(bx - colW * 0.5f, y0, colW, colH, COL[i][0], COL[i][1], COL[i][2], a);
+		drawHudCenter(SIDE_TEX[i], bx, y0 + 4.0f * hs, 13.0f * hs);
+		drawHudCenter(NAME_TEX[i], bx, y0 + 22.0f * hs, 20.0f * hs);
+		if (broken) {
+			// 已经被人选走：压一行小字，说明这格没了
+			hudDrawRect(bx - colW * 0.5f, y0, colW, colH, 0.02f, 0.03f, 0.05f, 0.45f);
+			drawHudCenter("m_pick_broken", bx, y0 + 20.0f * hs, 15.0f * hs);
+		}
+	}
+
+	// 阶段 2：把「你选到 / 对手选到」写出来（放在墙和球台之间那块空白）
+	// 注意：联机客机的 pickMine / pickFoe 是主机随快照发来的，晚到一帧可能还是空的，
+	// 这里必须跳过空名字，否则会去读 assets/ui/.png 报一堆「贴图读取失败」
+	if (match.pickPhase == 2) {
+		float y1 = HEIGHT * 0.40f;
+
+		const char* mine = itemTexName(match.pickMine);
+		const char* foe  = itemTexName(match.pickFoe);
+
+		if (mine[0] != '\0') {
+			float h1 = 32.0f * hs;
+			float wGot = hudWidth("m_item_got", h1);
+			float wMine = hudWidth(mine, 25.0f * hs);
+			float total1 = wGot + 10.0f * hs + wMine;
+			float x1 = cx - total1 * 0.5f;
+			drawHudImage("m_item_got", x1, y1, h1);
+			drawHudImage(mine, x1 + wGot + 10.0f * hs, y1 + 5.0f * hs, 25.0f * hs);
+		}
+
+		if (foe[0] != '\0') {
+			float h2 = 24.0f * hs;
+			float wFoe = hudWidth("m_item_foe", h2);
+			float wFoeItem = hudWidth(foe, 21.0f * hs);
+			float total2 = wFoe + 8.0f * hs + wFoeItem;
+			float x2 = cx - total2 * 0.5f;
+			drawHudImage("m_item_foe", x2, y1 + 38.0f * hs, h2);
+			drawHudImage(foe, x2 + wFoe + 8.0f * hs, y1 + 40.0f * hs, 21.0f * hs);
+		}
+
+		// 上一局赢的人这次的道具只有一半效果，得写出来，不然会觉得「道具没生效」
+		if (match.pickHalfMine) {
+			drawHudCenter("m_item_half", cx, y1 + 76.0f * hs, 16.0f * hs);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 道具赛：对局中「手上有道具」的角标（屏幕左下，提醒按空格用）
+// 参数：hs —— float，HUD 缩放倍率
+// ---------------------------------------------------------------------------
+static void drawItemBadge(float hs)
+{
+	if (playerState.itemHeld == ITEM_NONE) return;
+
+	float bh = 44.0f * hs;
+	float bx = 22.0f * hs, by = HEIGHT - 132.0f * hs;
+
+	float wKey = hudWidth("m_item_space", 18.0f * hs);
+	const char* nm = itemTexName(playerState.itemHeld);
+	if (nm[0] == '\0') return;				// 联机客机可能收到 -1 之类的占位值，别去读空文件名
+	float wNm = hudWidth(nm, 22.0f * hs);
+	float bw = wKey + wNm + 40.0f * hs;
+
+	hudDrawRect(bx, by, bw, bh, 0.05f, 0.09f, 0.14f, 0.58f);
+	drawHudImage("m_item_space", bx + 12.0f * hs, by + 13.0f * hs, 18.0f * hs);
+	drawHudImage(nm, bx + 12.0f * hs + wKey + 10.0f * hs, by + 9.0f * hs, 22.0f * hs);
+}
+
 void drawHud()
 {
 	if (gameState == GS_MENU) {
@@ -1037,11 +1187,19 @@ void drawHud()
 		// 不再占屏幕中间那块视野，抬头看比分、低头看球互不干扰）
 		drawMatchBar(cx, 23.0f * hs, hs);
 
+		// 道具赛：局间选道具的浮层（三块板 + 选中的结果）
+		if (match.coinPhase > 0) {
+			drawCoinHud(cx, hs);
+		}
+		if (match.pickPhase > 0) {
+			drawItemPickHud(cx, hs);
+		}
+
 		// 比分下面：发球时限进度条（条里写着到谁发球，超时不发球直接判这一分输）。
 		// 只在「球还在发球方手里、这一分正在进行」时出现——已经发出去就不该再催了。
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
-			&& ball.held) {
+			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
@@ -1108,11 +1266,18 @@ void drawHud()
 		}
 
 
-		// 底部：按键提示（坐在椅子上观战时这些键都不生效，换成「拖动鼠标环绕球场」）
-		if (netInMatch() && !netAmPlaying())
-			drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
-		else
-			drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		// 道具赛：手上有道具时，左下角挂一个「空格释放 XXX」的角标
+		if (gameState == GS_PLAYING && match.pickPhase == 0) {
+			drawItemBadge(hs);
+		}
+
+		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
+		if (match.pickPhase == 0 && match.coinPhase == 0) {
+			if (netInMatch() && !netAmPlaying())
+				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+			else
+				drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		}
 	}
 
 	hudEnd2D();
