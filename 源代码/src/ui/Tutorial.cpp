@@ -236,20 +236,27 @@ static void launchTutBall(int zone)
 //   扣杀   中心 -0.05 半高 0.22 → [-0.27, +0.17]
 //   三个框的公共区在 -0.20 ~ -0.04 之间，所以把球压在「正常击球框中心再往下 0.18 米」，
 //   这样不管玩家按 J、K 还是 L，球都在他的判定框里，不会出现「球停住了却打不到」。
+// 球停住的那一点（世界坐标）。★冻结那一刻算一次就定死：
+// 以前是每帧按 playerState.pos 重算的，结果球跟着人跑、人又被 IK 拖着去追球，
+// 两边互相追，谁都追不上——按 J/K/L 一直挥空。现在球钉在这儿不动。
+static glm::vec3 holdPos(0.0f);
+
+// 相对玩家：右手侧 0.42 米、身前 0.50 米、离地 0.68 米。
+// 高度压在 0.68 是因为三种动作的判定框高度不同（见上面注释），
+// 只有拍面下沿 4~20 厘米这一小段是三者公共区；
+// 横向偏右、而且不能离身体太远，不然手臂 IK 摆到位了拍面也够不到球。
 static glm::vec3 tutHoldPos()
 {
-	// 相对玩家：右手侧 0.50 米、身前 0.55 米、离地 0.70 米。
-	// 高度压在 0.70 是因为三种动作的判定框高度不同（见上面注释），
-	// 只有拍面下沿 4~20 厘米这一小段是三者公共区；横向偏到右手侧，避免被自己身体挡住。
-	return glm::vec3(playerState.pos.x + 0.50f, 0.68f, playerState.pos.z - 0.55f);
+	return holdPos;
 }
 
 static void freezeTutBall()
 {
 	frozen = true;
 	tutorialFreezeBall = true;
+	holdPos = glm::vec3(playerState.pos.x + 0.55f, 0.68f, playerState.pos.z - 0.62f);
 	ball.vel = glm::vec3(0.0f);
-	ball.pos = tutHoldPos();
+	ball.pos = holdPos;
 	ball.bouncedOn[0] = true;		// 当作已经在本方台面弹过了，规则才允许击球
 	ball.bouncedOn[1] = false;
 	// 冻住之后 ballStep 不跑了，球节点不会自己跟着 ball.pos 走，这里手动同步一次
@@ -298,6 +305,9 @@ static void enterStep(int n)
 		hitBase = playerHitCount;
 		setAiVisible(true);
 		hideBall();
+		// ★先把两个人摆回标准站位，AI 再从那边发球：
+		//   不然玩家可能刚在前几步走到桌边/角落，球停在一个他根本够不着的地方
+		matchInitPositions();
 		match.serveSide = 1;		// 球从 AI 那边过来
 		ballZone = 0;
 		launchTutBall(ballZone);
@@ -391,6 +401,13 @@ bool tutorialShowHints()
 	// 走到「和 AI 实战」这一步，教程就是一场普通比赛了：
 	// 底部按键提示、发球条都该照常显示，不然新手刚学完键位就看不到键盘图
 	return active && step >= TS_MATCH;
+}
+
+bool tutorialLockMove()
+{
+	// 第 4 步整段站定：球钉在身前一个固定点，人能走的话要么走出判定框、
+	// 要么被挥拍的 IK 拖着满场追球，看着就像「人物自己乱动」
+	return active && step == TS_HIT;
 }
 
 void tutorialUpdate(float dt)

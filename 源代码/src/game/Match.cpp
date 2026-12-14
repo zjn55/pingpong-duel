@@ -14,6 +14,7 @@
 #include "../world/Scoreboard.h"
 #include "../audio/Audio.h"
 #include "../net/NetGame.h"
+#include "../ui/Tutorial.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -1168,8 +1169,10 @@ static void resolveHit(int side)
 
 	// 兜底：拍面确实在球旁边才出球。够不着（球从这个框的远端擦过去）就宁可挥空，
 	// 也不做「空气球」；够得着的情况下拍面离球一般只有 2~6 厘米。
+	// ★教程里球是钉在玩家判定框中心不动的（tutorialFreezeBall），这一条不拦：
+	//   新手按了键就该看见球飞出去，不然又变成「按了没反应」。
 	glm::vec3 pf = paddleFaceWorldPos(rigOf(side));
-	if (glm::length(pf - ball.pos) > 0.22f) return;
+	if (!tutorialFreezeBall && glm::length(pf - ball.pos) > 0.22f) return;
 
 	ps.hitPending = false;
 	glm::vec3 from = ball.pos;
@@ -1321,6 +1324,7 @@ static void updatePlayerMove(float dt)
 {
 	if (playerState.swing > 0.0f) return;		// 挥拍中交给自动滑步
 	if (match.pointPause > 0.0f) return;
+	if (tutorialLockMove()) return;				// 教程第 4 步：站定接球，人不许走
 	if (keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT]) return;	// 调试相机时人不许动
 
 	int mx = 0, mz = 0;
@@ -1443,7 +1447,10 @@ static void applyContactIK(int side, float dt)
 	// ---- 第 2 步：手臂够不着（球最近点都离锚点 0.26 米开外）才小步挪脚 ----
 	// 这一步放在摆手臂之前：先把站位凑近，手臂才够得着，否则永远是空气球。
 	// 约束：每帧最多 1.5 m/s、整拍累计不超过 0.35 米，球桌 / 边界照旧拦。
-	if (bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
+	// ★教程第 4 步球是钉死不动的（tutorialLockMove），这时候绝对不许挪脚：
+	//   球不动、人一挪就永远差那么一点，玩家会看到「人自己一直走、怎么按都打不到」。
+	if (!tutorialLockMove()
+		&& bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
 		glm::vec3 away = predictBallPos(bestTau) - anchor;
 		float horiz = sqrtf(away.x * away.x + away.z * away.z);
 		if (horiz > 0.02f) {

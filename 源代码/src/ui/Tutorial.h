@@ -28,6 +28,11 @@ bool tutorialActive();
 // true = 已经进入正常比赛，HUD 的按键提示 / 发球条应该照常显示
 bool tutorialShowHints();
 
+// 现在要不要冻住玩家的走位？
+// 第 4 步（球停在面前等你按 J / K / L）第 true：
+// 玩家站定不动，球才不会「跟着人跑」、人也不会一直去追球。
+bool tutorialLockMove();
+
 // 每帧推进（在主循环 matchUpdate 之后调用）
 void tutorialUpdate(float dt);
 

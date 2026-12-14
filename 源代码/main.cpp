@@ -1059,8 +1059,21 @@ int main(int argc, char** argv)
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) { playerServe(1); autoServeDelay = 0.6f; }
 			}
+			// 自检专用：教程第 4 步球是钉死不动等玩家按键的。这里不替玩家走位、也不按球高挑动作，
+			// 改成「球一停住就敲一下 J / K / L」—— 把 tutorialKey 记账 + 真实挥拍这条链路一起跑一遍
+			// （键序用独立计数器轮转：靠帧号取模会和球的冻结周期锁相，永远只敲到同一个键）
+			if (tutorialLockMove()) {
+				static int tutKeySeq = 0;
+				if (tutorialFreezeBall && playerState.swing <= 0.0f
+					&& frameCount > 0 && (frameCount % 12) == 0) {
+					static const int tutKeys[3] = { GLFW_KEY_J, GLFW_KEY_K, GLFW_KEY_L };
+					key_callback(window, tutKeys[tutKeySeq % 3], 0, GLFW_PRESS, 0);
+					tutKeySeq++;
+				}
+			}
+
 			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
-			if (ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+			if (!tutorialLockMove() && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
 				&& playerState.swing <= 0.0f) {
 				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
 				if (ballInReach(0, ball.pos, act)) {
@@ -1072,7 +1085,7 @@ int main(int argc, char** argv)
 
 			// 自检专用：让玩家按正常速度横向走到球的位置附近，模拟真人站位
 			// （自动模式下没人按键，不这样跑就没法验证「拍面附近才接得住」）
-			if (ball.active && ball.lastHitter == 1) {
+			if (!tutorialLockMove() && ball.active && ball.lastHitter == 1) {
 				float step = PLAYER_SPEED * dt;
 				float dx = ball.pos.x - playerState.pos.x;
 				if (dx > step) dx = step;
