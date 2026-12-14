@@ -572,6 +572,26 @@ void tutorialUpdate(float dt)
 		if (match.over) {
 			std::cout << "[教程] 实战打完，教程结束" << std::endl;
 			enterStep(TS_DONE);
+			break;
+		}
+		// ★实战也带辅助：AI 把球打回来、球在我方台面弹过、并且已经飞到他身前 1.15 米以内，
+		//   就把球停在原处，让玩家自己走过去、站到了再按击球键——这一段教的是「跑位 + 出手」。
+		//   冻太早（球还在球网附近）玩家根本走不过去：球桌会挡住他，永远差一截够不着。
+		if (!frozen && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+			&& ball.pos.z > playerState.pos.z - 1.15f) {
+			frozen = true;
+			tutorialFreezeBall = true;
+			holdPos = ball.pos;
+			ball.vel = glm::vec3(0.0f);
+			if (ballNode != NULL) ballNode->position = ball.pos;
+			std::cout << "[教程] 实战：球停在 (" << ball.pos.x << "," << ball.pos.y << ","
+				<< ball.pos.z << ")，走过去打" << std::endl;
+		}
+		if (frozen && ball.active) {
+			ball.pos = holdPos;
+			ball.vel = glm::vec3(0.0f);
+			ball.bouncedOn[0] = true;
+			if (ballNode != NULL) ballNode->position = ball.pos;
 		}
 		break;
 
@@ -634,6 +654,34 @@ bool tutorialKey(int key)
 				hitDone[k] = true;
 				std::cout << "[教程] 按下 " << (k == 0 ? "J" : (k == 1 ? "K" : "L")) << " 接球" << std::endl;
 			}
+		}
+	}
+
+	// ---- 第 6 步实战：球停住了，先走过去，站到了再按键 ----
+	if (step == TS_MATCH && frozen) {
+		int k = -1;
+		if (key == GLFW_KEY_U || key == GLFW_KEY_J || key == GLFW_KEY_M) k = 0;
+		if (key == GLFW_KEY_I || key == GLFW_KEY_K || key == GLFW_KEY_COMMA) k = 1;
+		if (key == GLFW_KEY_O || key == GLFW_KEY_L || key == GLFW_KEY_PERIOD) k = 2;
+		if (k >= 0) {
+			// 「走到了」用水平距离判：球桌这一侧、离球一米出头就算站到位
+			float dx = holdPos.x - playerState.pos.x;
+			float dz = holdPos.z - playerState.pos.z;
+			bool near = (sqrtf(dx * dx + dz * dz) <= 1.25f);
+			if (!near) {
+				std::cout << "[教程] 还没走到球那儿，先过去" << std::endl;
+				return true;		// 吞掉按键：原地别空挥，走过去再按
+			}
+			// 到位了：把球贴到这个动作的框心再放开冻结，保证这一拍一定打得到
+			ball.pos = reachBoxCenter(0, k);
+			ball.vel = glm::vec3(0.0f);
+			ball.bouncedOn[0] = true;
+			holdPos = ball.pos;
+			frozen = false;
+			tutorialFreezeBall = false;
+			if (ballNode != NULL) ballNode->position = ball.pos;
+			std::cout << "[教程] 实战：站到位了，出这一拍" << std::endl;
+			return false;			// 交给比赛去挥拍
 		}
 	}
 
@@ -862,6 +910,11 @@ void tutorialDraw()
 	// 「做得好！」短暂提示
 	if (okT > 0.0f) {
 		drawHudTextSolid("m_tut_ok", cx, bandY + bandH + 26.0f * hs, 30.0f * hs, 0.45f, 1.0f, 0.65f);
+	}
+
+	// 第 6 步实战：AI 把球打回来、球停住了 → 提醒「走过去再打」
+	if (step == TS_MATCH && frozen) {
+		drawHudTextSolid("m_tut_walk_hit", cx, bandY + bandH + 26.0f * hs, 28.0f * hs, 0.55f, 1.0f, 0.70f);
 	}
 
 	// ---- 进度：当前这一步还差什么 ----

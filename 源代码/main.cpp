@@ -1080,8 +1080,18 @@ int main(int argc, char** argv)
 				}
 			}
 
+			// 自检专用：教程实战（第 6 步）AI 回球会被冻住，玩家得自己走过去再按键。
+			// 这里让走位段（下面）把人带到球边，站到位之后再敲 J，验证整条链路
+			if (tutorialActive() && tutorialFreezeBall && !tutorialLockMove()) {
+				static int tutMatchSeq = 0;
+				if (playerState.swing <= 0.0f && (++tutMatchSeq % 30) == 0) {
+					key_callback(window, GLFW_KEY_J, 0, GLFW_PRESS, 0);
+				}
+			}
+
 			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
-			if (!tutorialLockMove() && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+			// 球被教程冻住的时候不许走这条路：否则会绕开 tutorialKey，球也飞不出去
+			if (!tutorialLockMove() && !tutorialFreezeBall && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
 				&& playerState.swing <= 0.0f) {
 				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
 				if (ballInReach(0, ball.pos, act)) {
@@ -1093,7 +1103,10 @@ int main(int argc, char** argv)
 
 			// 自检专用：让玩家按正常速度横向走到球的位置附近，模拟真人站位
 			// （自动模式下没人按键，不这样跑就没法验证「拍面附近才接得住」）
-			if (!tutorialLockMove() && ball.active && ball.lastHitter == 1) {
+			// 教程实战里只在球被冻住之后才走：不然会在球还在飞的时候提前贴上去，
+			// 冻结判定就被带到球网附近，出图看着像「球停在桌子中间够不着」
+			if (!tutorialLockMove() && (!tutorialActive() || tutorialFreezeBall)
+				&& ball.active && ball.lastHitter == 1) {
 				float step = PLAYER_SPEED * dt;
 				float dx = ball.pos.x - playerState.pos.x;
 				if (dx > step) dx = step;

@@ -282,6 +282,7 @@ New-UiText "第 4 步 · 球停在你面前，按 J / K / L 打回去" "m_tut_s4
 New-UiText "第 5 步 · U I O / M , . 也是击球键，只是方向不同" "m_tut_s5.png" 30 4 -Alpha
 New-UiText "第 6 步 · 和入门 AI 打一局，打完就毕业" "m_tut_s6.png" 30 4 -Alpha
 New-UiText "按 J / K / L 把球打回去！" "m_tut_hit_go.png" 30 4 -Alpha
+New-UiText "走到球那里，再按击球键打回去" "m_tut_walk_hit.png" 26 4 -Alpha
 New-UiText "Enter 继续" "m_tut_enter.png" 22 4 -Alpha
 New-UiText "Esc 退出教程" "m_tut_esc.png" 22 4 -Alpha
 
