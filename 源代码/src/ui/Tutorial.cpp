@@ -29,6 +29,7 @@
 #include "../game/Match.h"
 #include "../game/Ball.h"
 #include "../world/Scoreboard.h"
+#include "../audio/Audio.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -574,11 +575,12 @@ void tutorialUpdate(float dt)
 			enterStep(TS_DONE);
 			break;
 		}
-		// ★实战也带辅助：AI 把球打回来、球在我方台面弹过、并且已经飞到他身前 1.15 米以内，
-		//   就把球停在原处，让玩家自己走过去、站到了再按击球键——这一段教的是「跑位 + 出手」。
-		//   冻太早（球还在球网附近）玩家根本走不过去：球桌会挡住他，永远差一截够不着。
+		// ★实战也带辅助：AI 把球打回来、球在我方台面弹过，并且**真的飞出球台端线**之后，
+		//   才把它停在原处，让玩家自己走过去、站到了再按击球键——这一段教的是「跑位 + 出手」。
+		//   球台端线在 z ≈ 1.37，取 1.55 让它明确飞出台面再停：
+		//   球还在台面上方就冻住的话，中间隔着整张球桌，玩家怎么走都够不着（这就是上一版的 bug）。
 		if (!frozen && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
-			&& ball.pos.z > playerState.pos.z - 1.15f) {
+			&& ball.pos.z > 1.55f) {
 			frozen = true;
 			tutorialFreezeBall = true;
 			holdPos = ball.pos;
@@ -664,11 +666,13 @@ bool tutorialKey(int key)
 		if (key == GLFW_KEY_I || key == GLFW_KEY_K || key == GLFW_KEY_COMMA) k = 1;
 		if (key == GLFW_KEY_O || key == GLFW_KEY_L || key == GLFW_KEY_PERIOD) k = 2;
 		if (k >= 0) {
-			// 「走到了」用水平距离判：球桌这一侧、离球一米出头就算站到位
+			// 「走到了」用水平距离判：球出台后一般就在身前 0.7 米上下，
+		// 主要差在左右——走两步把身位对上去就算到位
 			float dx = holdPos.x - playerState.pos.x;
 			float dz = holdPos.z - playerState.pos.z;
-			bool near = (sqrtf(dx * dx + dz * dz) <= 1.25f);
+			bool near = (sqrtf(dx * dx + dz * dz) <= 1.55f);
 			if (!near) {
+				audioPlay("bounce", 0.45f);		// 让玩家听得出「这一下不算」，不是按键坏了
 				std::cout << "[教程] 还没走到球那儿，先过去" << std::endl;
 				return true;		// 吞掉按键：原地别空挥，走过去再按
 			}
