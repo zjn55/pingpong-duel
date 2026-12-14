@@ -264,6 +264,14 @@ struct NetScanPkt
 	uint8_t  bo;			// 应答时才有意义：1 / 3 / 5 / 7
 	uint8_t  players;		// 应答时才有意义：房里几个人
 	uint32_t hostId;		// 房主的随机标识：一台机器有多个网卡时，靠它认出「同一个房」
+
+	// 房主的全部 IPv4（网络序）+ 个数。
+	// 为什么要带：房主装了 VMware / Hyper-V 的话，UDP 回包的源地址常常是那张虚拟网卡
+	// （192.168.x），对面拿去连是连不通的。把真实网卡地址一起带过去，
+	// 找房方就能挑「和我同一网段」的那个 IP 去连。
+	uint32_t addrs[4];
+	uint8_t  addrCount;
+	uint8_t  pad[3];
 };
 #pragma pack(pop)
 
@@ -349,12 +357,25 @@ static void scanEarPump()
 		}
 
 		NetScanPkt r;
+		memset(&r, 0, sizeof(r));
 		r.magic = NET_SCAN_MAGIC;
 		r.kind = NET_SCAN_ANSWER;
 		r.mode = itemMode ? 1 : 0;
 		r.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
 		r.players = (uint8_t)(gRoomCount > 0 ? gRoomCount : 1);
 		r.hostId = gScanMyId;
+
+		// 把所有网卡地址都塞进去（最多 4 个），对面按同网段挑一个
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			if (mn > 4) mn = 4;
+			for (int k = 0; k < mn; k++) {
+				unsigned long a = inet_addr(mine[k]);
+				if (a == INADDR_NONE) continue;
+				r.addrs[r.addrCount++] = a;
+			}
+		}
 		sendto(gScanEar, (const char*)&r, sizeof(r), 0, (sockaddr*)&from, fromLen);
 	}
 #endif
@@ -447,7 +468,7 @@ void netScanPump()
 	if (!gScanRunning || gScanSock == INVALID_SOCKET) return;
 
 	while (true) {
-		char buf[128];
+		char buf[256];
 		sockaddr_in from;
 		int fromLen = (int)sizeof(from);
 		int n = recvfrom(gScanSock, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
@@ -456,29 +477,54 @@ void netScanPump()
 		NetScanPkt* p = (NetScanPkt*)buf;
 		if (p->magic != NET_SCAN_MAGIC || p->kind != NET_SCAN_ANSWER) continue;
 
-		const char* ip = inet_ntoa(from.sin_addr);
-		if (ip == NULL || ip[0] == '\0') continue;
+		// 先在「房主报上来的所有地址」里挑一个：优先和我同一 /24 段的，
+		// 都不在同一段就用第一个（单网卡 / 同机自测就是它）
+		char cand[24];
+		strncpy_s(cand, sizeof(cand), inet_ntoa(from.sin_addr), _TRUNCATE);
+		{
+			char mine[4][32] = { {0} };
+			int mn = netLocalIPv4(mine, 4);
+			bool got = false;					// 是否已经有一个「兜底」候选
+			for (int k = 0; k < (int)p->addrCount && k < 4; k++) {
+				in_addr a;
+				a.s_addr = p->addrs[k];
+				const char* s = inet_ntoa(a);
+				if (s == NULL || s[0] == '\0') continue;
 
-		// 去重：同一台机器有几块网卡（有线 + 虚拟网卡 + 回环）就会回好几份，
-		// 用 hostId 认出来是同一个房，只留一条；若来的这条和我在同一 /24 段，
-		// 就把原来那条换成它（同网段的地址最可能连得通）
+				bool same = false;
+				for (int m = 0; m < mn; m++) {
+					if (scanSameSubnet(mine[m], s)) { same = true; break; }
+				}
+				if (same) {						// 同网段：直接用它，最可能连得通
+					strncpy_s(cand, sizeof(cand), s, _TRUNCATE);
+					got = false;
+					break;
+				}
+				if (!got) {						// 先记下第一个不同网段的当兜底
+					strncpy_s(cand, sizeof(cand), s, _TRUNCATE);
+					got = true;
+				}
+			}
+		}
+
+		// 去重：同一台机器有几块网卡就会回好几份，用 hostId 认出来是同一个房
 		bool sameSubnet = false;
 		{
 			char mine[4][32] = { {0} };
 			int mn = netLocalIPv4(mine, 4);
 			for (int k = 0; k < mn; k++) {
-				if (scanSameSubnet(mine[k], ip)) { sameSubnet = true; break; }
+				if (scanSameSubnet(mine[k], cand)) { sameSubnet = true; break; }
 			}
 		}
 
 		int exist = -1;
 		for (int i = 0; i < gHitCount; i++) {
 			if (gHits[i].hostId == p->hostId) { exist = i; break; }
-			if (strcmp(gHits[i].ip, ip) == 0) { exist = i; break; }
+			if (strcmp(gHits[i].ip, cand) == 0) { exist = i; break; }
 		}
 		if (exist >= 0) {
 			if (sameSubnet) {
-				strncpy_s(gHits[exist].ip, sizeof(gHits[exist].ip), ip, _TRUNCATE);
+				strncpy_s(gHits[exist].ip, sizeof(gHits[exist].ip), cand, _TRUNCATE);
 				gHits[exist].hostId = p->hostId;
 			}
 			continue;
@@ -486,7 +532,7 @@ void netScanPump()
 		if (gHitCount >= 10) continue;
 
 		NetScanHit& h = gHits[gHitCount++];
-		strncpy_s(h.ip, sizeof(h.ip), ip, _TRUNCATE);
+		strncpy_s(h.ip, sizeof(h.ip), cand, _TRUNCATE);
 		h.mode = p->mode;
 		h.bo = p->bo;
 		h.players = p->players;
@@ -507,6 +553,143 @@ const char* netScanIP(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].ip 
 int  netScanMode(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].mode : 0; }
 int  netScanBo(int i)   { return (i >= 0 && i < gHitCount) ? gHits[i].bo : 0; }
 int  netScanPlayers(int i) { return (i >= 0 && i < gHitCount) ? gHits[i].players : 0; }
+
+// ---------------------------------------------------------------------------
+// 远程联机：向中继要一份「现在开着哪些房」的清单
+//
+// 为什么是同步的：这一步只在用户点「刷新房间」时跑一次，跑完就关连接，
+// 不像对局那样每帧都要收发。给它 0.8 秒的总预算，超时就当没找到，
+// 卡顿上限也就这么长；换来的是「不用为它维护一整套异步状态机」。
+// ---------------------------------------------------------------------------
+static char gRelayCode[20][8];
+static int  gRelayBo[20];
+static int  gRelayPlayers[20];
+static int  gRelayMode[20];
+static int  gRelayListCount = 0;
+
+static bool relayRecvAll(SOCKET s, char* buf, int need)
+{
+	int got = 0;
+	while (got < need) {
+		int n = recv(s, buf + got, need - got, 0);
+		if (n <= 0) return false;
+		got += n;
+	}
+	return true;
+}
+
+// 参数：addr —— const char*，"主机:端口"（省略端口按 NET_RELAY_PORT）
+//       timeoutSec —— float，整轮预算秒数
+// 返回：int，拿到几个房间（同时写进 gRelayCode 等，最多 20）
+int netRelayListRooms(const char* addr, float timeoutSec)
+{
+	gRelayListCount = 0;
+#ifndef NET_DISABLED
+	if (addr == NULL || addr[0] == '\0') return 0;
+
+	char host[192];
+	uint16_t port = NET_RELAY_PORT;
+	const char* colon = strrchr(addr, ':');
+	if (colon != NULL) {
+		size_t hl = (size_t)(colon - addr);
+		if (hl >= sizeof(host)) return 0;
+		memcpy(host, addr, hl);
+		host[hl] = '\0';
+		int p = atoi(colon + 1);
+		if (p > 0 && p < 65536) port = (uint16_t)p;
+	}
+	else {
+		strncpy_s(host, sizeof(host), addr, _TRUNCATE);
+	}
+
+	scanWsaUp();
+	addrinfo hints;
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	addrinfo* res = NULL;
+	if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
+
+	sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_addr = ((sockaddr_in*)res->ai_addr)->sin_addr;
+	sa.sin_port = htons(port);
+	freeaddrinfo(res);
+
+	SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s == INVALID_SOCKET) return 0;
+
+	u_long nb = 1;
+	ioctlsocket(s, FIONBIO, &nb);
+	bool ok = false;
+	if (connect(s, (sockaddr*)&sa, sizeof(sa)) == 0) {
+		ok = true;									// 本机/局域网：直接就通了
+	}
+	else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+		// 这里手写 fd_set 而不用 FD_ZERO/FD_SET 宏：那套宏在 winsock2.h 里靠 FAR 展开，
+		// 本工程 include 顺序（Angel.h 在前面）会让 FAR 变成未定义标识符，编译直接报错
+		fd_set wf;
+		memset(&wf, 0, sizeof(wf));
+		wf.fd_count = 1;
+		wf.fd_array[0] = s;
+		timeval tv;
+		tv.tv_sec = (long)timeoutSec;
+		tv.tv_usec = 0;
+		if (select(0, NULL, &wf, NULL, &tv) > 0) {
+			int err = 0;
+			int len = (int)sizeof(err);
+			getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len);
+			ok = (err == 0);
+		}
+	}
+	if (!ok) { closesocket(s); return 0; }
+
+	nb = 0;
+	ioctlsocket(s, FIONBIO, &nb);
+	DWORD tmo = (DWORD)(timeoutSec * 1000.0f);
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tmo, sizeof(tmo));
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tmo, sizeof(tmo));
+
+	// 发 [4 字节小端长度=1][类型 5 LIST]
+	char frame[5];
+	frame[0] = 1; frame[1] = 0; frame[2] = 0; frame[3] = 0;
+	frame[4] = 5;
+	if (send(s, frame, 5, 0) != 5) { closesocket(s); return 0; }
+
+	char head[4];
+	if (!relayRecvAll(s, head, 4)) { closesocket(s); return 0; }
+	int len = (int)(unsigned char)head[0] | ((int)(unsigned char)head[1] << 8)
+		| ((int)(unsigned char)head[2] << 16) | ((int)(unsigned char)head[3] << 24);
+	if (len < 1 || len > 512) { closesocket(s); return 0; }
+
+	char body[512];
+	if (!relayRecvAll(s, body, len)) { closesocket(s); return 0; }
+	closesocket(s);
+
+	if (body[0] != 21) return 0;					// S_LIST
+	int cnt = (unsigned char)body[1];
+	if (cnt > 20) cnt = 20;
+	for (int i = 0; i < cnt; i++) {
+		const char* p = body + 2 + i * 9;
+		if (p + 9 > body + len) break;
+		memcpy(gRelayCode[gRelayListCount], p, 6);
+		gRelayCode[gRelayListCount][6] = '\0';
+		gRelayBo[gRelayListCount] = (unsigned char)p[6];
+		gRelayPlayers[gRelayListCount] = (unsigned char)p[7];
+		gRelayMode[gRelayListCount] = (unsigned char)p[8];
+		gRelayListCount++;
+	}
+	std::cout << "[联机] 服务器上有 " << gRelayListCount << " 个房间" << std::endl;
+#endif
+	return gRelayListCount;
+}
+
+int  netRelayListCount() { return gRelayListCount; }
+const char* netRelayListCode(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayCode[i] : ""; }
+int  netRelayListBo(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayBo[i] : 0; }
+int  netRelayListPlayers(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayPlayers[i] : 0; }
+int  netRelayListMode(int i) { return (i >= 0 && i < gRelayListCount) ? gRelayMode[i] : 0; }
 
 // ---------------------------------------------------------------------------
 // 建 / 关 会话

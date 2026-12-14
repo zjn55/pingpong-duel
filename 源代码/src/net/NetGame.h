@@ -69,6 +69,18 @@ int  netScanMode(int i);				// 第 i 个房间的模式（0 经典 / 1 道具）
 int  netScanBo(int i);					// 第 i 个房间的赛制（1 / 3 / 5 / 7）
 int  netScanPlayers(int i);				// 第 i 个房间现在几个人
 
+// ---- 远程联机的房间列表（中继 LIST）----
+// 同步向中继要一份「现在开着哪些房」，最多 20 个；只在点「刷新」时调一次
+// 参数：addr —— const char*，"主机:端口"（省略端口按 45679）
+//       timeoutSec —— float，整轮预算秒数（建议 0.8）
+// 返回 int：拿到几个房（0 = 没连上 / 服务器上没房）
+int  netRelayListRooms(const char* addr, float timeoutSec);
+int  netRelayListCount();				// 上次列表拿到几个
+const char* netRelayListCode(int i);	// 第 i 个房间的房间号（6 位）
+int  netRelayListBo(int i);				// 第 i 个房间的赛制（1 / 3 / 5 / 7）
+int  netRelayListPlayers(int i);		// 第 i 个房间现在几个人
+int  netRelayListMode(int i);			// 第 i 个房间的模式（0 经典 / 1 道具）
+
 // ---- 开局 ----
 void netRequestStart();					// 按 Enter：本机开始，同时通知对方一起开始
 void netBeginMatchNow();				// 内部：真正 matchStart + 打开联机模式

@@ -252,3 +252,13 @@ New-UiText "左" "m_item_l.png" 30 4 -Alpha
 New-UiText "中" "m_item_m.png" 30 4 -Alpha
 New-UiText "右" "m_item_r.png" 30 4 -Alpha
 New-UiText "上一局胜者 · 效果减半" "m_item_half.png" 24 4 -Alpha
+
+# ---- 联机中心（第 42 轮）：两个 tab + 找房面板 ----
+New-UiText "局域网联机" "m_tab_lan.png" 34
+New-UiText "远程联机" "m_tab_wan.png" 34
+New-UiText "刷新" "m_refresh.png" 28
+New-UiText "人" "m_pl_icon.png" 26
+New-UiText "正在扫描…" "m_scan_ing.png" 28
+New-UiText "服务器上没有开着的房间" "m_scan_none2.png" 24
+New-UiText "开局" "m_net_start.png" 30
+New-UiText "先填服务器地址" "m_need_addr.png" 26
