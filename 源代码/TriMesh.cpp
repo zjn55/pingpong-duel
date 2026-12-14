@@ -498,6 +498,50 @@ void TriMesh::generateDisk(int num_division, float radius)
 	storeFacesPoints();
 }
 
+// ---------------------------------------------------------------------------
+// 圆环带：外半径 outer、内半径 inner，平躺在 XY 平面，法线朝 +Z
+// 每段环带拆成两个三角形（四个顶点：内起、外起、外终、内终），
+// 不用索引导向的公共顶点——环带用得少，展开写最不容易出错。
+// 参数：num_division 一圈切几段（越大越圆），inner 内半径，outer 外半径
+// ---------------------------------------------------------------------------
+void TriMesh::generateRing(int num_division, float inner, float outer)
+{
+	cleanData();
+
+	int n = (num_division < 8) ? 8 : num_division;
+	float step = 2.0f * (float)M_PI / (float)n;
+
+	for (int i = 0; i < n; ++i)
+	{
+		float a0 = i * step;
+		float a1 = (i + 1) * step;
+
+		float ang[4] = { a0, a0, a1, a1 };
+		float rad[4] = { inner, outer, outer, inner };
+
+		int base = (int)vertex_positions.size();
+		for (int k = 0; k < 4; ++k)
+		{
+			float x = rad[k] * cosf(ang[k]);
+			float y = rad[k] * sinf(ang[k]);
+			vertex_positions.push_back(glm::vec3(x, y, 0.0f));
+			vertex_normals.push_back(glm::vec3(0.0f, 0.0f, 1.0f));
+			vertex_colors.push_back(glm::vec3(1.0f, 1.0f, 1.0f));
+			// UV 按外接正方形铺开，贴图（如果有）正好是一整圈
+			vertex_textures.push_back(glm::vec2(0.5f + 0.5f * x / outer, 0.5f + 0.5f * y / outer));
+		}
+
+		faces.push_back(vec3i(base, base + 1, base + 2));
+		faces.push_back(vec3i(base, base + 2, base + 3));
+	}
+
+	normal_index = faces;
+	color_index = faces;
+	texture_index = faces;
+
+	storeFacesPoints();
+}
+
 void TriMesh::generateCone(int num_division, float radius, float height)
 {
 	cleanData();

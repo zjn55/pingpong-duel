@@ -81,6 +81,10 @@ public:
 
 	void generateCylinder(int num_division, float radius, float height);
 	void generateDisk(int num_division, float radius);
+
+	// 生成一个平躺在 XY 平面（法线 +Z）上的圆环带：外半径 outer、内半径 inner
+	// 用途：新手教程里给停住的球套一圈红色光圈（节点绕 X 转 -90 度就变成水平的光环）
+	void generateRing(int num_division, float inner, float outer);
 	void generateCone(int num_division, float radius, float height);
 
 	// 生成球体（半径、经线数、纬线数）

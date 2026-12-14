@@ -227,6 +227,9 @@ void display()
 		}
 	}
 
+	// ---- 新手教程：停球时球外面那圈向里收缩的红色光圈（世界空间，带透明混合）----
+	tutorialDraw3D();
+
 	// ---- 屏幕提示层 ----
 	drawHud();
 
@@ -1067,31 +1070,27 @@ int main(int argc, char** argv)
 					autoServeDelay = 0.6f;
 				}
 			}
-			// 自检专用：教程第 4 步球是钉死不动等玩家按键的。这里不替玩家走位、也不按球高挑动作，
-			// 改成「球一停住就敲一下 J / K / L」—— 把 tutorialKey 记账 + 真实挥拍这条链路一起跑一遍
-			// （键序用独立计数器轮转：靠帧号取模会和球的冻结周期锁相，永远只敲到同一个键）
-			if (tutorialLockMove()) {
+			// 自检专用：教程里球被冻住（第 4 步接球练习 / 第 6 步实战），
+			// 下面那段走位会把人带到球边；这里等「站到位、球在判定框里」再敲击球键。
+			// 第 4 步要求 J / K / L 各打一次，就轮着敲（键序用独立计数器，
+			// 靠帧号取模会和冻结周期锁相，永远只敲到同一个键）
+			if (tutorialActive() && tutorialFreezeBall) {
 				static int tutKeySeq = 0;
-				if (tutorialFreezeBall && playerState.swing <= 0.0f
-					&& frameCount > 0 && (frameCount % 12) == 0) {
-					static const int tutKeys[3] = { GLFW_KEY_J, GLFW_KEY_K, GLFW_KEY_L };
-					key_callback(window, tutKeys[tutKeySeq % 3], 0, GLFW_PRESS, 0);
+				static const int tutKeys[3] = { GLFW_KEY_J, GLFW_KEY_K, GLFW_KEY_L };
+				int act = tutKeys[tutKeySeq % 3];
+				if (playerState.swing <= 0.0f && frameCount > 0 && (frameCount % 10) == 0
+					&& ballInReach(0, ball.pos, act, 1.0f)) {
+					key_callback(window, act, 0, GLFW_PRESS, 0);
 					tutKeySeq++;
-				}
-			}
-
-			// 自检专用：教程实战（第 6 步）AI 回球会被冻住，玩家得自己走过去再按键。
-			// 这里让走位段（下面）把人带到球边，站到位之后再敲 J，验证整条链路
-			if (tutorialActive() && tutorialFreezeBall && !tutorialLockMove()) {
-				static int tutMatchSeq = 0;
-				if (playerState.swing <= 0.0f && (++tutMatchSeq % 30) == 0) {
-					key_callback(window, GLFW_KEY_J, 0, GLFW_PRESS, 0);
 				}
 			}
 
 			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
 			// 球被教程冻住的时候不许走这条路：否则会绕开 tutorialKey，球也飞不出去
-			if (!tutorialLockMove() && !tutorialFreezeBall && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
+			// 自检专用：按球的高度挑动作，球进盒就按（走的是同一套 tryHitAt 接口）
+			// 教程里一律走 tutorialKey 那条路（第 4 步要三个键各一次、第 6 步要先走到球边），
+			// 这里插一脚会把球在 freeze 之前就抽回去，教程的停球判定直接被跳过
+			if (!tutorialActive() && ball.active && ball.lastHitter == 1 && ball.bouncedOn[0]
 				&& playerState.swing <= 0.0f) {
 				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
 				if (ballInReach(0, ball.pos, act)) {

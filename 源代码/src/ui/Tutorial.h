@@ -29,8 +29,8 @@ bool tutorialActive();
 bool tutorialShowHints();
 
 // 现在要不要冻住玩家的走位？
-// 第 4 步（球停在面前等你按 J / K / L）第 true：
-// 玩家站定不动，球才不会「跟着人跑」、人也不会一直去追球。
+// 已经不再锁了（第 4 步改成「球停在原地，玩家自己走过去打」），
+// 接口留着是为了调用点不用大改，始终返回 false。
 bool tutorialLockMove();
 
 // 每帧推进（在主循环 matchUpdate 之后调用）
@@ -38,6 +38,10 @@ void tutorialUpdate(float dt);
 
 // 画引导层（在 drawHud() 之后调用，自己管 2D 层的 begin/end）
 void tutorialDraw();
+
+// 画世界空间里的特效（停球时那圈向球心收缩的红色光圈）
+// 必须在场景 drawNode(rootNode) 之后、drawHud() 之前调用
+void tutorialDraw3D();
 
 // 键盘入口。返回 true = 这个键被教程吃掉了，不要再往下传给比赛
 // 参数：key —— int，GLFW 键码
