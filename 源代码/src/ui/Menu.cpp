@@ -1194,7 +1194,7 @@ void menuDraw()
 
 	// 全屏暗罩（让 3D 场景退到后面）
 	// 主菜单现在是馆外全景夜景：暗罩轻一点（0.26），别把整栋建筑压黑
-	float veilA = (menuPage == MP_MAIN) ? 0.26f : 0.42f;
+	float veilA = 0.42f;
 	hudDrawRect(0.0f, 0.0f, W, H, 0.02f, 0.03f, 0.05f, veilA);
 
 	// 面板：联机已经连上时整块收起来，屏幕上只留一句提示（见下面 MP_NET 分支）

@@ -128,14 +128,13 @@ void init()
 
 	buildScene();
 
-	// 主菜单背景 = 至柔馆馆外全景：先把比赛场地藏起来，只留整座球馆
-	// （方砖楼 + 屋顶露天球场 + 玻璃幕墙 + 灰石台阶红看台 + 广场）
-	// 馆外不能走动，只能在这里用相机俯瞰 / 拖动环绕整栋建筑
+	// 主菜单背景 = 球馆内部（比赛场地先藏起来，只留整座球馆和 8 张静态球台），
+	// 相机在馆内自由浏览：半径 7 米、偏右前方俯视（和原来的自由视角一致）
 	sceneSetArenaVisible(0);
-	camera->radius = 50.0f;
-	camera->rotateAngle = 24.0f;
-	camera->upAngle = 18.0f;
-	viewTarget = glm::vec3(0.0f, 5.2f, -0.5f);
+	camera->radius = 7.0f;
+	camera->rotateAngle = 22.0f;
+	camera->upAngle = 17.0f;
+	viewTarget = glm::vec3(0.0f, 1.15f, 0.0f);
 
 	// 音效：读 assets/sounds/*.wav，起 waveOut 混音线程（没声卡就静音跑）
 	audioInit("assets/sounds");
@@ -270,12 +269,9 @@ void display()
 		hallWalkCamera(eye3, at3);
 	}
 	else {
-		// 自由浏览：绕球馆的轨道相机
-		//   主菜单背景 = 馆外全景（相机在广场上空，不夹回馆内）
-		//   其它（如 --idle 自检）= 还是夹在球馆内部
 		camera->updateCamera();
 		eye3 = glm::vec3(camera->eye.x, camera->eye.y, camera->eye.z);
-		if (gameState != GS_MENU) clampCameraInRoom(eye3);
+		clampCameraInRoom(eye3);
 		at3 = viewTarget;
 	}
 
@@ -847,12 +843,6 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 
 	camera->rotateAngle -= (float)dx * 0.35f * camSens;
 	camera->upAngle += (float)dy * 0.25f * camSens;
-	if (gameState == GS_MENU) {
-		// 主菜单馆外全景：别把相机拖到地面以下，也别拖到正上方
-		if (camera->upAngle > 78.0f) camera->upAngle = 78.0f;
-		if (camera->upAngle < 3.0f) camera->upAngle = 3.0f;
-		return;
-	}
 	if (camera->upAngle > 88.0f) camera->upAngle = 88.0f;
 	if (camera->upAngle < -10.0f) camera->upAngle = -10.0f;
 }
@@ -868,12 +858,6 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 	}
 
 	camera->radius -= (float)yoffset * 0.25f;
-	if (gameState == GS_MENU) {
-		// 主菜单馆外全景：半径 18~72 米（滚轮一圈约 3 格 = 0.75 米）
-		if (camera->radius < 18.0f) camera->radius = 18.0f;
-		if (camera->radius > 72.0f) camera->radius = 72.0f;
-		return;
-	}
 	if (camera->radius < 1.2f) camera->radius = 1.2f;
 	if (camera->radius > 15.0f) camera->radius = 15.0f;
 }
