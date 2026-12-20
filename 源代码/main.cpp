@@ -128,14 +128,14 @@ void init()
 
 	buildScene();
 
-	// 主菜单背景 = 球馆馆外全景：先把比赛场地（球桌/球/选手/长椅/比分牌）藏起来，
-	// 只留整座球馆（含外墙、屋顶、雨棚、招牌、门前广场）+ 8 张静态球台；
-	// 相机退到馆外广场上空（半径 34 米、略偏右前方），把整栋建筑框进画面
+	// 主菜单背景 = 至柔馆馆外全景：先把比赛场地藏起来，只留整座球馆
+	// （方砖楼 + 屋顶露天球场 + 玻璃幕墙 + 灰石台阶红看台 + 广场）
+	// 馆外不能走动，只能在这里用相机俯瞰 / 拖动环绕整栋建筑
 	sceneSetArenaVisible(0);
-	camera->radius = 44.0f;
-	camera->rotateAngle = 21.0f;
-	camera->upAngle = 12.0f;
-	viewTarget = glm::vec3(0.0f, 2.6f, -0.5f);
+	camera->radius = 50.0f;
+	camera->rotateAngle = 24.0f;
+	camera->upAngle = 18.0f;
+	viewTarget = glm::vec3(0.0f, 5.2f, -0.5f);
 
 	// 音效：读 assets/sounds/*.wav，起 waveOut 混音线程（没声卡就静音跑）
 	audioInit("assets/sounds");
@@ -335,9 +335,6 @@ void display()
 
 	// 递归绘制整个场景图（球馆 + 比赛场地）
 	drawNode(rootNode, identity);
-
-	// 入口半透明玻璃门（开混合单独画，能透出馆内的灯）
-	hallDrawGlass();
 
 	// 吊灯光晕 + 球台悬停光圈（加色混合叠在主画面上）
 	hallDrawOverlay();
@@ -1556,12 +1553,8 @@ int main(int argc, char** argv)
 			netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
 		}
 
-		// ---- 球馆每帧更新：入口玻璃门自动开关 + 灯晕 billboard + 悬停光圈呼吸 ----
+		// ---- 球馆每帧更新：灯晕 billboard + 悬停光圈呼吸 ----
 		{
-			// 玻璃门：馆内用角色实时位置；菜单 / 其它状态按站在门口算（门开着迎客）
-			glm::vec3 doorPos = (gameState == GS_HALL) ? hallWalkPos : glm::vec3(0.0f, 0.0f, 9.4f);
-			hallUpdateDoors(dt, doorPos);
-
 			float hyaw = 0.0f;
 			if (gameState == GS_MENU || gameState == GS_IDLE) hyaw = camera->rotateAngle;
 			else if (gameState == GS_HALL) hyaw = hallWalkCamYawDeg();

@@ -258,7 +258,7 @@ def gen_banner():
         d.line((0, y, W, y), fill=c)
     d.rectangle((0, 0, W, 8), fill=(250, 210, 60))
     d.rectangle((0, H - 8, W, H), fill=(250, 210, 60))
-    d.text((W // 2, H // 2), "深圳大学北区乒乓球馆", font=font(72), fill=(252, 252, 255), anchor="mm")
+    d.text((W // 2, H // 2), "深圳大学小球馆 · 乒乓球馆", font=font(72), fill=(252, 252, 255), anchor="mm")
     img.save(os.path.join(ASSETS, "banner.png"))
     print("banner.png", img.size)
 
@@ -328,8 +328,8 @@ def ui_text(text, filename, fontsize=56, pad=4):
 
 def gen_ui():
     ui_text("进入球馆", "m_hall.png", 48)
-    ui_text("深圳大学北区乒乓球馆", "m_hall_title.png", 30)
-    ui_text("WASD 走动 · 拖动鼠标转视角 · 点击球台开始比赛 · 走出大门到馆外看全景 · Esc 返回", "m_hall_hint.png", 24)
+    ui_text("深圳大学小球馆 · 至柔馆", "m_hall_title.png", 30)
+    ui_text("WASD 走动 · 拖动鼠标转视角 · 点击球台开始比赛 · Esc 返回", "m_hall_hint.png", 24)
     ui_text("对准球台，点击开始比赛", "m_hall_pick.png", 34)
     # 主菜单底部提示换成球馆版（原来写的是「Enter 快速开始 / 比赛中按 Tab 回菜单」）
     ui_text("Enter 进入球馆 · Esc 退出 · 馆内点击球台开局", "m_hint.png", 24)
@@ -894,7 +894,292 @@ def gen_column():
     print("hall_column.png", img.size)
 
 
+# ===========================================================================
+# 14. 深圳大学粤海校区「至柔馆（小球馆）」真实外观贴图
+#     参考航拍：浅蓝白方砖平顶楼，屋顶围网露天球场（3 片蓝色场地 + 红跑道 + 绿底），
+#     正面下部 3 组深色玻璃幕墙（中间一组多格玻璃砖），前面是灰石台阶和红看台
+# ===========================================================================
+def _tile_wall(W, H, span_w, span_h, seed=1, top_k=1.05, bot_k=0.90):
+    """浅蓝白方砖墙：按真实米数画 0.6m 方砖分缝 + 每块砖轻微明暗差，返回 float32 数组"""
+    rnd = np.random.RandomState(seed)
+    arr = np.zeros((H, W, 3), dtype=np.float32)
+    base = np.array([176, 190, 208], dtype=np.float32)      # 浅蓝白瓷砖
+    # 上亮下暗一点（模拟天光）
+    v = np.linspace(0.0, 1.0, H)[:, None, None]
+    k = top_k * (1 - v) + bot_k * v
+    arr += base[None, None, :] * k
+    # 砖缝（0.6m 网格）
+    tw = max(4, int(round(W * 0.6 / span_w)))
+    th = max(4, int(round(H * 0.6 / span_h)))
+    for r in range(0, H, th):
+        arr[r:r + 2, :, :] *= 0.80
+    for c in range(0, W, tw):
+        arr[:, c:c + 2, :] *= 0.80
+    # 单块砖轻微色差 / 污渍
+    for r in range(0, H, th):
+        for c in range(0, W, tw):
+            j = rnd.uniform(0.965, 1.035)
+            arr[r + 2:r + th - 1, c + 2:c + tw - 1, :] *= j
+    arr += rnd.randn(H, W, 1) * 2.6
+    return np.clip(arr, 0, 255)
+
+
+def _draw_glass_bay(img, x0, y0, x1, y1, cols, rows, mull=4, grid_block=False, rnd=None):
+    """画一组深色玻璃幕墙（直接画到 PIL Image img 上）：墨蓝绿渐变玻璃 + 白色竖梃/横梃"""
+    x0, y0, x1, y1 = int(x0), int(y0), int(x1), int(y1)
+    w = x1 - x0; h = y1 - y0
+    top = np.array([52, 88, 100], np.float32) if not grid_block else np.array([96, 132, 138], np.float32)
+    bot = np.array([14, 34, 44], np.float32) if not grid_block else np.array([40, 66, 74], np.float32)
+    v = np.linspace(0.0, 1.0, max(2, h))[:, None, None]
+    arr = top[None, None, :] * (1 - v) + bot[None, None, :] * v
+    arr = np.repeat(arr, max(2, w), axis=1)
+    if rnd is not None:
+        arr = arr + rnd.randn(h, w, 1) * 3.0
+    bay = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    img.paste(bay, (x0, y0))
+    d2 = ImageDraw.Draw(img, "RGBA")
+    # 外框（浅灰白铝合金）
+    fr = (196, 200, 206, 255)
+    fw = max(3, int(mull * 1.6))
+    d2.rectangle((x0, y0, x1, y1), outline=fr, width=fw)
+    # 逆时针斜向天光反光条（淡淡的）
+    for k in range(3):
+        xx = x0 + w * (0.16 + 0.28 * k)
+        d2.line((xx, y1 - 4, xx + w * 0.15, y0 + 4), fill=(180, 220, 230, 22), width=max(4, int(w * 0.03)))
+    # 竖梃
+    for i in range(1, cols):
+        x = x0 + w * i / cols
+        d2.line((x, y0, x, y1), fill=(188, 192, 198, 255), width=mull)
+    # 横梃
+    for j in range(1, rows):
+        y = y0 + h * j / rows
+        d2.line((x0, y, x1, y), fill=(188, 192, 198, 255), width=mull)
+
+
+def gen_facade_front():
+    """正立面：34.7m × 9.6m，浅蓝白方砖 + 下部 3 组深色玻璃幕墙 + 小铭牌「至柔馆」"""
+    W, H = 2048, 1024
+    SW, SH = 34.7, 9.6                      # 实际墙面宽高（米）
+
+    def X(xm): return int(round((xm + SW * 0.5) / SW * W))
+    def Y(ym): return int(round((SH - ym) / SH * H))
+
+    arr = _tile_wall(W, H, SW, SH, seed=21)
+    img = Image.fromarray(arr.astype(np.uint8))
+    d = ImageDraw.Draw(img, "RGBA")
+    # 底部勒脚（灰石）
+    d.rectangle((0, Y(0.55), W, H), fill=(128, 136, 148, 255))
+    d.line((0, Y(0.55), W, Y(0.55)), fill=(92, 100, 114, 255), width=5)
+    # 玻璃带：离地 1.30 ~ 4.85 m；3 组开间各宽 6.6m，中心 x = ±10.6 和 0
+    gy0, gy1 = Y(4.85), Y(1.30)
+    rnd = np.random.RandomState(7)
+    for cx, grid in ((0.0, True), (-10.6, False), (10.6, False)):
+        x0, x1 = X(cx - 3.3), X(cx + 3.3)
+        _draw_glass_bay(img, x0, gy0, x1, gy1, cols=10 if grid else 5, rows=6 if grid else 2,
+                        mull=5, grid_block=grid, rnd=rnd)
+    # 窗台浅灰石线
+    d.rectangle((X(-15.0), Y(1.30), X(15.0), Y(1.18)), fill=(196, 200, 206, 255))
+    # 楼宇铭牌「至柔馆」：深色石板 + 金字，放在中间玻璃带左侧墙垛上
+    px0, px1 = X(-4.9), X(-1.5)
+    py0, py1 = Y(5.75), Y(5.15)
+    d.rectangle((px0, py0, px1, py1), fill=(38, 44, 54, 255), outline=(150, 132, 92, 255), width=4)
+    try:
+        f = font_b(int((py1 - py0) * 0.66))
+    except Exception:
+        f = font(int((py1 - py0) * 0.66))
+    txt = "至柔馆"
+    bb = d.textbbox((0, 0), txt, font=f)
+    tw_, th_ = bb[2] - bb[0], bb[3] - bb[1]
+    d.text(((px0 + px1 - tw_) * 0.5 - bb[0], (py0 + py1 - th_) * 0.5 - bb[1]), txt,
+           font=f, fill=(226, 196, 128, 255))
+    # 顶部靠檐口一条浅色阴影线
+    d.rectangle((0, 0, W, 14), fill=(120, 132, 150, 255))
+    img.save(os.path.join(ASSETS, "hall_facade_front.png"))
+    print("hall_facade_front.png", img.size)
+
+
+def gen_facade_side():
+    """侧立面：23.7m × 9.6m，浅蓝白方砖 + 一条竖向玻璃槽 + 两块小百叶"""
+    W, H = 1024, 1024
+    SW, SH = 23.7, 9.6
+
+    def X(xm): return int(round((xm + SW * 0.5) / SW * W))
+    def Y(ym): return int(round((SH - ym) / SH * H))
+
+    arr = _tile_wall(W, H, SW, SH, seed=33)
+    img = Image.fromarray(arr.astype(np.uint8))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rectangle((0, Y(0.55), W, H), fill=(128, 136, 148, 255))
+    d.line((0, Y(0.55), W, Y(0.55)), fill=(92, 100, 114, 255), width=5)
+    # 竖向玻璃槽（楼梯间窗）
+    rnd = np.random.RandomState(3)
+    _draw_glass_bay(img, X(-1.2), Y(6.6), X(1.2), Y(1.8), cols=2, rows=6, mull=5, rnd=rnd)
+    # 百叶
+    for cx in (-6.4, 6.4):
+        d.rectangle((X(cx - 0.8), Y(6.3), X(cx + 0.8), Y(5.3)), fill=(120, 128, 140, 255))
+        for k in range(6):
+            yy = Y(6.3) + (Y(5.3) - Y(6.3)) * k / 6
+            d.line((X(cx - 0.8), yy, X(cx + 0.8), yy), fill=(70, 78, 90, 255), width=3)
+    d.rectangle((0, 0, W, 14), fill=(120, 132, 150, 255))
+    img.save(os.path.join(ASSETS, "hall_facade_side.png"))
+    print("hall_facade_side.png", img.size)
+
+
+def gen_facade_back():
+    """后立面：34.7m × 9.6m，浅蓝白方砖 + 两排小窗 + 灰色后勤门"""
+    W, H = 2048, 1024
+    SW, SH = 34.7, 9.6
+
+    def X(xm): return int(round((xm + SW * 0.5) / SW * W))
+    def Y(ym): return int(round((SH - ym) / SH * H))
+
+    arr = _tile_wall(W, H, SW, SH, seed=45)
+    img = Image.fromarray(arr.astype(np.uint8))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rectangle((0, Y(0.55), W, H), fill=(128, 136, 148, 255))
+    d.line((0, Y(0.55), W, Y(0.55)), fill=(92, 100, 114, 255), width=5)
+    rnd = np.random.RandomState(11)
+    # 两排小窗（每排 7 个）
+    for row, (yb, yt) in enumerate(((2.2, 3.5), (5.4, 6.7))):
+        for i in range(7):
+            cx = -14.4 + i * 4.8
+            if row == 0 and i == 3:
+                continue                      # 中间位置留给后勤门
+            _draw_glass_bay(img, X(cx - 1.1), Y(yt), X(cx + 1.1), Y(yb), cols=2, rows=1, mull=4, rnd=rnd)
+    # 后勤门
+    d.rectangle((X(-0.9), Y(2.4), X(0.9), Y(0.0)), fill=(104, 114, 130, 255), outline=(64, 72, 86, 255), width=6)
+    d.rectangle((X(-0.35), Y(2.1), X(0.35), Y(1.2)), fill=(30, 46, 58, 255))
+    # 墙上落水管
+    for cx in (-11.0, 11.0):
+        d.line((X(cx), 10, X(cx), H), fill=(140, 148, 160, 255), width=7)
+    d.rectangle((0, 0, W, 14), fill=(120, 132, 150, 255))
+    img.save(os.path.join(ASSETS, "hall_facade_back.png"))
+    print("hall_facade_back.png", img.size)
+
+
+def gen_rooftop():
+    """屋顶露天球场：34.7m × 23.7m。绿底 + 四周红跑道 + 3 片并排蓝色网球场（长轴沿 X）"""
+    W, H = 2048, 1400
+    SW, SH = 34.7, 23.7
+
+    def X(xm): return int(round((xm + SW * 0.5) / SW * W))
+    def Y(zm): return int(round((SH * 0.5 - zm) / SH * H))
+
+    arr = np.zeros((H, W, 3), np.float32)
+    arr[:] = (58, 112, 86)                  # 球场缓冲区绿
+    arr += np.random.RandomState(5).randn(H, W, 1) * 4.0
+    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img, "RGBA")
+    # 四周红色跑道（宽 1.25m）
+    b = 1.25
+    d.rectangle((0, 0, W - 1, H - 1), outline=(166, 52, 56, 255), width=int(round(b / SH * H)))
+    # 跑道分道线
+    for k in (0.42, 0.84):
+        d.rectangle((int(b * k / SW * W), int(b * k / SH * H), W - 1 - int(b * k / SW * W), H - 1 - int(b * k / SH * H)),
+                    outline=(132, 38, 44, 255), width=3)
+    # 3 片蓝色网球场：沿 Z 方向排开（每片 18.4m × 5.4m，间隔 1.55m）
+    cw, ch = 18.4, 5.4
+    centers = (-7.6, 0.0, 7.6)
+    for cz in centers:
+        x0, x1 = X(-cw * 0.5), X(cw * 0.5)
+        y0, y1 = Y(cz + ch * 0.5), Y(cz - ch * 0.5)
+        d.rectangle((x0, y0, x1, y1), fill=(30, 88, 176, 255), outline=(238, 240, 244, 255), width=6)
+        # 内边线
+        ix = 0.9 / cw * (x1 - x0); iy = 0.55 / ch * (y1 - y0)
+        d.rectangle((x0 + ix, y0 + iy, x1 - ix, y1 - iy), outline=(235, 238, 242, 255), width=4)
+        # 中线（网）与发球线
+        xm = (x0 + x1) // 2
+        d.line((xm, y0, xm, y1), fill=(245, 246, 248, 255), width=7)
+        d.line(((x0 + x1) // 2 - 3.2 / cw * (x1 - x0) * 1.0, y0 + iy, (x0 + x1) // 2 - 3.2 / cw * (x1 - x0), y1 - iy),
+               fill=(235, 238, 242, 255), width=4)
+        d.line(((x0 + x1) // 2 + 3.2 / cw * (x1 - x0), y0 + iy, (x0 + x1) // 2 + 3.2 / cw * (x1 - x0), y1 - iy),
+               fill=(235, 238, 242, 255), width=4)
+        d.line((x0, (y0 + y1) // 2, x1, (y0 + y1) // 2), fill=(235, 238, 242, 255), width=3)
+    # 围网投影：四周一圈压暗（看起来像被围网包着）
+    for i in range(40):
+        a = int(10 + i * 3.5)
+        inset = 0.55 + i * 0.012
+        if inset > 1.15:
+            break
+        d.rectangle((X(-SW * 0.5 + inset), Y(SH * 0.5 - inset), X(SW * 0.5 - inset), Y(-SH * 0.5 + inset)),
+                    outline=(8, 22, 18, a), width=3)
+    # 灯光光池（4 根高杆灯的位置）：淡淡提亮
+    arr2 = np.array(img, np.float32)
+    for lx, lz in ((-13.0, -8.5), (13.0, -8.5), (-13.0, 8.5), (13.0, 8.5)):
+        px, py = X(lx), Y(lz)
+        add_glow(arr2, px, py, 260, np.array([255, 244, 214], np.float32), 0.20)
+    img = Image.fromarray(np.clip(arr2, 0, 255).astype(np.uint8))
+    img.save(os.path.join(ASSETS, "hall_rooftop.png"))
+    print("hall_rooftop.png", img.size)
+
+
+def gen_plaza2():
+    """至柔馆门前广场夜景（140m × 130m，中心 (0,15)）：灰石铺装 + 台阶看台投影 + 绿化 + 光池"""
+    W, H = 1024, 951
+
+    def PX(x): return (x + 70.0) / 140.0 * W
+    def PY(z): return (80.0 - z) / 130.0 * H
+    def rect_w(x0, z0, x1, z1, **kw):
+        d.rectangle((PX(x0), PY(z1), PX(x1), PY(z0)), **kw)
+    def line_w(x0, z0, x1, z1, **kw):
+        d.line((PX(x0), PY(z0), PX(x1), PY(z1)), **kw)
+
+    arr = np.full((H, W, 3), (40, 44, 54), np.float32) + np.random.RandomState(6).randn(H, W, 1) * 3.5
+    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img, "RGBA")
+    # 广场石材铺装：x±42, z -6 ~ 46
+    rect_w(-42, -6, 42, 46, fill=(74, 80, 94, 255))
+    for x in range(-42, 43, 3):
+        line_w(x, -6, x, 46, fill=(58, 64, 78, 150), width=1)
+    for z in range(-6, 47, 3):
+        line_w(-42, z, 42, z, fill=(58, 64, 78, 150), width=1)
+    # 建筑周边暗角 AO
+    rect_w(-19.5, -13.5, 19.5, 13.0, fill=(22, 26, 36, 150))
+    # 门前灰石大台阶平台（x±22, z 12 ~ 21）更亮
+    rect_w(-22, 12.0, 22, 21.0, fill=(104, 110, 122, 255))
+    for z in (14.2, 16.4, 18.6):
+        line_w(-22, z, 22, z, fill=(62, 68, 80, 220), width=3)
+    # 台阶前缘阴影
+    rect_w(-22, 21.0, 22, 21.8, fill=(36, 40, 52, 200))
+    # 红看台投影（x -20..20, z 12.6..19.6）暗红
+    rect_w(-20, 12.6, 20, 19.4, fill=(96, 34, 38, 150))
+    # 两侧绿化带
+    for (x0, z0, x1, z1) in ((-66, -4, -44, 44), (44, -4, 66, 44), (-66, 46, -44, 70), (44, 46, 66, 70)):
+        rect_w(x0, z0, x1, z1, fill=(26, 44, 34, 255))
+    # 树冠（两侧一列列深绿圆斑）
+    rnd = random.Random(2024)
+    for side in (-1, 1):
+        for z in range(-2, 44, 5):
+            cx = PX(side * (47 + rnd.uniform(-1.5, 1.5))); cy = PY(z + rnd.uniform(-1, 1)); r = 16 + rnd.randint(0, 8)
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(18, 38, 28, 220))
+            d.ellipse((cx - r * 0.6, cy - r * 0.8, cx + r * 0.7, cy + r * 0.5), fill=(30, 58, 40, 170))
+    # 远处马路 z 52~62 黄虚线
+    rect_w(-70, 52, 70, 62, fill=(30, 32, 40, 255))
+    for x in range(-68, 68, 6):
+        line_w(x, 57, x + 3, 57, fill=(210, 176, 70, 220), width=3)
+    line_w(-70, 52.3, 70, 52.3, fill=(90, 96, 108, 200), width=2)
+    line_w(-70, 61.7, 70, 61.7, fill=(90, 96, 108, 200), width=2)
+    # 光池：台阶前、广场灯下
+    arr2 = np.array(img, np.float32)
+    for gx, gz, r, st in ((0, 19, 280, 0.16), (-21, 24, 200, 0.20), (21, 24, 200, 0.20),
+                          (-30, 40, 180, 0.16), (30, 40, 180, 0.16)):
+        add_glow(arr2, int(PX(gx)), int(PY(gz)), r, np.array([255, 228, 178], np.float32), st)
+    img = Image.fromarray(np.clip(arr2, 0, 255).astype(np.uint8))
+    # 暗角
+    vig = np.array(img, np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    dist = np.sqrt(((xx - W * 0.5) / (W * 0.5)) ** 2 + ((yy - H * 0.5) / (H * 0.5)) ** 2)
+    vig *= np.clip(1.06 - 0.30 * dist ** 2, 0.55, 1.0)[..., None]
+    Image.fromarray(np.clip(vig, 0, 255).astype(np.uint8)).save(os.path.join(ASSETS, "hall_plaza2.png"))
+    print("hall_plaza2.png", (W, H))
+
+
 if __name__ == "__main__":
+    gen_facade_front()
+    gen_facade_side()
+    gen_facade_back()
+    gen_rooftop()
+    gen_plaza2()
     gen_ext_front()
     gen_ext_front_top()
     gen_ext_side()

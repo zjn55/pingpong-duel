@@ -35,50 +35,20 @@ static const float WALK_SPEED = 3.4f;		// 角色走动速度（米/秒）
 static const float WALK_RADIUS = 0.32f;		// 角色碰撞半径（米）
 
 // ---------------------------------------------------------------------------
-// 可行走区域（球馆自身坐标 x,z）—— 馆内、门洞通道、馆外广场三块连通
-//   A 馆内：    |x| <= HX-0.55，z ∈ [-HZ+0.55, HZ-0.55]
-//   B 门洞通道：大门正中 |x| <= 1.02，z 从馆内门槛一直通到门外 Z1+0.35
-//   C 馆外广场：|x| <= 32，z ∈ [-20, 44]，但整栋建筑外轮廓（外墙皮外留 0.25 米）里进不去
+// 可行走区域（球馆自身坐标 x,z）—— 只能在馆内走动（至柔馆外立面没有对外的正门，
+// 馆外只能从主菜单的高空全景机位俯瞰，不能走出来）
+//   |x| <= HX-0.55，z ∈ [-HZ+0.55, HZ-0.55]
 // 参数：x / z —— float，角色脚底位置（球馆自身坐标）
 // 返回：bool，true = 这个位置能站人
 // ---------------------------------------------------------------------------
 static bool inWalkRegion(float x, float z)
 {
-	if (fabsf(x) <= HALL_HX - 0.55f && z >= -HALL_HZ + 0.55f && z <= HALL_HZ - 0.55f) return true;
-	if (fabsf(x) <= 1.02f && z >= HALL_HZ - 0.55f && z <= HALL_HZ + 0.70f) return true;
-	if (fabsf(x) <= 32.0f && z >= -20.0f && z <= 44.0f) {
-		if (fabsf(x) <= HALL_HX + 0.60f && z <= HALL_HZ + 0.60f) return false;	// 建筑外轮廓（含 0.25 余量）
-		return true;
-	}
-	return false;
-}
-
-// 馆外广场上的小障碍（圆近似）：雨棚立柱、广场灯杆、花坛
-struct WalkObstacle { float x, z, r; };
-static const WalkObstacle OUT_OBSTACLES[] = {
-	{ -4.2f, 14.55f, 0.56f }, { 4.2f, 14.55f, 0.56f },		// 雨棚两根立柱
-	{ -21.0f, 24.0f, 0.44f }, { 21.0f, 24.0f, 0.44f },		// 广场灯杆
-	{ -30.0f, 42.0f, 0.44f }, { 30.0f, 42.0f, 0.44f },
-	{ -6.5f, 18.2f, 0.85f }, { -5.1f, 18.2f, 0.85f },		// 左花坛（两个圆拼出长方体）
-	{ 5.1f, 18.2f, 0.85f }, { 6.5f, 18.2f, 0.85f },			// 右花坛
-};
-
-// 判断 (x,z) 是否撞上馆外小障碍
-//   x / z —— float，球馆自身坐标
-// 返回：bool，true = 撞到了
-static bool hitOutObstacle(float x, float z)
-{
-	for (size_t i = 0; i < sizeof(OUT_OBSTACLES) / sizeof(OUT_OBSTACLES[0]); i++) {
-		float dx = x - OUT_OBSTACLES[i].x;
-		float dz = z - OUT_OBSTACLES[i].z;
-		if (dx * dx + dz * dz < OUT_OBSTACLES[i].r * OUT_OBSTACLES[i].r) return true;
-	}
-	return false;
+	return fabsf(x) <= HALL_HX - 0.55f && z >= -HALL_HZ + 0.55f && z <= HALL_HZ - 0.55f;
 }
 
 // ---------------------------------------------------------------------------
 // 馆内障碍：把角色推离方柱和球台（圆角矩形近似）
-//   p —— glm::vec3&，角色脚底位置（原地修改）；馆外时这些障碍离得远，不会生效
+//   p —— glm::vec3&，角色脚底位置（原地修改）
 // ---------------------------------------------------------------------------
 static void resolveInnerObstacles(glm::vec3& p)
 {
@@ -121,11 +91,11 @@ static void moveWithCollision(glm::vec3& p, const glm::vec3& delta)
 {
 	glm::vec3 old = p;
 	glm::vec3 np = old + delta;
-	if (!inWalkRegion(np.x, np.z) || hitOutObstacle(np.x, np.z)) {
+	if (!inWalkRegion(np.x, np.z)) {
 		glm::vec3 pa(np.x, 0.0f, old.z);
 		glm::vec3 pb(old.x, 0.0f, np.z);
-		if (inWalkRegion(pa.x, pa.z) && !hitOutObstacle(pa.x, pa.z)) np = pa;
-		else if (inWalkRegion(pb.x, pb.z) && !hitOutObstacle(pb.x, pb.z)) np = pb;
+		if (inWalkRegion(pa.x, pa.z)) np = pa;
+		else if (inWalkRegion(pb.x, pb.z)) np = pb;
 		else np = old;
 	}
 	resolveInnerObstacles(np);
@@ -136,29 +106,19 @@ static void moveWithCollision(glm::vec3& p, const glm::vec3& delta)
 // 相机能不能待在这个点
 //   p —— const glm::vec3&，世界坐标（球馆在原点时就是球馆自身坐标）
 // 返回：bool，true = 允许
-// 说明：机位只允许在三种空间里——馆内（离墙 0.35 米）、门洞通道（宽 1.28 米、高 2.48 米）、
-//       馆外（建筑外壳之外，整个广场上空）。站在馆外时相机可以 360° 绕着人转，
-//       想穿过墙体 / 屋顶时就会被沿途挡住，自然贴到人身后。
+// 说明：机位只允许在馆内（离墙留 0.35 米、离天花板留 0.25 米），拖到墙外就会被挡住
 // ---------------------------------------------------------------------------
 static bool cameraAllowed(const glm::vec3& p)
 {
 	const float HX = HALL_HX, HZ = HALL_HZ, H = HALL_H;
 	if (p.y < 0.28f) return false;
-	// 馆内
-	if (fabsf(p.x) < HX - 0.35f && p.z > -HZ + 0.35f && p.z < HZ - 0.35f && p.y < H - 0.25f) return true;
-	// 入口门洞通道（门洞半宽 1.42，机位再收一点；门洞高 2.70，机位压到 2.48 以下才让穿）
-	if (fabsf(p.x) < 1.28f && p.z >= HZ - 0.35f && p.z <= HZ + 0.44f && p.y < 2.48f) return true;
-	// 馆外：建筑外壳（外墙皮外 0.42 米、含屋顶）之外都行，别飞出广场太远
-	bool inBuilding = fabsf(p.x) < HX + 0.42f && fabsf(p.z) < HZ + 0.42f && p.y < H + 1.05f;
-	if (!inBuilding && fabsf(p.x) < 40.0f && p.z > -30.0f && p.z < 55.0f && p.y < 30.0f) return true;
-	return false;
+	return fabsf(p.x) < HX - 0.35f && p.z > -HZ + 0.35f && p.z < HZ - 0.35f && p.y < H - 0.25f;
 }
 
 // ---------------------------------------------------------------------------
 // 第三人称相机：目标 = 角色胸口上方 1.50 米；
 // 相机在目标身后 camDist 米，按 camYaw/camPitch 球坐标摆放；
-// 从目标朝期望机位「逐步试探」，只走到最后一个合法位置 —— 这样在馆内不穿墙，
-// 走到门口能跟着穿门洞，退到馆外后整片广场和无遮挡的 360° 环绕都放得开
+// 从目标朝期望机位「逐步试探」，只走到最后一个合法位置 —— 这样在馆内不穿墙、不钻天花板
 //   eye / at —— glm::vec3&，输出：相机位置 / 注视点
 // ---------------------------------------------------------------------------
 void hallWalkCamera(glm::vec3& eye, glm::vec3& at)
@@ -245,7 +205,7 @@ void hallWalkEnter()
 		avatarBuilt = true;
 	}
 
-	hallWalkPos = glm::vec3(0.0f, 0.0f, 9.4f);		// 站在入口大门前，面朝馆内
+	hallWalkPos = glm::vec3(0.0f, 0.0f, 7.4f);		// 站在馆内靠前（离前墙约 4 米，留出相机在身后的空间），面朝馆内
 	lastPos = hallWalkPos;
 	camYaw = 0.0f;
 	camPitch = 15.0f;

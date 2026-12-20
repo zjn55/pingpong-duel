@@ -1,6 +1,8 @@
 // ===========================================================================
-// world/Hall.cpp —— 深圳大学北区乒乓球馆（实景参考：紫色地胶 + 蓝色深大挡板 +
-//                   双鱼球台 + 白色方柱 + 灰色裸顶吊灯 + 大窗米色窗帘）
+// world/Hall.cpp —— 深圳大学粤海校区「至柔馆（小球馆）」二楼乒乓球馆
+//   馆内实拍：紫色地胶 + 蓝色深大挡板 + 双鱼球台 + 白色方柱 + 灰色裸顶吊灯 + 大窗米色窗帘
+//   馆外实拍：浅蓝白方砖平顶楼 + 屋顶 3 片围网露天球场（蓝场绿底红跑道）+ 正面 3 组深色玻璃幕墙
+//             + 门前灰石台阶与红看台（按 720real 至柔馆航拍还原）
 // ===========================================================================
 #include "Angel.h"
 #include "Hall.h"
@@ -38,8 +40,6 @@ static SceneNode* hallTableRoot[HALL_TABLE_COUNT] = {};
 static SceneNode* hallFxGroup = NULL;			// 灯晕 / 悬停光圈（单独加色混合画）
 static SceneNode* hallHighlight = NULL;			// 悬停光圈
 static std::vector<SceneNode*> hallGlowNodes;	// 灯晕面片
-static SceneNode* hallDoorLeaf[2] = { NULL, NULL };	// 入口两扇玻璃门（自动滑动）
-static float hallDoorOpen = 0.0f;				// 0 = 关上，1 = 全开
 static int hoverTable = -1;
 static float hallTime = 0.0f;
 
@@ -228,33 +228,36 @@ static SceneNode* addExtNode(SceneNode* parent, const char* name,
 // ---------------------------------------------------------------------------
 static void buildHallExterior(SceneNode* root)
 {
-	const float HX = HALL_HX, HZ = HALL_HZ, H = HALL_H;
+	const float HX = HALL_HX, HZ = HALL_HZ;
 	const float X1 = HX + 0.35f;			// 外墙皮：x = ±17.35
 	const float Z1 = HZ + 0.35f;			// 外墙皮：z = ±11.85
-	const float DOOR_HW = 1.42f;			// 入口门洞半宽
-	const float DOOR_H = 2.70f;				// 入口门洞高
+	const float EH = 9.6f;					// 外墙皮总高（约三层楼，屋顶球场就在顶上）
 	const glm::vec3 white(1.0f);
+	const glm::vec3 slabCol(0.78f, 0.79f, 0.81f);		// 女儿墙浅灰
+	const glm::vec3 capCol(0.87f, 0.88f, 0.90f);		// 压顶
+	const glm::vec3 fenceCol(0.09f, 0.20f, 0.15f);		// 围网深绿
+	const glm::vec3 stoneCol(0.46f, 0.48f, 0.53f);		// 看台阶梯灰石
+	const glm::vec3 stoneTop(0.55f, 0.57f, 0.62f);
+	const glm::vec3 redSeat(0.72f, 0.16f, 0.18f);		// 红看台
+	const glm::vec3 redSeat2(0.62f, 0.13f, 0.15f);
 
-	// ======================= 馆外广场地面（夜景预打光贴图）=======================
-	// 平面中心 (0, 15)，覆盖 x ∈ [-70, 70]、z ∈ [-50, 80]
+	// ======================= 广场地面（预打光夜景贴图，中心 (0,15)，覆盖 x±70 / z -50~80）=======================
 	addExtNode(root, "馆外广场", glm::vec3(0.0f, -0.02f, 15.0f), glm::vec3(90.0f, 0.0f, 0.0f),
-		glm::vec3(140.0f, 130.0f, 1.0f), newSquare(), "./assets/hall_plaza.png", white);
+		glm::vec3(140.0f, 130.0f, 1.0f), newSquare(), "./assets/hall_plaza2.png", white);
 
-	// ======================= 远景地面（深色底，接住远处的楼群）=======================
+	// ======================= 远景地面 + 校园夜景楼群 =======================
 	addExtNode(root, "远景地面", glm::vec3(0.0f, -0.04f, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f),
 		glm::vec3(420.0f, 420.0f, 1.0f), newSquare(), "", glm::vec3(0.045f, 0.05f, 0.075f));
-
-	// ======================= 远景楼群（校园夜景剪影）=======================
 	{
 		struct Dist { float x, z, sx, sy, sz; float k; };
 		const Dist ds[] = {
-			{ -46.0f, -62.0f, 26.0f, 18.0f, 16.0f, 0.52f },
-			{  44.0f, -66.0f, 22.0f, 15.0f, 14.0f, 0.46f },
-			{   0.0f, -86.0f, 34.0f, 22.0f, 16.0f, 0.36f },
-			{ -70.0f,  -8.0f, 18.0f, 12.0f, 26.0f, 0.44f },
-			{  70.0f, -14.0f, 18.0f, 14.0f, 28.0f, 0.48f },
-			{  34.0f,  92.0f, 26.0f, 16.0f, 14.0f, 0.40f },
-			{ -38.0f,  94.0f, 24.0f, 13.0f, 14.0f, 0.36f },
+			{ -52.0f, -66.0f, 26.0f, 18.0f, 16.0f, 0.52f },
+			{  48.0f, -70.0f, 22.0f, 15.0f, 14.0f, 0.46f },
+			{   0.0f, -92.0f, 34.0f, 22.0f, 16.0f, 0.36f },
+			{ -76.0f,  -8.0f, 18.0f, 12.0f, 26.0f, 0.44f },
+			{  76.0f, -14.0f, 18.0f, 14.0f, 28.0f, 0.48f },
+			{  40.0f,  96.0f, 26.0f, 16.0f, 14.0f, 0.40f },
+			{ -44.0f,  98.0f, 24.0f, 13.0f, 14.0f, 0.36f },
 		};
 		for (size_t i = 0; i < sizeof(ds) / sizeof(ds[0]); i++) {
 			const Dist& b = ds[i];
@@ -264,145 +267,150 @@ static void buildHallExterior(SceneNode* root)
 		}
 	}
 
-	// ======================= 外立面：正立面两翼（留出中间门洞）=======================
+	// ======================= 四面外立面（浅蓝白方砖墙）=======================
+	// 正立面：3 组深色玻璃幕墙 + 「至柔馆」铭牌
+	addExtNode(root, "正立面", glm::vec3(0.0f, EH * 0.5f, Z1), glm::vec3(0.0f),
+		glm::vec3(X1 * 2.0f, EH, 1.0f), newSquare(), "./assets/hall_facade_front.png", white);
+	// 左右侧立面（竖向玻璃槽 + 百叶）
+	addExtNode(root, "左侧立面", glm::vec3(-X1, EH * 0.5f, 0.0f), glm::vec3(0.0f, -90.0f, 0.0f),
+		glm::vec3(Z1 * 2.0f, EH, 1.0f), newSquare(), "./assets/hall_facade_side.png", white);
+	addExtNode(root, "右侧立面", glm::vec3(X1, EH * 0.5f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f),
+		glm::vec3(Z1 * 2.0f, EH, 1.0f), newSquare(), "./assets/hall_facade_side.png", white);
+	// 后立面（两排小窗 + 后勤门）
+	addExtNode(root, "后立面", glm::vec3(0.0f, EH * 0.5f, -Z1), glm::vec3(0.0f, 180.0f, 0.0f),
+		glm::vec3(X1 * 2.0f, EH, 1.0f), newSquare(), "./assets/hall_facade_back.png", white);
+	// 左侧贴着的低层附属墙体（浅色墙 + 暗红压顶线），参考航拍左侧那条矮楼
 	{
-		float wingW = X1 - DOOR_HW;					// 17.35 - 1.42 = 15.93
-		float wingCx = (X1 + DOOR_HW) * 0.5f;		// 9.385
-		addExtNode(root, "正立面左翼", glm::vec3(-wingCx, H * 0.5f, Z1), glm::vec3(0.0f),
-			glm::vec3(wingW, H, 1.0f), newSquare(), "./assets/hall_ext_front.png", white);
-		addExtNode(root, "正立面右翼", glm::vec3(wingCx, H * 0.5f, Z1), glm::vec3(0.0f),
-			glm::vec3(wingW, H, 1.0f), newSquare(), "./assets/hall_ext_front.png", white);
-		// 门洞上方的小墙面
-		addExtNode(root, "正立面门楣", glm::vec3(0.0f, (DOOR_H + H) * 0.5f, Z1), glm::vec3(0.0f),
-			glm::vec3(DOOR_HW * 2.0f, H - DOOR_H, 1.0f), newSquare(), "./assets/hall_ext_front_top.png", white);
-	}
-	// 左右侧立面与后立面
-	addExtNode(root, "左侧立面", glm::vec3(-X1, H * 0.5f, 0.0f), glm::vec3(0.0f, -90.0f, 0.0f),
-		glm::vec3(Z1 * 2.0f, H, 1.0f), newSquare(), "./assets/hall_ext_side.png", white);
-	addExtNode(root, "右侧立面", glm::vec3(X1, H * 0.5f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f),
-		glm::vec3(Z1 * 2.0f, H, 1.0f), newSquare(), "./assets/hall_ext_side.png", white);
-	addExtNode(root, "馆后立面", glm::vec3(0.0f, H * 0.5f, -Z1), glm::vec3(0.0f, 180.0f, 0.0f),
-		glm::vec3(X1 * 2.0f, H, 1.0f), newSquare(), "./assets/hall_ext_back.png", white);
-
-	// ======================= 入口门洞：内衬 + 金属门套 + 门槛石 ========================
-	{
-		const glm::vec3 steel(0.24f, 0.27f, 0.34f);
-		const glm::vec3 bronze(0.40f, 0.34f, 0.24f);
-		// 门洞左右 / 顶部内衬（挡住中空墙体，做出墙厚感；内沿对齐馆内门洞 1.35m × 2.64m）
-		const float IN_HW = 1.35f, IN_H = 2.64f;
-		float rz = (HZ + Z1) * 0.5f;				// 墙厚中点 z = 11.675
-		float rd = (Z1 - HZ) + 0.06f;				// 内衬深度
-		addExtNode(root, "门洞左衬", glm::vec3(-IN_HW - 0.05f, IN_H * 0.5f, rz), glm::vec3(0.0f),
-			glm::vec3(0.10f, IN_H, rd), newCube(), "", steel);
-		addExtNode(root, "门洞右衬", glm::vec3(IN_HW + 0.05f, IN_H * 0.5f, rz), glm::vec3(0.0f),
-			glm::vec3(0.10f, IN_H, rd), newCube(), "", steel);
-		addExtNode(root, "门洞顶衬", glm::vec3(0.0f, IN_H + 0.05f, rz), glm::vec3(0.0f),
-			glm::vec3(IN_HW * 2.0f + 0.20f, 0.10f, rd), newCube(), "", steel);
-		// 门套（金属包边，略凸出墙面；内沿同样对齐 1.35m × 2.64m 门洞）
-		addExtNode(root, "门套左", glm::vec3(-1.42f, (2.70f + 0.40f) * 0.5f, Z1 + 0.05f), glm::vec3(0.0f),
-			glm::vec3(0.26f, 3.10f, 0.10f), newCube(), "", bronze);
-		addExtNode(root, "门套右", glm::vec3(1.42f, (2.70f + 0.40f) * 0.5f, Z1 + 0.05f), glm::vec3(0.0f),
-			glm::vec3(0.26f, 3.10f, 0.10f), newCube(), "", bronze);
-		addExtNode(root, "门套顶", glm::vec3(0.0f, 2.72f, Z1 + 0.05f), glm::vec3(0.0f),
-			glm::vec3(3.10f, 0.30f, 0.10f), newCube(), "", bronze);
-		// 门槛石
-		addExtNode(root, "门槛石", glm::vec3(0.0f, 0.02f, rz), glm::vec3(0.0f),
-			glm::vec3(IN_HW * 2.0f, 0.06f, 0.46f), newCube(), "", glm::vec3(0.46f, 0.46f, 0.50f));
+		float ax = -X1 - 2.3f, az = 2.5f, ah = 4.0f, aw = 4.6f, ad = 14.0f;
+		addExtNode(root, "左侧附楼", glm::vec3(ax, ah * 0.5f, az), glm::vec3(0.0f),
+			glm::vec3(aw, ah, ad), newCube(), "", glm::vec3(0.67f, 0.73f, 0.82f));
+		addExtNode(root, "附楼压顶", glm::vec3(ax, ah + 0.13f, az), glm::vec3(0.0f),
+			glm::vec3(aw + 0.24f, 0.26f, ad + 0.24f), newCube(), "", glm::vec3(0.45f, 0.17f, 0.17f));
 	}
 
-	// ======================= 入口雨棚：顶板 + 木格栅吊顶 + 檐口 + 两根立柱 ========================
-	{
-		const float CW = 9.8f;					// 雨棚宽
-		const float CD = 3.3f;					// 雨棚挑出深度
-		const float CY = 3.72f;					// 雨棚板中心高度（板厚 0.42：3.51 ~ 3.93）
-		const float CZ = Z1 + CD * 0.5f;		// 雨棚中心 z = 13.50
-		addExtNode(root, "雨棚顶板", glm::vec3(0.0f, CY, CZ), glm::vec3(0.0f),
-			glm::vec3(CW, 0.42f, CD), newCube(), "", glm::vec3(0.17f, 0.19f, 0.25f));
-		// 吊顶（朝下的木格栅 + 8 盏筒灯）
-		addExtNode(root, "雨棚吊顶", glm::vec3(0.0f, CY - 0.215f, CZ), glm::vec3(90.0f, 0.0f, 0.0f),
-			glm::vec3(CW - 0.10f, CD - 0.10f, 1.0f), newSquare(), "./assets/hall_canopy_under.png", white);
-		// 檐口（朝 +Z 的深蓝灯箱条）
-		addExtNode(root, "雨棚檐口", glm::vec3(0.0f, CY, Z1 + CD + 0.012f), glm::vec3(0.0f),
-			glm::vec3(CW, 0.42f, 1.0f), newSquare(), "./assets/hall_canopy_fascia.png", white);
-		// 两根立柱（带竖向渐变贴图，做出圆柱明暗）+ 柱脚
-		for (int i = 0; i < 2; i++) {
-			float cx = (i == 0) ? -4.2f : 4.2f;
-			float cz = Z1 + CD - 0.60f;			// 柱子在雨棚靠外的位置
-			addExtNode(root, "雨棚立柱", glm::vec3(cx, 1.75f, cz), glm::vec3(0.0f),
-				glm::vec3(0.44f, 3.50f, 0.44f), newCube(), "./assets/hall_column.png",
-				glm::vec3(0.92f, 0.90f, 0.86f));
-			addExtNode(root, "雨棚柱脚", glm::vec3(cx, 0.22f, cz), glm::vec3(0.0f),
-				glm::vec3(0.60f, 0.44f, 0.60f), newCube(), "", glm::vec3(0.22f, 0.24f, 0.30f));
-		}
-	}
+	// ======================= 屋顶板 + 屋顶露天球场 =======================
+	addExtNode(root, "屋顶板", glm::vec3(0.0f, EH - 0.17f, 0.0f), glm::vec3(0.0f),
+		glm::vec3(X1 * 2.0f, 0.30f, Z1 * 2.0f), newCube(), "", glm::vec3(0.56f, 0.58f, 0.62f));
+	// 屋顶球场贴图（绿底 + 红跑道 + 3 片蓝色场地），顶边对应世界 +Z
+	addExtNode(root, "屋顶球场", glm::vec3(0.0f, EH + 0.02f, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f),
+		glm::vec3(X1 * 2.0f, Z1 * 2.0f, 1.0f), newSquare(), "./assets/hall_rooftop.png", white);
 
-	// ======================= 门头招牌（雨棚上方，发光字）=======================
-	addExtNode(root, "门头招牌", glm::vec3(0.0f, 5.26f, Z1 + 0.07f), glm::vec3(0.0f),
-		glm::vec3(12.6f, 1.30f, 1.0f), newSquare(), "./assets/hall_sign.png", white);
-	// 招牌背后垫一层略大、略厚的深色底板，有一点厚度感（前表面在招牌后面 2cm，别把字挡了）
-	addExtNode(root, "招牌底板", glm::vec3(0.0f, 5.26f, Z1 + 0.02f), glm::vec3(0.0f),
-		glm::vec3(12.9f, 1.56f, 0.06f), newCube(), "", glm::vec3(0.07f, 0.10f, 0.18f));
-
-	// ======================= 屋顶 + 天窗 + 设备 + 女儿墙 ========================
+	// 女儿墙（四周浅灰矮墙）+ 压顶
 	{
-		// 屋面板（盖住馆内天花板 y = 6.2 之上）
-		addExtNode(root, "屋顶板", glm::vec3(0.0f, H + 0.15f, 0.0f), glm::vec3(0.0f),
-			glm::vec3(X1 * 2.0f, 0.30f, Z1 * 2.0f), newCube(), "", glm::vec3(0.10f, 0.11f, 0.16f));
-		// 屋顶防水层（朝上的屋面）
-		addExtNode(root, "屋顶面层", glm::vec3(0.0f, H + 0.31f, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f),
-			glm::vec3(X1 * 2.0f - 0.4f, Z1 * 2.0f - 0.4f, 1.0f), newSquare(), "./assets/hall_roof.png", white);
-		// 三条发光天窗（沿 X 方向长条）
-		const float skZ[3] = { -5.6f, 0.0f, 5.6f };
-		for (int i = 0; i < 3; i++) {
-			addExtNode(root, "天窗框", glm::vec3(0.0f, H + 0.36f, skZ[i]), glm::vec3(0.0f),
-				glm::vec3(22.4f, 0.10f, 1.70f), newCube(), "", glm::vec3(0.12f, 0.13f, 0.18f));
-			addExtNode(root, "天窗玻璃", glm::vec3(0.0f, H + 0.425f, skZ[i]), glm::vec3(90.0f, 0.0f, 0.0f),
-				glm::vec3(22.0f, 1.36f, 1.0f), newSquare(), "./assets/hall_skylight.png", white);
-		}
-		// 屋顶空调 / 排风机组
-		const float acX[4] = { -9.0f, -9.0f, 9.0f, 9.0f };
-		const float acZ[4] = { -8.6f, 8.6f, -8.6f, 8.6f };
-		for (int i = 0; i < 4; i++) {
-			addExtNode(root, "屋顶空调", glm::vec3(acX[i], H + 0.66f, acZ[i]), glm::vec3(0.0f),
-				glm::vec3(3.0f, 0.70f, 1.6f), newCube(), "", glm::vec3(0.26f, 0.28f, 0.34f));
-		}
-		// 女儿墙（四面矮墙）+ 压顶
-		const glm::vec3 parCol(0.36f, 0.38f, 0.46f);
-		const glm::vec3 capCol(0.56f, 0.58f, 0.66f);
-		const float PH = 0.80f;					// 女儿墙高
-		const float PT = 0.30f;					// 厚
-		const float PCY = H + PH * 0.5f;
+		const float PH = 1.05f, PT = 0.30f;
+		const float PCY = EH + PH * 0.5f;
 		addExtNode(root, "女儿墙前", glm::vec3(0.0f, PCY, Z1 - PT * 0.5f), glm::vec3(0.0f),
-			glm::vec3(X1 * 2.0f, PH, PT), newCube(), "", parCol);
+			glm::vec3(X1 * 2.0f, PH, PT), newCube(), "", slabCol);
 		addExtNode(root, "女儿墙后", glm::vec3(0.0f, PCY, -Z1 + PT * 0.5f), glm::vec3(0.0f),
-			glm::vec3(X1 * 2.0f, PH, PT), newCube(), "", parCol);
+			glm::vec3(X1 * 2.0f, PH, PT), newCube(), "", slabCol);
 		addExtNode(root, "女儿墙左", glm::vec3(-X1 + PT * 0.5f, PCY, 0.0f), glm::vec3(0.0f),
-			glm::vec3(PT, PH, Z1 * 2.0f - PT * 2.0f), newCube(), "", parCol);
+			glm::vec3(PT, PH, Z1 * 2.0f - PT * 2.0f), newCube(), "", slabCol);
 		addExtNode(root, "女儿墙右", glm::vec3(X1 - PT * 0.5f, PCY, 0.0f), glm::vec3(0.0f),
-			glm::vec3(PT, PH, Z1 * 2.0f - PT * 2.0f), newCube(), "", parCol);
-		const float CAPY = H + PH + 0.04f;
+			glm::vec3(PT, PH, Z1 * 2.0f - PT * 2.0f), newCube(), "", slabCol);
+		const float CAPY = EH + PH + 0.045f;
 		addExtNode(root, "压顶前", glm::vec3(0.0f, CAPY, Z1 - PT * 0.5f), glm::vec3(0.0f),
-			glm::vec3(X1 * 2.0f + 0.10f, 0.08f, PT + 0.10f), newCube(), "", capCol);
+			glm::vec3(X1 * 2.0f + 0.12f, 0.09f, PT + 0.12f), newCube(), "", capCol);
 		addExtNode(root, "压顶后", glm::vec3(0.0f, CAPY, -Z1 + PT * 0.5f), glm::vec3(0.0f),
-			glm::vec3(X1 * 2.0f + 0.10f, 0.08f, PT + 0.10f), newCube(), "", capCol);
+			glm::vec3(X1 * 2.0f + 0.12f, 0.09f, PT + 0.12f), newCube(), "", capCol);
 		addExtNode(root, "压顶左", glm::vec3(-X1 + PT * 0.5f, CAPY, 0.0f), glm::vec3(0.0f),
-			glm::vec3(PT + 0.10f, 0.08f, Z1 * 2.0f - PT * 2.0f), newCube(), "", capCol);
+			glm::vec3(PT + 0.12f, 0.09f, Z1 * 2.0f - PT * 2.0f), newCube(), "", capCol);
 		addExtNode(root, "压顶右", glm::vec3(X1 - PT * 0.5f, CAPY, 0.0f), glm::vec3(0.0f),
-			glm::vec3(PT + 0.10f, 0.08f, Z1 * 2.0f - PT * 2.0f), newCube(), "", capCol);
+			glm::vec3(PT + 0.12f, 0.09f, Z1 * 2.0f - PT * 2.0f), newCube(), "", capCol);
 	}
 
-	// ======================= 广场灯杆（4 盏，摆在广场两侧，别挡住正门）=======================
+	// 屋顶围网（沿女儿墙内侧一圈：立柱 + 上下两道横杆，深绿）
+	{
+		const float fx = X1 - 0.62f, fz = Z1 - 0.62f;		// 围网矩形半宽 / 半深
+		const float fy0 = EH + 0.02f;
+		const float FH = 3.1f;
+		// 横杆：前 / 后（沿 X）、左 / 右（沿 Z）
+		const float railY[2] = { fy0 + FH - 0.04f, fy0 + 1.55f };
+		for (int r = 0; r < 2; r++) {
+			addExtNode(root, "围网横杆", glm::vec3(0.0f, railY[r], fz), glm::vec3(0.0f),
+				glm::vec3(fx * 2.0f, 0.07f, 0.07f), newCube(), "", fenceCol);
+			addExtNode(root, "围网横杆", glm::vec3(0.0f, railY[r], -fz), glm::vec3(0.0f),
+				glm::vec3(fx * 2.0f, 0.07f, 0.07f), newCube(), "", fenceCol);
+			addExtNode(root, "围网横杆", glm::vec3(-fx, railY[r], 0.0f), glm::vec3(0.0f),
+				glm::vec3(0.07f, 0.07f, fz * 2.0f), newCube(), "", fenceCol);
+			addExtNode(root, "围网横杆", glm::vec3(fx, railY[r], 0.0f), glm::vec3(0.0f),
+				glm::vec3(0.07f, 0.07f, fz * 2.0f), newCube(), "", fenceCol);
+		}
+		// 立柱：前 / 后每 3.3m 一根；左 / 右每 3.1m 一根
+		for (int i = 0; i <= 10; i++) {
+			float x = -fx + fx * 2.0f * (float)i / 10.0f;
+			addExtNode(root, "围网立柱", glm::vec3(x, fy0 + FH * 0.5f, fz), glm::vec3(0.0f),
+				glm::vec3(0.09f, FH, 0.09f), newCube(), "", fenceCol);
+			addExtNode(root, "围网立柱", glm::vec3(x, fy0 + FH * 0.5f, -fz), glm::vec3(0.0f),
+				glm::vec3(0.09f, FH, 0.09f), newCube(), "", fenceCol);
+		}
+		for (int i = 1; i <= 7; i++) {
+			float z = -fz + fz * 2.0f * (float)i / 8.0f;
+			addExtNode(root, "围网立柱", glm::vec3(-fx, fy0 + FH * 0.5f, z), glm::vec3(0.0f),
+				glm::vec3(0.09f, FH, 0.09f), newCube(), "", fenceCol);
+			addExtNode(root, "围网立柱", glm::vec3(fx, fy0 + FH * 0.5f, z), glm::vec3(0.0f),
+				glm::vec3(0.09f, FH, 0.09f), newCube(), "", fenceCol);
+		}
+	}
+
+	// 屋顶 4 根高杆灯（杆 + 横臂 + 4 个暖白灯头）
+	{
+		const float lx[4] = { -14.0f, 14.0f, -14.0f, 14.0f };
+		const float lz[4] = { -8.8f, -8.8f, 8.8f, 8.8f };
+		const float PH = 4.6f;
+		const glm::vec3 poleCol(0.30f, 0.32f, 0.36f);
+		for (int i = 0; i < 4; i++) {
+			addExtNode(root, "高杆灯杆", glm::vec3(lx[i], EH + PH * 0.5f, lz[i]), glm::vec3(90.0f, 0.0f, 0.0f),
+				glm::vec3(1.0f), newCylinder(10, 0.10f, PH * 0.5f), "", poleCol);
+			addExtNode(root, "高杆灯横臂", glm::vec3(lx[i], EH + PH - 0.05f, lz[i]), glm::vec3(0.0f),
+				glm::vec3(1.5f, 0.08f, 0.10f), newCube(), "", poleCol);
+			for (int k = 0; k < 4; k++) {
+				addExtNode(root, "高杆灯头", glm::vec3(lx[i] + (float)(k - 1) * 0.38f + 0.0f, EH + PH - 0.20f, lz[i] + 0.05f),
+					glm::vec3(0.0f), glm::vec3(0.28f, 0.16f, 0.22f), newCube(), "", glm::vec3(1.00f, 0.92f, 0.70f));
+			}
+		}
+	}
+
+	// 屋顶后侧白色楼梯间 / 设备房
+	{
+		float bx = -13.6f, bz = -8.4f, bw = 4.8f, bh = 3.0f, bd = 3.0f;
+		addExtNode(root, "屋顶设备房", glm::vec3(bx, EH + bh * 0.5f, bz), glm::vec3(0.0f),
+			glm::vec3(bw, bh, bd), newCube(), "", glm::vec3(0.80f, 0.82f, 0.86f));
+		addExtNode(root, "设备房压顶", glm::vec3(bx, EH + bh + 0.08f, bz), glm::vec3(0.0f),
+			glm::vec3(bw + 0.24f, 0.16f, bd + 0.24f), newCube(), "", glm::vec3(0.66f, 0.68f, 0.72f));
+		addExtNode(root, "设备房门", glm::vec3(bx, EH + 1.05f, bz + bd * 0.5f + 0.02f), glm::vec3(0.0f),
+			glm::vec3(1.0f, 2.1f, 1.0f), newSquare(), "", glm::vec3(0.22f, 0.27f, 0.34f));
+	}
+
+	// ======================= 门前灰石台阶看台 + 红色露天看台 =======================
+	{
+		// 两级灰石平台（从地面升到 1.00m，紧贴正立面，进深 7.6m）
+		const float sw = 40.0f;
+		addExtNode(root, "石台底层", glm::vec3(0.0f, 0.25f, Z1 + 4.0f), glm::vec3(0.0f),
+			glm::vec3(sw, 0.50f, 8.0f), newCube(), "", stoneCol);
+		addExtNode(root, "石台二层", glm::vec3(0.0f, 0.75f, Z1 + 3.05f), glm::vec3(0.0f),
+			glm::vec3(sw - 1.0f, 0.50f, 6.1f), newCube(), "", stoneTop);
+		// 红色露天看台：5 排，从贴墙一侧往广场方向逐排降低（每排 0.26m）
+		const float seatW = 36.0f;
+		for (int r = 0; r < 5; r++) {
+			float topY = 1.00f + 0.26f * (float)(5 - r);		// 贴墙那排最高 2.30，最外排 1.26
+			float h = topY - 1.00f;
+			if (h < 0.02f) h = 0.26f;
+			float zc = Z1 + 0.45f + 0.62f * (float)r;
+			addExtNode(root, "红看台", glm::vec3(0.0f, 1.00f + h * 0.5f, zc), glm::vec3(0.0f),
+				glm::vec3(seatW, h, 0.62f), newCube(), "", (r % 2 == 0) ? redSeat : redSeat2);
+		}
+	}
+
+	// ======================= 校园路灯（4 盏，摆在广场两侧）=======================
 	{
 		const float lx[4] = { -21.0f, 21.0f, -30.0f, 30.0f };
-		const float lz[4] = { 24.0f, 24.0f, 42.0f, 42.0f };
+		const float lz[4] = { 24.0f, 24.0f, 40.0f, 40.0f };
 		const glm::vec3 poleDim(0.52f, 0.52f, 0.56f);
 		for (int i = 0; i < 4; i++) {
-			// 杆身：圆柱轴向是 z，绕 x 转 90° 立起来（半高 2.0 → 总高 4.0）
 			addExtNode(root, "广场灯杆", glm::vec3(lx[i], 2.0f, lz[i]), glm::vec3(90.0f, 0.0f, 0.0f),
 				glm::vec3(1.0f), newCylinder(12, 0.09f, 2.0f), "./assets/hall_column.png", poleDim);
 			addExtNode(root, "广场灯座", glm::vec3(lx[i], 0.15f, lz[i]), glm::vec3(0.0f),
 				glm::vec3(0.32f, 0.30f, 0.32f), newCube(), "", glm::vec3(0.20f, 0.22f, 0.28f));
-			// 发光灯球 + 灯帽
 			addExtNode(root, "广场灯球", glm::vec3(lx[i], 4.26f, lz[i]), glm::vec3(0.0f),
 				glm::vec3(1.0f), newSphere(0.26f, 16, 12), "", glm::vec3(1.00f, 0.88f, 0.62f));
 			addExtNode(root, "广场灯帽", glm::vec3(lx[i], 4.58f, lz[i]), glm::vec3(0.0f),
@@ -410,15 +418,21 @@ static void buildHallExterior(SceneNode* root)
 		}
 	}
 
-	// ======================= 入口两侧花坛（石沿 + 深绿灌木）=======================
+	// ======================= 广场两侧行道树（树干 + 两层深绿树冠）=======================
 	{
-		const float px[2] = { -5.8f, 5.8f };
-		for (int i = 0; i < 2; i++) {
-			addExtNode(root, "花坛石沿", glm::vec3(px[i], 0.24f, 18.2f), glm::vec3(0.0f),
-				glm::vec3(2.6f, 0.48f, 1.4f), newCube(), "./assets/hall_column.png",
-				glm::vec3(0.42f, 0.44f, 0.50f));
-			addExtNode(root, "花坛灌木", glm::vec3(px[i], 0.72f, 18.2f), glm::vec3(0.0f),
-				glm::vec3(2.3f, 0.60f, 1.1f), newCube(), "", glm::vec3(0.07f, 0.19f, 0.12f));
+		const float tx[2] = { -26.0f, 26.0f };
+		const float tz[6] = { 3.0f, 11.0f, 19.0f, 27.0f, 35.0f, 43.0f };
+		for (int s = 0; s < 2; s++) {
+			for (int i = 0; i < 6; i++) {
+				float x = tx[s] + ((i % 2 == 0) ? -1.2f : 1.2f);
+				float z = tz[i];
+				addExtNode(root, "树干", glm::vec3(x, 1.1f, z), glm::vec3(0.0f),
+					glm::vec3(1.0f), newCylinder(10, 0.16f, 1.1f), "", glm::vec3(0.16f, 0.12f, 0.09f));
+				addExtNode(root, "树冠下", glm::vec3(x, 2.9f, z), glm::vec3(0.0f),
+					glm::vec3(1.0f), newSphere(1.55f, 12, 10), "", glm::vec3(0.07f, 0.19f, 0.12f));
+				addExtNode(root, "树冠上", glm::vec3(x + 0.2f, 3.9f, z - 0.1f), glm::vec3(0.0f),
+					glm::vec3(1.0f), newSphere(1.15f, 12, 10), "", glm::vec3(0.10f, 0.25f, 0.16f));
+			}
 		}
 	}
 }
@@ -428,7 +442,7 @@ static void buildHallExterior(SceneNode* root)
 // ---------------------------------------------------------------------------
 void buildHall(SceneNode* parent)
 {
-	hallRoot = addNode("深圳大学北区乒乓球馆", parent, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	hallRoot = addNode("深圳大学小球馆", parent, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 
 	const float HX = HALL_HX, HZ = HALL_HZ, H = HALL_H;
 	const float WX = HX * 2.0f, WZ = HZ * 2.0f;
@@ -443,18 +457,9 @@ void buildHall(SceneNode* parent)
 	// ======================= 墙与天花板 =======================
 	addMeshNode("球馆后墙", hallRoot, glm::vec3(0.0f, H * 0.5f, -HZ), glm::vec3(0.0f),
 		glm::vec3(WX, H, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
-	// 前墙：正中留出 2.70m × 2.64m 的入口门洞（左 / 右 / 上三块拼起来），
-	// 人才能真的从大门走出球馆到广场上
-	{
-		const float DHW = 1.35f, DH = 2.64f;
-		float lw = HX - DHW;						// 单侧墙宽 15.65
-		addMeshNode("球馆前墙左", hallRoot, glm::vec3(-(DHW + lw * 0.5f), H * 0.5f, HZ), glm::vec3(0.0f, 180.0f, 0.0f),
-			glm::vec3(lw, H, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
-		addMeshNode("球馆前墙右", hallRoot, glm::vec3(DHW + lw * 0.5f, H * 0.5f, HZ), glm::vec3(0.0f, 180.0f, 0.0f),
-			glm::vec3(lw, H, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
-		addMeshNode("球馆前墙门楣", hallRoot, glm::vec3(0.0f, (DH + H) * 0.5f, HZ), glm::vec3(0.0f, 180.0f, 0.0f),
-			glm::vec3(DHW * 2.0f, H - DH, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
-	}
+	// 前墙（整面；至柔馆外立面没有对外的正门，玩家不能走出去，馆外只能从高空俯瞰）
+	addMeshNode("球馆前墙", hallRoot, glm::vec3(0.0f, H * 0.5f, HZ), glm::vec3(0.0f, 180.0f, 0.0f),
+		glm::vec3(WX, H, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
 	addMeshNode("球馆左墙", hallRoot, glm::vec3(-HX, H * 0.5f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f),
 		glm::vec3(WZ, H, 1.0f), newSquare(), "./assets/hall_wall.png", glm::vec3(1.0f), 0.05f, 8.0f, 0)->castShadow = 0;
 	addMeshNode("球馆右墙", hallRoot, glm::vec3(HX, H * 0.5f, 0.0f), glm::vec3(0.0f, -90.0f, 0.0f),
@@ -469,9 +474,19 @@ void buildHall(SceneNode* parent)
 			glm::vec3(5.4f, 2.9f, 1.0f), newSquare(), "./assets/hall_window.png",
 			glm::vec3(1.0f), 0.0f, 8.0f, 1)->castShadow = 0;
 	}
+	// 前墙也开 3 组同款大窗 + 米色窗帘（对应外立面 3 组玻璃幕墙）
+	for (int i = -1; i <= 1; i++) {
+		float cx = (float)i * 9.4f;
+		addMeshNode("前墙大窗", hallRoot, glm::vec3(cx, 3.45f, HZ - 0.05f), glm::vec3(0.0f, 180.0f, 0.0f),
+			glm::vec3(5.4f, 2.9f, 1.0f), newSquare(), "./assets/hall_window.png",
+			glm::vec3(1.0f), 0.0f, 8.0f, 1)->castShadow = 0;
+	}
 	float curtainX[4] = { -14.3f, -4.7f, 4.7f, 14.3f };
 	for (int i = 0; i < 4; i++) {
 		addMeshNode("米色窗帘", hallRoot, glm::vec3(curtainX[i], 3.15f, -HZ + 0.08f), glm::vec3(0.0f),
+			glm::vec3(2.2f, 4.6f, 1.0f), newSquare(), "./assets/curtain.png",
+			glm::vec3(1.0f), 0.02f, 8.0f, 0)->castShadow = 0;
+		addMeshNode("前墙窗帘", hallRoot, glm::vec3(curtainX[i], 3.15f, HZ - 0.08f), glm::vec3(0.0f, 180.0f, 0.0f),
 			glm::vec3(2.2f, 4.6f, 1.0f), newSquare(), "./assets/curtain.png",
 			glm::vec3(1.0f), 0.02f, 8.0f, 0)->castShadow = 0;
 	}
@@ -560,31 +575,6 @@ void buildHall(SceneNode* parent)
 			glm::vec3(1.0f, 1.5f, 1.0f), newSquare(), tex, glm::vec3(1.0f), 0.0f, 8.0f, 1)->castShadow = 0;
 	}
 
-	// ======================= 入口大门（前墙正中）=======================
-	// 门框做成「左 / 右 / 上」三根门套条（中间是空的，门洞才通）
-	{
-		const glm::vec3 frameCol(0.16f, 0.18f, 0.22f);
-		addMeshNode("入口门框左", hallRoot, glm::vec3(-1.32f, 1.32f, HZ - 0.06f), glm::vec3(0.0f),
-			glm::vec3(0.10f, 2.64f, 0.10f), newCube(), "", frameCol, 0.3f, 32.0f, 0)->castShadow = 0;
-		addMeshNode("入口门框右", hallRoot, glm::vec3(1.32f, 1.32f, HZ - 0.06f), glm::vec3(0.0f),
-			glm::vec3(0.10f, 2.64f, 0.10f), newCube(), "", frameCol, 0.3f, 32.0f, 0)->castShadow = 0;
-		addMeshNode("入口门框顶", hallRoot, glm::vec3(0.0f, 2.60f, HZ - 0.06f), glm::vec3(0.0f),
-			glm::vec3(2.74f, 0.10f, 0.10f), newCube(), "", frameCol, 0.3f, 32.0f, 0)->castShadow = 0;
-	}
-	for (int i = 0; i < 2; i++) {
-		float dx = (i == 0) ? -0.62f : 0.62f;
-		SceneNode* leaf = addMeshNode("入口玻璃门", hallRoot, glm::vec3(dx, 1.28f, HZ - 0.12f), glm::vec3(0.0f),
-			glm::vec3(1.16f, 2.50f, 0.05f), newCube(), "", glm::vec3(0.34f, 0.46f, 0.58f), 0.85f, 96.0f, 0);
-		leaf->castShadow = 0;
-		leaf->alpha = 0.42f;					// 半透明玻璃：主通道跳过，改由 hallDrawGlass() 开混合单独画
-		leaf->visible = 0;
-		hallDoorLeaf[i] = leaf;
-	}
-	hallDoorOpen = 0.0f;
-	// 门顶绿色「出口」小灯箱（自发光，给入口一个视觉锚点）
-	addMeshNode("出口灯箱", hallRoot, glm::vec3(0.0f, 2.95f, HZ - 0.10f), glm::vec3(0.0f),
-		glm::vec3(0.9f, 0.26f, 0.08f), newCube(), "", glm::vec3(0.15f, 0.95f, 0.45f), 0.0f, 8.0f, 1)->castShadow = 0;
-
 	// ======================= 场边蓝长椅 =======================
 	buildBlueBench("蓝长椅1", hallRoot, glm::vec3(-15.6f, 0.0f, -5.8f), 90.0f);
 	buildBlueBench("蓝长椅2", hallRoot, glm::vec3(15.6f, 0.0f, 5.8f), 90.0f);
@@ -598,7 +588,7 @@ void buildHall(SceneNode* parent)
 		(void)p0; (void)p1; (void)p2;
 	}
 
-	// ======================= 馆外建筑外观（外墙/屋顶/雨棚/招牌/广场/远景）=======================
+	// ======================= 馆外建筑外观（至柔馆真实造型：方砖楼 + 屋顶球场 + 看台 + 广场）=======================
 	buildHallExterior(hallRoot);
 
 	// ======================= 阴影贴图：覆盖整座球馆 =======================
@@ -684,8 +674,6 @@ glm::vec3 hallOrigin()
 int hallPickTable(const glm::vec3& rayOrigin, const glm::vec3& rayDir)
 {
 	if (rayDir.y > -1e-4f) return -1;					// 平着或朝上看不会打中球台
-	// 人已经站在馆外时不做拾取：别隔着一堵外墙把馆里的球台点亮了
-	if (rayOrigin.z - hallOrigin().z > HALL_HZ + 0.1f) return -1;
 	float t = (0.85f - rayOrigin.y) / rayDir.y;
 	if (t <= 0.0f) return -1;
 	glm::vec3 hit = rayOrigin + rayDir * t;
@@ -707,35 +695,6 @@ int hallPickTable(const glm::vec3& rayOrigin, const glm::vec3& rayDir)
 }
 
 // ---------------------------------------------------------------------------
-// 入口玻璃门自动滑动
-//   dt        —— float，本帧时间（秒）
-//   playerPos —— 世界坐标：角色脚底位置
-// 说明：门洞中心在球馆自身坐标 (0, HALL_HZ)，换算成世界坐标要加 hallOrigin()；
-//       角色离门 2.6 米内目标「全开」，否则「关上」，以每秒 3.2 的速度平滑过渡，
-//       两扇门叶从 ±0.62 滑到 ±1.70（正好退到门框两侧的墙后面）。
-// ---------------------------------------------------------------------------
-void hallUpdateDoors(float dt, const glm::vec3& playerPos)
-{
-	if (hallDoorLeaf[0] == NULL || hallDoorLeaf[1] == NULL) return;
-	glm::vec3 local = playerPos - hallOrigin();
-	float dx = local.x;
-	float dz = local.z - HALL_HZ;
-	bool nearDoor = (dx * dx + dz * dz) < (2.6f * 2.6f);
-
-	float target = nearDoor ? 1.0f : 0.0f;
-	float step = dt * 3.2f;
-	if (hallDoorOpen < target) hallDoorOpen += step;
-	if (hallDoorOpen > target) hallDoorOpen -= step;
-	if (hallDoorOpen < 0.0f) hallDoorOpen = 0.0f;
-	if (hallDoorOpen > 1.0f) hallDoorOpen = 1.0f;
-
-	// 缓动一点，开关门带点加减速
-	float k = hallDoorOpen * hallDoorOpen * (3.0f - 2.0f * hallDoorOpen);
-	hallDoorLeaf[0]->position.x = -0.62f - 1.08f * k;
-	hallDoorLeaf[1]->position.x = 0.62f + 1.08f * k;
-}
-
-// ---------------------------------------------------------------------------
 // 每帧更新：灯晕 billboard（永远正对相机）+ 悬停光圈呼吸
 //   camYawDeg —— float，相机水平朝向（度）：主菜单自由轨道相机用 rotateAngle，馆内走动用相机的 yaw
 // ---------------------------------------------------------------------------
@@ -753,29 +712,6 @@ void hallUpdate(float dt, const glm::vec3& camPos, float camYawDeg)
 		float k = 1.0f + 0.025f * sinf(hallTime * 5.0f);
 		hallHighlight->scale = glm::vec3(2.15f * k, 3.45f * k, 1.0f);
 	}
-}
-
-// ---------------------------------------------------------------------------
-// 画入口的半透明玻璃门（开混合、不写深度）
-// 必须在主场景 drawNode 之后、hallDrawOverlay 之前调；
-// 门叶平时 visible=0，主绘制通道不画它们，只在这里单独画一遍，才能透出馆内的灯光
-// ---------------------------------------------------------------------------
-void hallDrawGlass()
-{
-	if (hallDoorLeaf[0] == NULL || hallDoorLeaf[1] == NULL) return;
-	if (hallRoot == NULL || !hallRoot->visible) return;
-
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glDepthMask(GL_FALSE);
-	glm::mat4 rootWorld = worldMatrix(hallRoot);
-	for (int i = 0; i < 2; i++) {
-		hallDoorLeaf[i]->visible = 1;
-		drawNode(hallDoorLeaf[i], rootWorld);
-		hallDoorLeaf[i]->visible = 0;
-	}
-	glDepthMask(GL_TRUE);
-	glDisable(GL_BLEND);
 }
 
 // ---------------------------------------------------------------------------
