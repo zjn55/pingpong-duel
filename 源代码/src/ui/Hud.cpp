@@ -1292,8 +1292,8 @@ static void drawItemEffects(float hs)
 
 void drawHud()
 {
-	if (gameState == GS_MENU) {
-		return;					// 菜单页由 ui/Menu.cpp 自己画整套界面
+	if (gameState == GS_MENU || gameState == GS_HALL) {
+		return;					// 菜单页 / 球馆走动页由 ui/Menu.cpp 与 main.cpp 的 drawHallHud() 自己画
 	}
 
 	hudBegin2D();

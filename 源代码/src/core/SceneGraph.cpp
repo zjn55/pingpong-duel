@@ -74,6 +74,8 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 	glUniform1f(uni.shininess, node->shininess);
 	glUniform1i(uni.unlit, node->unlit);
 	glUniform1f(uni.alpha, node->alpha);
+	// 倒影通道里画镜像场景时不能把 reflective 物体自己也算进去（会自己采自己）
+	glUniform1i(uni.reflective, (node->reflective == 1 && !reflectingPass) ? 1 : 0);
 
 	int useTexture = (node->gpu->texture != 0) ? 1 : 0;
 	glUniform1i(uni.useTexture, useTexture);
@@ -95,6 +97,7 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 void drawNode(const SceneNode* node, const glm::mat4& parentWorld)
 {
 	if (!node->visible) return;
+	if (reflectingPass && node->reflective == 1) return;	// 倒影通道跳过亮面地板本身
 
 	glm::mat4 world = parentWorld * localMatrix(node);
 

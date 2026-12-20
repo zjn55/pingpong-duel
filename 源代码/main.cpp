@@ -32,10 +32,12 @@
 #include "core/SceneGraph.h"
 #include "world/Person.h"
 #include "world/Scene.h"
+#include "world/Hall.h"
 #include "world/Scoreboard.h"
 #include "game/Ball.h"
 #include "game/Match.h"
 #include "game/Appearance.h"
+#include "game/HallWalk.h"
 #include "ui/Hud.h"
 #include "ui/Menu.h"
 #include "ui/Tutorial.h"
@@ -56,6 +58,17 @@ static bool netWaitPreview = false;
 static bool netCancelPreview = false;	// --netcancel：再模拟点一下「取消房间」，看是否回到未连接
 static bool scanPreview = false;		// --scan：直接进「扫描房间」结果页出图
 static bool helpPreview = false;		// --help：主菜单展开「?」操作说明，出图用
+
+// 出图用：球馆升级版的新自检参数
+static bool hallPreview = false;		// --hall：直接进馆内走动模式
+static bool hallCamSet = false;			// --hallcam x,z,yaw,pitch：摆好角色和机位
+static float hallCamArg[4] = { 0.0f, 9.4f, 0.0f, 14.0f };
+static int hallHoverArg = -1;			// --hallhover N：强制高亮第 N 张球台
+static int hallPlayTable = -1;			// --hallplay N：直接在第 N 张球台开局
+static int hallPanelArg = -1;			// --hallpanel N：在第 N 张球台弹出对战设置面板
+
+// 鼠标点击判定（GS_HALL 用）：按下位置和累计移动量，区分「点击选台」和「拖动转视角」
+static double pressX = 0.0, pressY = 0.0, pressMoved = 0.0;
 
 void init()
 {
@@ -88,18 +101,25 @@ void init()
 	uni.useTexture = glGetUniformLocation(program, "useTexture");
 	uni.useTexAlpha = glGetUniformLocation(program, "useTexAlpha");
 	uni.unlit = glGetUniformLocation(program, "unlit");
-	uni.isShadow = glGetUniformLocation(program, "isShadow");
 	uni.texture0 = glGetUniformLocation(program, "texture0");
 	uni.alpha = glGetUniformLocation(program, "alpha");
 
-	// 光源与环境光
-	glUniform3fv(uni.lightPos, 1, &lightPos[0]);
-	glUniform3fv(uni.lightColor, 1, &lightColor[0]);
-	glUniform3fv(uni.ambientColor, 1, &ambientColor[0]);
+	// ---- 球馆升级版着色器新增的 uniform ----
+	uni.lightSpaceMatrix = glGetUniformLocation(program, "lightSpaceMatrix");
+	uni.shadowMap = glGetUniformLocation(program, "shadowMap");
+	uni.shadowOn = glGetUniformLocation(program, "shadowOn");
+	uni.shadowTexel = glGetUniformLocation(program, "shadowTexel");
+	uni.ptCount = glGetUniformLocation(program, "ptCount");
+	uni.reflective = glGetUniformLocation(program, "reflective");
+	uni.reflectionTex = glGetUniformLocation(program, "reflectionTex");
+	uni.screenSize = glGetUniformLocation(program, "screenSize");
+	uni.fogColor = glGetUniformLocation(program, "fogColor");
+	uni.fogDensity = glGetUniformLocation(program, "fogDensity");
+
+	// 主光源 / 环境光（具体数值会在 buildScene → buildHall 里按球馆口径重设）
 	glUniform1f(uni.lightConstant, 1.0f);
 	glUniform1f(uni.lightLinear, 0.035f);
 	glUniform1f(uni.lightQuadratic, 0.012f);
-	glUniform1i(uni.isShadow, 0);
 	glUniform1i(uni.useTexAlpha, 0);		// 默认不用纹理 alpha（只有画不透明彩色字时才开）
 
 	// 外观（头像 / 球色 / 拖尾色）必须在建场景之前初始化：
@@ -107,6 +127,15 @@ void init()
 	lookInit();
 
 	buildScene();
+
+	// 主菜单背景 = 球馆馆外全景：先把比赛场地（球桌/球/选手/长椅/比分牌）藏起来，
+	// 只留整座球馆（含外墙、屋顶、雨棚、招牌、门前广场）+ 8 张静态球台；
+	// 相机退到馆外广场上空（半径 34 米、略偏右前方），把整栋建筑框进画面
+	sceneSetArenaVisible(0);
+	camera->radius = 44.0f;
+	camera->rotateAngle = 21.0f;
+	camera->upAngle = 12.0f;
+	viewTarget = glm::vec3(0.0f, 2.6f, -0.5f);
 
 	// 音效：读 assets/sounds/*.wav，起 waveOut 混音线程（没声卡就静音跑）
 	audioInit("assets/sounds");
@@ -137,12 +166,96 @@ static void clampCameraInRoom(glm::vec3& eye)
 }
 
 // ---------------------------------------------------------------------------
+// 每一帧的三趟绘制共用的一份 uniform（主画面 / 倒影通道各设一次）
+//   viewM / projM —— 本趟的观察矩阵、投影矩阵（倒影通道传镜像后的观察矩阵）
+//   eyePos        —— 本趟的相机位置（倒影通道传 y 取反的相机位置）
+//   useReflTex    —— true = 把倒影贴图绑到 2 号贴图单元（主画面）；
+//                    false = 正在画倒影本身，2 号单元改绑阴影贴图占位，避免「自己采自己」
+// ---------------------------------------------------------------------------
+static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
+	const glm::vec3& eyePos, bool useReflTex)
+{
+	glUniformMatrix4fv(uni.view, 1, GL_FALSE, &viewM[0][0]);
+	glUniformMatrix4fv(uni.projection, 1, GL_FALSE, &projM[0][0]);
+	glUniform3fv(uni.eyePosition, 1, &eyePos[0]);
+
+	// 光照
+	glUniform3fv(uni.lightPos, 1, &lightPos[0]);
+	glUniform3fv(uni.lightColor, 1, &lightColor[0]);
+	glUniform3fv(uni.ambientColor, 1, &ambientColor[0]);
+	glUniform1f(uni.lightConstant, 1.0f);
+	glUniform1f(uni.lightLinear, 0.035f);
+	glUniform1f(uni.lightQuadratic, 0.012f);
+
+	// 阴影贴图
+	glUniformMatrix4fv(uni.lightSpaceMatrix, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+	glUniform1i(uni.shadowOn, 1);
+	glUniform1f(uni.shadowTexel, 1.0f / (float)SHADOW_SIZE);
+
+	// 多光源（吊灯）：逐个灯传位置和颜色（数组元素位置只查一次，缓存起来）
+	static GLint ptPosLoc[16] = { 0 };
+	static GLint ptColorLoc[16] = { 0 };
+	static bool ptLocReady = false;
+	if (!ptLocReady) {
+		ptLocReady = true;
+		for (int i = 0; i < 16; i++) {
+			char nm[32];
+			sprintf_s(nm, "ptPos[%d]", i);
+			ptPosLoc[i] = glGetUniformLocation(program, nm);
+			sprintf_s(nm, "ptColor[%d]", i);
+			ptColorLoc[i] = glGetUniformLocation(program, nm);
+		}
+	}
+	int n = (int)gPointLights.size();
+	if (n > 16) n = 16;
+	glUniform1i(uni.ptCount, n);
+	for (int i = 0; i < n; i++) {
+		// 球馆开局时会整座平移，灯具的世界坐标要跟着加 hallOrigin()
+		glm::vec3 lp = gPointLights[i].pos + hallOrigin();
+		glUniform3fv(ptPosLoc[i], 1, &lp[0]);
+		glUniform3fv(ptColorLoc[i], 1, &gPointLights[i].color[0]);
+	}
+
+	// 距离雾
+	glUniform3fv(uni.fogColor, 1, &gFogColor[0]);
+	glUniform1f(uni.fogDensity, gFogDensity);
+	glUniform2f(uni.screenSize, (float)WIDTH, (float)HEIGHT);
+
+	// 贴图单元：0 = 物体贴图（drawMesh 里绑），1 = 阴影贴图，2 = 倒影贴图
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, shadowTex);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, useReflTex ? reflTex : shadowTex);
+	glActiveTexture(GL_TEXTURE0);
+	glUniform1i(uni.shadowMap, 1);
+	glUniform1i(uni.reflectionTex, 2);
+	glUniform1i(uni.texture0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 球馆模式（GS_HALL）的 2D 提示层：馆名 / 操作提示 / 悬停提示
+// ---------------------------------------------------------------------------
+static void drawHallHud()
+{
+	static const float VH = 640.0f;
+	float VW = 640.0f * (float)WIDTH / ((HEIGHT > 0) ? (float)HEIGHT : 1.0f);
+	if (VW < 640.0f) VW = 640.0f;
+
+	hudBegin2DVirtual(VW, VH);
+	hudSetAdditive(true);
+	drawHudCenter("m_hall_title", VW * 0.5f, 22.0f, 30.0f);
+	drawHudCenter("m_hall_hint", VW * 0.5f, VH - 46.0f, 22.0f);
+	if (hallWalkHover() >= 0) {
+		drawHudCenter("m_hall_pick", VW * 0.5f, 82.0f, 32.0f);
+	}
+	hudEnd2D();
+}
+
+// ---------------------------------------------------------------------------
 // 每帧绘制
 // ---------------------------------------------------------------------------
 void display()
 {
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
 	camera->aspect = (HEIGHT > 0) ? (float)WIDTH / (float)HEIGHT : 1.0f;
 
 	glm::vec3 eye3, at3;
@@ -152,11 +265,17 @@ void display()
 		eye3 = glm::vec3(camera->eye.x, camera->eye.y, camera->eye.z);
 		at3 = glm::vec3(camera->at.x, camera->at.y, camera->at.z);
 	}
+	else if (gameState == GS_HALL) {
+		// 馆内第三人称：相机跟在馆内角色后上方
+		hallWalkCamera(eye3, at3);
+	}
 	else {
-		// 自由浏览：绕球桌的轨道相机
+		// 自由浏览：绕球馆的轨道相机
+		//   主菜单背景 = 馆外全景（相机在广场上空，不夹回馆内）
+		//   其它（如 --idle 自检）= 还是夹在球馆内部
 		camera->updateCamera();
 		eye3 = glm::vec3(camera->eye.x, camera->eye.y, camera->eye.z);
-		clampCameraInRoom(eye3);				// ★夹在房间内部，转不出去
+		if (gameState != GS_MENU) clampCameraInRoom(eye3);
 		at3 = viewTarget;
 	}
 
@@ -164,24 +283,64 @@ void display()
 	camera->projMatrix = glm::perspective(glm::radians(camera->fov), camera->aspect,
 		camera->near, camera->far);
 
-	glUseProgram(program);
-	glUniformMatrix4fv(uni.view, 1, GL_FALSE, &camera->viewMatrix[0][0]);
-	glUniformMatrix4fv(uni.projection, 1, GL_FALSE, &camera->projMatrix[0][0]);
-	glUniform3fv(uni.eyePosition, 1, &eye3[0]);
-
-	// 递归绘制整个场景图
 	glm::mat4 identity(1.0f);
+
+	// ======================= 通道 1：阴影贴图（只看深度）=======================
+	// 用正交光空间的深度着色器把所有 castShadow == 1 的物体画进 2048² 深度图；
+	// 主画面里每个片元再拿自己的光空间坐标去查这张图 → PCF 软阴影
+	if (shadowProgram != 0 && shadowFBO != 0) {
+		glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+		glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		glUseProgram(shadowProgram);
+		glUniformMatrix4fv(shadowUniLightSpace, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+		drawShadowCaster(rootNode, identity);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	}
+
+	// ======================= 通道 2：地面倒影（镜像场景）=======================
+	// 把整个世界关于 y = 0 平面镜像后画进一张跟屏幕一样大的 FBO：
+	// 相机在 (x, y, z)，镜像相机就是 (x, -y, z)；观察矩阵左乘一个 y 取反的镜像矩阵。
+	// 镜像后三角形绕序翻转，所以这趟临时把正面定义改成 CW，画完改回 CCW。
+	ensureReflectionFBO(WIDTH, HEIGHT);
+	bool reflOk = (reflFBO != 0);
+	if (reflOk) {
+		glBindFramebuffer(GL_FRAMEBUFFER, reflFBO);
+		glViewport(0, 0, WIDTH, HEIGHT);
+		glClearColor(gFogColor.r, gFogColor.g, gFogColor.b, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+		glUseProgram(program);
+		glm::mat4 mirror(1.0f);
+		mirror[1][1] = -1.0f;
+		glm::mat4 reflView = camera->viewMatrix * mirror;
+		glm::vec3 eyeMirror(eye3.x, -eye3.y, eye3.z);
+		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false);
+
+		glFrontFace(GL_CW);
+		reflectingPass = true;			// drawNode 会跳过 reflective 物体（地胶本身）
+		drawNode(rootNode, identity);
+		reflectingPass = false;
+		glFrontFace(GL_CCW);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	}
+
+	// ======================= 通道 3：主画面 =======================
+	glViewport(0, 0, WIDTH, HEIGHT);
+	glClearColor(gFogColor.r, gFogColor.g, gFogColor.b, 1.0f);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+	glUseProgram(program);
+	setFrameUniforms(camera->viewMatrix, camera->projMatrix, eye3, reflOk);
+
+	// 递归绘制整个场景图（球馆 + 比赛场地）
 	drawNode(rootNode, identity);
 
-	// ---- 阴影 pass：把物体沿光线方向投到地面上 ----
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glDepthMask(GL_TRUE);
-	glUniform1i(uni.isShadow, 1);
-	drawShadowNode(rootNode, shadowMatrix);
-	glUniform1i(uni.isShadow, 0);
-	glDepthMask(GL_TRUE);
-	glDisable(GL_BLEND);
+	// 入口半透明玻璃门（开混合单独画，能透出馆内的灯）
+	hallDrawGlass();
+
+	// 吊灯光晕 + 球台悬停光圈（加色混合叠在主画面上）
+	hallDrawOverlay();
 
 	// ---- 球的落地影子：半透明叠在台面 / 地板上，帮玩家判断球的高度和远近 ----
 	// 单独画一遍（开混合、不写深度），这样它既不会被台面挡住，也不会挡住后面的东西
@@ -239,11 +398,20 @@ void display()
 	// ---- 新手教程：叠在比赛 HUD 上面（只在教程进行时画）----
 	tutorialDraw();
 
-	// ---- 主菜单（单机 / 联机 / 设置）：盖在场景与 HUD 之上 ----
+	// ---- 球馆模式（GS_HALL）：馆名 / 操作提示 / 悬停提示 ----
+	if (gameState == GS_HALL) {
+		if (!menuPageOpen()) drawHallHud();
+	}
+
+	// ---- 主菜单（进入球馆 / 设置 / 外观）：盖在球馆实景之上 ----
 	if (gameState == GS_MENU) {
 		menuDraw();
 		// 第一次玩的开场小对话：压在主菜单最上面
 		tutorialIntroDraw();
+	}
+	// ---- 球馆里点球台弹出的「对战设置」面板 ----
+	else if (gameState == GS_HALL && menuPageOpen()) {
+		menuDraw();
 	}
 }
 
@@ -335,6 +503,33 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	// ---- 新手教程：Esc 退出 / Enter 继续或跳过，其它键照常交给比赛 ----
 	if (tutorialActive() && tutorialKey(key)) {
 		return;
+	}
+
+	// ---- 球馆模式（GS_HALL）：面板优先，其次选台 / Esc 回主菜单 ----
+	if (gameState == GS_HALL) {
+		if (menuPageOpen()) {
+			menuKey(key);			// 面板开着：Tab/Esc 返回馆里、Enter 按当前选择开局都由菜单处理
+			return;
+		}
+		if (key == GLFW_KEY_ESCAPE) {
+			menuOpen();				// Esc：回主菜单
+			return;
+		}
+		if (key == GLFW_KEY_E) {
+			// E 键：选中鼠标指着的球台（和左键点击同效）
+			int t = hallWalkPickAtMouse();
+			if (t < 0) t = hallWalkHover();
+			if (t >= 0) {
+				audioPlay("bounce", 0.5f);
+				menuOpenForTable(t);
+			}
+			return;
+		}
+		if (key == GLFW_KEY_F12) {
+			saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
+			return;
+		}
+		return;						// 馆内不走比赛的按键逻辑
 	}
 
 	// ---- 菜单里：菜单先吃按键（Esc 退出/返回、Enter 开局）----
@@ -530,6 +725,43 @@ static void cursorToFramebuffer(GLFWwindow* window, double& x, double& y)
 
 void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 {
+	// ---- 球馆模式：面板开着先给面板；否则按住拖动 = 转视角，轻点 = 选台 ----
+	if (gameState == GS_HALL) {
+		double rx = 0.0, ry = 0.0;
+		glfwGetCursorPos(window, &rx, &ry);
+		double mx = rx, my = ry;
+		cursorToFramebuffer(window, mx, my);
+		hallWalkSetMouse(mx, my);
+
+		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT)) {
+			if (menuPageOpen()) {
+				if (button == GLFW_MOUSE_BUTTON_LEFT && menuHitAny(mx, my)) menuClick(mx, my);
+				dragging = false;
+				return;
+			}
+			dragging = true;
+			lastMouseX = rx;
+			lastMouseY = ry;
+			pressX = rx;
+			pressY = ry;
+			pressMoved = 0.0;
+			return;
+		}
+		if (action == GLFW_RELEASE) {
+			if (dragging && button == GLFW_MOUSE_BUTTON_LEFT && !menuPageOpen() && pressMoved < 5.0) {
+				// 没怎么拖动就松手 = 点击：点中球台就弹出「对战设置」面板
+				int t = hallWalkPickAtMouse();
+				if (t >= 0) {
+					audioPlay("bounce", 0.5f);
+					menuOpenForTable(t);
+				}
+			}
+			dragging = false;
+			return;
+		}
+		return;
+	}
+
 	// ---- 菜单里：点在按钮上 = 点按钮；点在空白处按下 = 拖动转场景视角 ----
 	if (gameState == GS_MENU) {
 		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT
@@ -569,6 +801,13 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 
 void cursor_pos_callback(GLFWwindow* window, double x, double y)
 {
+	// 每帧都记下鼠标（帧缓冲坐标），馆内悬停高亮靠它发射线
+	{
+		double mx = x, my = y;
+		cursorToFramebuffer(window, mx, my);
+		hallWalkSetMouse(mx, my);
+	}
+
 	if (!dragging) {
 		lastMouseX = x;
 		lastMouseY = y;
@@ -579,6 +818,13 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 	double dy = y - lastMouseY;
 	lastMouseX = x;
 	lastMouseY = y;
+
+	// 馆内拖动：转第三人称相机；同时累计位移，松手时区分「点击」和「拖动」
+	if (gameState == GS_HALL) {
+		pressMoved += fabs(dx) + fabs(dy);
+		if (!menuPageOpen()) hallWalkMouse(dx, dy);
+		return;
+	}
 
 	if (gameState == GS_PLAYING || gameState == GS_OVER) {
 		// 观战（多人房里坐在椅子上）：拖动是绕球桌转，不是「转头」
@@ -604,6 +850,12 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 
 	camera->rotateAngle -= (float)dx * 0.35f * camSens;
 	camera->upAngle += (float)dy * 0.25f * camSens;
+	if (gameState == GS_MENU) {
+		// 主菜单馆外全景：别把相机拖到地面以下，也别拖到正上方
+		if (camera->upAngle > 78.0f) camera->upAngle = 78.0f;
+		if (camera->upAngle < 3.0f) camera->upAngle = 3.0f;
+		return;
+	}
 	if (camera->upAngle > 88.0f) camera->upAngle = 88.0f;
 	if (camera->upAngle < -10.0f) camera->upAngle = -10.0f;
 }
@@ -619,6 +871,12 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 	}
 
 	camera->radius -= (float)yoffset * 0.25f;
+	if (gameState == GS_MENU) {
+		// 主菜单馆外全景：半径 18~72 米（滚轮一圈约 3 格 = 0.75 米）
+		if (camera->radius < 18.0f) camera->radius = 18.0f;
+		if (camera->radius > 72.0f) camera->radius = 72.0f;
+		return;
+	}
 	if (camera->radius < 1.2f) camera->radius = 1.2f;
 	if (camera->radius > 15.0f) camera->radius = 15.0f;
 }
@@ -890,6 +1148,26 @@ int main(int argc, char** argv)
 		// --rm N：出图用，把「再来一局」浮层强行按在第 N 种状态（1 等对方 / 2 被问 / 3 被拒 / 4 对方走了）
 		if (a == "--rm" && i + 1 < argc) { netDebugShot = atoi(argv[i + 1]); }
 		if (a == "--shotname" && i + 1 < argc) { netShotName = argv[i + 1]; }
+		// ---- 球馆升级版自检参数（出图验收用）----
+		if (a == "--hall") { autoMode = true; hallPreview = true; }
+		if (a == "--hallcam" && i + 1 < argc) {
+			hallCamSet = true;
+			// 两种写法都支持：--hallcam x,z,yaw,pitch（一个逗号串）或 --hallcam x z yaw pitch（四个参数）
+			if (strchr(argv[i + 1], ',') != NULL) {
+				sscanf(argv[i + 1], "%f,%f,%f,%f", &hallCamArg[0], &hallCamArg[1], &hallCamArg[2], &hallCamArg[3]);
+			}
+			else if (i + 4 < argc) {
+				hallCamArg[0] = (float)atof(argv[i + 1]);
+				hallCamArg[1] = (float)atof(argv[i + 2]);
+				hallCamArg[2] = (float)atof(argv[i + 3]);
+				hallCamArg[3] = (float)atof(argv[i + 4]);
+				i += 4;
+			}
+			i += 1;
+		}
+		if (a == "--hallhover" && i + 1 < argc) { hallHoverArg = atoi(argv[i + 1]); i++; }
+		if (a == "--hallplay" && i + 1 < argc) { autoMode = true; hallPlayTable = atoi(argv[i + 1]); i++; }
+		if (a == "--hallpanel" && i + 1 < argc) { autoMode = true; hallPreview = true; hallPanelArg = atoi(argv[i + 1]); i++; }
 	}
 
 	glfwInit();
@@ -961,8 +1239,12 @@ int main(int argc, char** argv)
 	if (netWaitPreview) netBeginHost();
 	if (helpPreview) menuShowHelp();		// 放在 init 之后，免得被菜单初始化覆盖掉
 
-	// 动作预览：只摆姿势不跑玩法，方便截图检查
+	// 动作预览：只摆姿势不跑玩法，方便截图检查（跳过主菜单，直接摆到 1 号球台上看）
 	if (posePreview >= 0 || walkPreview) {
+		gameState = GS_PLAYING;
+		menuPage = MP_NONE;
+		sceneSetArenaVisible(1);
+		hallAlignToTable(1);
 		camera->radius = 2.8f;
 		camera->rotateAngle = 78.0f;
 		camera->upAngle = 8.0f;
@@ -992,9 +1274,33 @@ int main(int argc, char** argv)
 	float autoServeDelay = 0.6f;
 	int autoPlayerHits = 0;			// 自检统计：玩家成功挥拍次数
 	bool frameDbg = (getenv("FRAME_DBG") != NULL);	// 临时：帧时采样开关
+	if (autoGame && !debugPick && !debugCoin) {
+		sceneSetArenaVisible(1);		// 自检跳过主菜单直接开局：把比赛场地放到 1 号球台
+		hallAlignToTable(1);
+	}
 	if (autoGame) {
 		matchStart();
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 400;
+	}
+	// ---- 球馆升级版自检：进馆 / 摆机位 / 弹面板 / 在指定球台开局 ----
+	if (hallPreview) {
+		hallWalkEnter();
+		if (hallCamSet) {
+			hallWalkDebug(hallCamArg[0], hallCamArg[1], hallCamArg[2], hallCamArg[3], hallHoverArg);
+		}
+	}
+	if (hallPanelArg >= 0) {
+		menuOpenForTable(hallPanelArg);
+	}
+	if (hallPlayTable >= 0) {
+		hallWalkBeginMatch(hallPlayTable);
+		matchStart();
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 120;
+	}
+	// 自检：道具 / 猜球 / 教程画面直接跳过了「进馆选台」，这里替它把比赛场地放到 1 号球台
+	if (debugPick || debugCoin || tutorialDebugN >= 0) {
+		sceneSetArenaVisible(1);
+		hallAlignToTable(1);
 	}
 	if (debugPick) {
 		matchDebugPick();					// 自检：直接摆在「选道具」画面上
@@ -1081,12 +1387,17 @@ int main(int argc, char** argv)
 			netRequestStart();
 		}
 
-		// ---- 菜单：更新悬浮位置、提示条倒计时 ----
-		if (gameState == GS_MENU) {
+		// ---- 菜单：更新悬浮位置、提示条倒计时（馆内弹出的对战设置面板也要更新）----
+		if (gameState == GS_MENU || (gameState == GS_HALL && menuPageOpen())) {
 			double mx = 0.0, my = 0.0;
 			glfwGetCursorPos(window, &mx, &my);
 			cursorToFramebuffer(window, mx, my);
 			menuUpdate(dt, mx, my);
+		}
+
+		// ---- 球馆内的第三人称走动 + 悬停选台 ----
+		if (gameState == GS_HALL) {
+			hallWalkUpdate(dt);
 		}
 
 		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----
@@ -1243,6 +1554,18 @@ int main(int argc, char** argv)
 		// 出图用：--rm N 时每帧都重新按一下（否则「被拒绝」那种 3 秒就自动消失了，截不到）
 		if (netDebugShot > 0) {
 			netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
+		}
+
+		// ---- 球馆每帧更新：入口玻璃门自动开关 + 灯晕 billboard + 悬停光圈呼吸 ----
+		{
+			// 玻璃门：馆内用角色实时位置；菜单 / 其它状态按站在门口算（门开着迎客）
+			glm::vec3 doorPos = (gameState == GS_HALL) ? hallWalkPos : glm::vec3(0.0f, 0.0f, 9.4f);
+			hallUpdateDoors(dt, doorPos);
+
+			float hyaw = 0.0f;
+			if (gameState == GS_MENU || gameState == GS_IDLE) hyaw = camera->rotateAngle;
+			else if (gameState == GS_HALL) hyaw = hallWalkCamYawDeg();
+			hallUpdate(dt, glm::vec3(0.0f), hyaw);
 		}
 
 		display();

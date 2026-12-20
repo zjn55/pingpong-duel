@@ -49,7 +49,8 @@ struct SceneNode
 	float shininess = 16.0f;					// Phong 高光指数
 	int unlit = 0;								// 1 = 自发光，不参与光照（灯泡、数码管）
 	float alpha = 1.0f;							// 不透明度：1 = 不透明，<1 用于半透明辅助体
-	int castShadow = 1;							// 1 = 参与地面投影
+	int castShadow = 1;							// 1 = 参与阴影贴图（投影）
+	int reflective = 0;							// 1 = 采样倒影贴图（紫色地胶这类亮面地板）
 	int visible = 1;							// 0 = 整棵子树不画（场下观战的小人平时藏起来）
 
 	SceneNode* parent = NULL;

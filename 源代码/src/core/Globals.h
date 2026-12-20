@@ -39,7 +39,7 @@ extern glm::mat4 shadowMatrix;
 
 // ---- 游戏阶段 ----
 // GS_MENU：停在主菜单（单机 / 联机 / 设置），相机还是自由环绕
-enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER };
+enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER, GS_HALL };
 extern GameState gameState;
 
 // ---- 菜单里的可调项 ----

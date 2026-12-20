@@ -6,6 +6,7 @@
 #include "../core/SceneGraph.h"
 #include "../core/Renderer.h"
 #include "Person.h"
+#include "Hall.h"
 #include "Scoreboard.h"
 #include "TriMesh.h"
 #include "MeshPainter.h"
@@ -62,23 +63,27 @@ void buildBench(const std::string& name, SceneNode* parent, const glm::vec3& pos
 // 在躯干正面贴一块深圳大学校徽（就是「衣服上的 logo」）
 // 参数：rig —— PersonRig&，要贴校徽的小人骨架
 //
-// 注意两件事：
-//   1) 子节点会继承躯干的非均匀缩放（0.34 × 0.42 × 0.20），
-//      所以位置要除以缩放（-0.10 / 0.20 = -0.5 才是躯干正面），
-//      尺寸也要反缩放，否则贴图会被拉成长方形。
-//   2) 平面法向默认朝 +Z，小人朝 -Z，要绕 Y 转 180° 才朝外；
-//      180° 旋转会把贴图左右镜像，所以用预先镜像过的 szu_logo_sign.png。
+// 角色升级后躯干是「分组节点 + 椭球球衣」（局部半边 0.19 × 0.205 × 0.115，缩放为 1），
+// 所以校徽改成一块贴着球面的圆片（newFaceCap），这样贴在圆滚滚的球衣上不会悬空：
+//   1) 圆片朝 -Z（小人正前方），不用再转 180°，所以换成未镜像的 szu_logo_round.png；
+//   2) 圆片顶点（局部 z = -R）放在球衣表面外 1 毫米，边缘顺着球衣的弧度贴回去。
 // ---------------------------------------------------------------------------
 static void attachChestLogo(PersonRig& rig)
 {
 	if (rig.torso == NULL) return;
 
-	const float logoSize = 0.16f;					// 校徽在躯干局部坐标里的边长（米）
+	const float capR = 0.072f;			// 校徽圆片半径（躯干局部坐标，米）
+	const float R = 0.33f;				// 圆片所在球面的半径（和球衣胸口的弧度对齐，边缘不会陷进衣服里）
+	const float chestY = -0.01f;		// 胸口高度（躯干局部；正好在球衣椭球最宽处，上下对称）
+	const float b = 0.20f;				// 球衣椭球的上下半高
+	const float c = 0.1125f;			// 球衣椭球的前后半厚
+	const float jerseyY = -0.01f;		// 球衣椭球中心在躯干局部的 y（见 Person.cpp）
+	const float yRel = (chestY - jerseyY) / b;
+	const float surfZ = -c * glm::sqrt(1.0f - yRel * yRel);	// 球衣正面在 chestY 处的 z
 	SceneNode* logo = addMeshNode("胸前校徽", rig.torso,
-		glm::vec3(0.0f, 0.05f, -0.505f), glm::vec3(0.0f, 180.0f, 0.0f),
-		glm::vec3(logoSize / 0.34f, logoSize / 0.42f, 1.0f),
-		newSquare(), "./assets/szu_logo_sign.png", glm::vec3(1.0f), 0.05f, 8.0f, 0);
-	logo->castShadow = 0;							// 衣服上的贴图不投影
+		glm::vec3(0.0f, chestY, surfZ - 0.002f + R), glm::vec3(0.0f), glm::vec3(1.0f),
+		newFaceCap(R, capR, 28), "./assets/szu_logo_round.png", glm::vec3(1.0f), 0.05f, 8.0f, 0);
+	logo->castShadow = 0;				// 衣服上的贴图不投影
 }
 
 // 尺寸常量（单位：米，乒乓球台标准尺寸）
@@ -88,10 +93,13 @@ const float TABLE_HEIGHT = 0.76f;	// 台面高度
 const float TABLE_THICK = 0.04f;	// 台面厚度
 const float NET_HEIGHT = 0.1525f;	// 球网高度
 
-// 房间尺寸
-const float ROOM_SIZE = 16.0f;		// 房间地面边长
-const float ROOM_HALF = 8.0f;		// 房间半边长（墙的位置）
-const float ROOM_HEIGHT = 4.6f;		// 层高（天花板高度，加高后空间更开阔）
+// 房间尺寸（升级成深大乒乓球馆后，这里沿用球馆的尺寸给相机钳制 / 球的天花板用）
+const float ROOM_SIZE = 2.0f * HALL_HX;
+const float ROOM_HALF = HALL_HX;	// 17.0：球馆半宽（墙的位置）
+const float ROOM_HEIGHT = HALL_H;	// 6.2 ：球馆层高（天花板高度）
+
+// 比赛场地节点（球桌/球/选手/长椅/比分牌都挂在它下面）
+SceneNode* arenaRoot = NULL;
 
 // 造一个击球范围盒（定义在文件末尾；两侧各一个，颜色不同）
 static SceneNode* buildReachBox(const glm::vec3& color);
@@ -108,38 +116,15 @@ void buildScene()
 	const glm::vec3 floorColor(0.42f, 0.40f, 0.36f);	// 地面
 
 	// ---- 根节点：整个世界 ----
+	// 层级：世界根 → 比赛场地（球桌/球/两名选手/长椅/比分牌，全部在原点附近）
+	//                 → 深圳大学北区乒乓球馆（Hall.cpp 搭的整座球馆）
+	// 主菜单和馆内走动时比赛场地藏起来；开局时球馆整体平移，让选中的那张静态球台
+	// 正好和原点的活动球台重合 —— 比赛的物理、相机、判定仍然全部在原点上算
 	rootNode = addNode("场景", NULL, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-
-	// ---- 地面 ----
-	addMeshNode("地面", rootNode,
-		glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f), glm::vec3(ROOM_SIZE, ROOM_SIZE, 1.0f),
-		newSquare(), "./assets/floor.png", glm::vec3(1.0f), 0.02f, 8.0f, 0);
-
-	// ======================= 房间（墙 + 天花板）=======================
-	// 平面默认位于 XY 平面、法向朝 +Z，靠旋转把它摆到需要的位置
-	addMeshNode("后墙", rootNode,
-		glm::vec3(0.0f, ROOM_HEIGHT * 0.5f, -ROOM_HALF), glm::vec3(0.0f),
-		glm::vec3(ROOM_SIZE, ROOM_HEIGHT, 1.0f),
-		newSquare(), "./assets/wall.png", glm::vec3(1.0f), 0.02f, 8.0f, 0);
-	addMeshNode("前墙", rootNode,
-		glm::vec3(0.0f, ROOM_HEIGHT * 0.5f, ROOM_HALF), glm::vec3(0.0f, 180.0f, 0.0f),
-		glm::vec3(ROOM_SIZE, ROOM_HEIGHT, 1.0f),
-		newSquare(), "./assets/wall.png", glm::vec3(1.0f), 0.02f, 8.0f, 0);
-	addMeshNode("左墙", rootNode,
-		glm::vec3(-ROOM_HALF, ROOM_HEIGHT * 0.5f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f),
-		glm::vec3(ROOM_SIZE, ROOM_HEIGHT, 1.0f),
-		newSquare(), "./assets/wall.png", glm::vec3(1.0f), 0.02f, 8.0f, 0);
-	addMeshNode("右墙", rootNode,
-		glm::vec3(ROOM_HALF, ROOM_HEIGHT * 0.5f, 0.0f), glm::vec3(0.0f, -90.0f, 0.0f),
-		glm::vec3(ROOM_SIZE, ROOM_HEIGHT, 1.0f),
-		newSquare(), "./assets/wall.png", glm::vec3(1.0f), 0.02f, 8.0f, 0);
-	addMeshNode("天花板", rootNode,
-		glm::vec3(0.0f, ROOM_HEIGHT, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f),
-		glm::vec3(ROOM_SIZE, ROOM_SIZE, 1.0f),
-		newSquare(), "./assets/wall.png", glm::vec3(0.85f, 0.85f, 0.88f), 0.0f, 8.0f, 0);
+	arenaRoot = addNode("比赛场地", rootNode, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 
 	// ======================= 球桌（层级 2~4 层）=======================
-	SceneNode* table = addNode("球桌", rootNode,
+	SceneNode* table = addNode("球桌", arenaRoot,
 		glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 
 	// ---- 第 3 层：桌面组 ----
@@ -208,40 +193,12 @@ void buildScene()
 		glm::vec3(1.0f, 1.0f, 1.0f),
 		newCylinder(16, 0.012f, 0.085f), "", metalColor, 0.5f, 64.0f, 0);
 
-	// ======================= 吊灯（层级 2~4 层）=======================
-	SceneNode* lamp = addNode("吊灯", rootNode,
-		glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-
-	// 吊线：从天花板垂到灯罩顶部（灯罩顶点在 y = 2.86，天花板在 y = 3.6）
-	addMeshNode("吊线", lamp,
-		glm::vec3(0.0f, 2.86f + (ROOM_HEIGHT - 2.86f) * 0.5f, 0.0f), glm::vec3(90.0f, 0.0f, 0.0f),
-		glm::vec3(1.0f),
-		newCylinder(12, 0.006f, (ROOM_HEIGHT - 2.86f) * 0.5f), "", metalColor, 0.2f, 32.0f, 0);
-
-	// ---- 第 3 层：灯罩组 ----
-	SceneNode* shadeGroup = addNode("灯罩组", lamp,
-		glm::vec3(0.0f, 2.62f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-
-	// ---- 第 4 层：灯罩 ----
-	// 圆锥的底面在局部 z = 0、顶点在 z = height，轴向为 +Z；
-	// 绕 X 轴旋转 -90° 后轴向变成 +Y，即底面（大口）朝下、顶点朝上，正好是灯罩的样子
-	addMeshNode("灯罩", shadeGroup,
-		glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(-90.0f, 0.0f, 0.0f),
-		glm::vec3(1.0f),
-		newCone(32, 0.30f, 0.24f), "", glm::vec3(0.80f, 0.78f, 0.74f), 0.25f, 24.0f, 0);
-
-	// ---- 第 4 层：灯泡（自发光，不参与光照），挂在灯罩开口下方 ----
-	addMeshNode("灯泡", shadeGroup,
-		glm::vec3(0.0f, -0.02f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(1.0f),
-		newSphere(0.075f, 24, 16), "", glm::vec3(1.0f, 0.95f, 0.78f), 0.0f, 8.0f, 1);
-
-	// 点光源就放在灯泡的位置（灯罩组 y = 2.62，灯泡局部 -0.02 → 2.60）
-	lightPos = glm::vec3(0.0f, 2.60f, 0.0f);
+	// ======================= 吊灯（旧版小房间的灯，球馆场景自带 12 盏吊灯，这里不再摆）=======================
+	// （保留这段说明方便对照旧版：以前 lightPos 在这里设成 (0, 2.60, 0)，
+	//   现在光源、点光源、阴影贴图都由 Hall.cpp 的 buildHall() 统一设置）
 
 	// ---- 哪些物体不参与投影 ----
-	// 地面/墙/天花板本身就是承接阴影的面；
-	// 吊灯的各部件和光源几乎同高，投影会被拉到无穷远，必须排除
+	// 地面/墙/天花板本身就是承接阴影的面（球馆的由 Hall.cpp 自己标 castShadow = 0）
 	for (size_t i = 0; i < allNodes.size(); i++) {
 		SceneNode* n = allNodes[i];
 		if (n->name == "地面" || n->name == "后墙" || n->name == "前墙" ||
@@ -251,13 +208,10 @@ void buildScene()
 		}
 	}
 
-	// 光源位置确定后，算出地面阴影的投影矩阵
-	shadowMatrix = buildShadowMatrix(lightPos);
-
 	// ---- 乒乓球 ----
 	// 注意：这里的半径只影响「看起来多大」；物理半径是 Ball.cpp 里的 BALL_RADIUS（0.028）。
 	// 画得比物理略大一圈（0.032），球员视角下才不至于小成一个像素点。
-	ballNode = addMeshNode("乒乓球", rootNode,
+	ballNode = addMeshNode("乒乓球", arenaRoot,
 		glm::vec3(0.0f, TABLE_HEIGHT + 0.05f, 0.75f), glm::vec3(0.0f),
 		glm::vec3(1.0f),
 		newSphere(0.032f, 20, 14), "", lookLocal.ball, 0.4f, 48.0f, 0);
@@ -268,7 +222,7 @@ void buildScene()
 	// 由 main.cpp 在最后用「开混合、不写深度」的方式叠一层，
 	// 玩家视角里就能看出球离自己多远、飞多高。
 	// 用一个被压扁的球当圆盘（圆柱网格没有端盖，从上方看是一条线，不能用）。
-	ballShadowNode = addMeshNode("球影", rootNode,
+	ballShadowNode = addMeshNode("球影", arenaRoot,
 		glm::vec3(0.0f, 0.004f, 0.0f), glm::vec3(0.0f),
 		glm::vec3(0.0f),						// 一开始缩成 0（球握在手里，不画）
 		newSphere(0.075f, 24, 12), "",
@@ -283,7 +237,7 @@ void buildScene()
 	for (int i = 0; i < BALL_TRAIL_COUNT; ++i) {
 		char nm[32];
 		sprintf_s(nm, "球影迹%d", i);
-		ballTrailNodes[i] = addMeshNode(nm, rootNode,
+		ballTrailNodes[i] = addMeshNode(nm, arenaRoot,
 			glm::vec3(0.0f), glm::vec3(0.0f),
 			glm::vec3(0.0f),					// 先缩成 0，等球真飞起来再亮
 			newSphere(0.031f, 12, 8), "",
@@ -294,18 +248,18 @@ void buildScene()
 
 	// ======================= 两条长木椅（球桌左右两侧，离球桌较远）=======================
 	// 球桌沿 Z 方向长 2.74、沿 X 方向宽 1.525，所以椅子摆在 ±X 侧、旋转 90° 与球桌平行
-	buildBench("木椅_左侧", rootNode, glm::vec3(-2.85f, 0.0f, 0.0f), 90.0f);
-	buildBench("木椅_右侧", rootNode, glm::vec3(2.85f, 0.0f, 0.0f), 90.0f);
+	buildBench("木椅_左侧", arenaRoot, glm::vec3(-2.85f, 0.0f, 0.0f), 90.0f);
+	buildBench("木椅_右侧", arenaRoot, glm::vec3(2.85f, 0.0f, 0.0f), 90.0f);
 
 	// ======================= 桌旁立式七段数码管比分牌 =======================
 	// 摆在球桌左侧（玩家视角屏幕左边，世界 -X 侧）的长椅前面，整块牌子转 90°，
 	// 面板正对球桌，像正式比赛的计分器那样立在场地边上
-	buildScoreboard(rootNode, glm::vec3(-2.35f, 0.0f, 0.0f), 90.0f);
+	buildScoreboard(arenaRoot, glm::vec3(-2.35f, 0.0f, 0.0f), 90.0f);
 	// ======================= 两个小人 =======================
 	// 玩家站在 +Z 这边、面朝球桌（默认朝 -Z，所以不用转）
-	playerRig = buildPerson("玩家小人", rootNode, playerState.pos, glm::vec3(0.20f, 0.42f, 0.78f), 0.0f);
+	playerRig = buildPerson("玩家小人", arenaRoot, playerState.pos, glm::vec3(0.20f, 0.42f, 0.78f), 0.0f);
 	// AI 站在 -Z 这边，转 180° 面朝球桌
-	aiRig = buildPerson("AI小人", rootNode, aiState.pos, glm::vec3(0.78f, 0.26f, 0.24f), 180.0f);
+	aiRig = buildPerson("AI小人", arenaRoot, aiState.pos, glm::vec3(0.78f, 0.26f, 0.24f), 180.0f);
 
 	// 深圳大学校徽贴在两个小人的衣服胸口上（不再是挂墙上）
 	attachChestLogo(playerRig);
@@ -314,8 +268,8 @@ void buildScene()
 	// ======================= 场下观战的两个小人 =======================
 	// 多人房间：两条长椅除了「局间休息」的两个位置，另外各留一个位置给排队的观战者。
 	// 平时藏起来（visible = 0），有人下场才出现并坐下（见 Match.cpp 的 benchUpdate）。
-	benchRig[0] = buildPerson("观战者A", rootNode, glm::vec3(2.72f, -0.02f, -0.62f), glm::vec3(0.30f, 0.62f, 0.52f), 90.0f);
-	benchRig[1] = buildPerson("观战者B", rootNode, glm::vec3(-2.72f, -0.02f, 0.62f), glm::vec3(0.54f, 0.40f, 0.72f), -90.0f);
+	benchRig[0] = buildPerson("观战者A", arenaRoot, glm::vec3(2.72f, -0.02f, -0.62f), glm::vec3(0.30f, 0.62f, 0.52f), 90.0f);
+	benchRig[1] = buildPerson("观战者B", arenaRoot, glm::vec3(-2.72f, -0.02f, 0.62f), glm::vec3(0.54f, 0.40f, 0.72f), -90.0f);
 	for (int i = 0; i < 2; i++) {
 		if (benchRig[i].root != NULL) benchRig[i].root->visible = 0;
 		poseSit(benchRig[i], 1.0f);
@@ -349,7 +303,7 @@ void buildScene()
 	for (int i = 0; i < 3; i++) {
 		char nm[32];
 		sprintf_s(nm, "道具墙%d", i);
-		itemPad[i] = addMeshNode(nm, rootNode,
+		itemPad[i] = addMeshNode(nm, arenaRoot,
 			glm::vec3(PAD_CX[i], TABLE_HEIGHT + 0.50f, ITEM_WALL_Z), glm::vec3(0.0f),
 			glm::vec3(PAD_W[i], 0.70f, 0.02f),			// 1×1×1 立方体压成一块竖着的薄板
 			newCube(), "",
@@ -358,6 +312,20 @@ void buildScene()
 		itemPad[i]->castShadow = 0;
 		itemPad[i]->visible = 0;
 	}
+
+	// ======================= 深圳大学北区乒乓球馆（Hall.cpp）=======================
+	// 最后搭整座球馆：地面/墙/窗/吊灯/8 张双鱼球台/蓝色挡板/海报横幅/点光源/阴影贴图
+	// 球馆挂在 rootNode 下，和 arenaRoot 是兄弟；开局时由 hallAlignToTable() 整体平移对齐
+	buildHall(rootNode);
+}
+
+// ---------------------------------------------------------------------------
+// 显示 / 隐藏比赛场地（球桌、球、两名选手、长椅、比分牌、道具墙）
+//   on —— int，1 = 显示（进入比赛），0 = 藏起来（主菜单 / 馆内走动）
+// ---------------------------------------------------------------------------
+void sceneSetArenaVisible(int on)
+{
+	if (arenaRoot != NULL) arenaRoot->visible = on ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------

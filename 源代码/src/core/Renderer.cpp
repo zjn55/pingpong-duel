@@ -11,11 +11,212 @@
 #include <iostream>
 #include <cstdio>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 
 // 全局着色器程序与 uniform 位置表：整份程序只用一个着色器程序，
 // 所有物体的差异靠 uniform（模型矩阵、材质、贴图开关）传递，避免频繁切换 program
 GLuint program = 0;
 Uniforms uni;
+
+// ---------------------------------------------------------------------------
+// 球馆升级：点光源列表 / 距离雾 / 阴影贴图 / 平面反射 FBO 的全局状态
+// ---------------------------------------------------------------------------
+std::vector<PointLight> gPointLights;
+glm::vec3 gFogColor(0.08f, 0.07f, 0.11f);	// 紫灰色的雾
+float gFogDensity = 0.0f;					// 默认不要雾，球馆场景自己打开
+
+const int SHADOW_SIZE = 2048;
+GLuint shadowFBO = 0;
+GLuint shadowTex = 0;
+GLuint shadowProgram = 0;
+GLint shadowUniModel = -1;
+GLint shadowUniLightSpace = -1;
+glm::mat4 lightSpaceMatrix(1.0f);
+bool reflectingPass = false;
+
+GLuint reflFBO = 0;
+GLuint reflTex = 0;
+GLuint reflDepth = 0;
+int reflW = 0;
+int reflH = 0;
+
+// ---------------------------------------------------------------------------
+// 读一个着色器文件成字符串，编译并挂到程序上（失败打印编译日志）
+// ---------------------------------------------------------------------------
+static GLuint compileStage(const char* path, GLenum type)
+{
+	std::ifstream ifs(path);
+	if (!ifs.is_open()) {
+		std::cout << "[错误] 打不开着色器文件：" << path << std::endl;
+		return 0;
+	}
+	std::stringstream ss;
+	ss << ifs.rdbuf();
+	std::string src = ss.str();
+	const char* csrc = src.c_str();
+
+	GLuint sh = glCreateShader(type);
+	glShaderSource(sh, 1, &csrc, NULL);
+	glCompileShader(sh);
+	GLint ok = 0;
+	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		GLint logLen = 0;
+		glGetShaderiv(sh, GL_INFO_LOG_LENGTH, &logLen);
+		std::string log((size_t)logLen, '\0');
+		glGetShaderInfoLog(sh, logLen, NULL, &log[0]);
+		std::cout << "[错误] 着色器编译失败 " << path << ":\n" << log << std::endl;
+		return 0;
+	}
+	return sh;
+}
+
+// ---------------------------------------------------------------------------
+// 编译阴影贴图 pass 用的最小程序（只有顶点坐标一个属性，绑定到 location 0）
+// ---------------------------------------------------------------------------
+static GLuint buildShadowProgram()
+{
+	GLuint vs = compileStage("shaders/shadow_vs.glsl", GL_VERTEX_SHADER);
+	GLuint fs = compileStage("shaders/shadow_fs.glsl", GL_FRAGMENT_SHADER);
+	if (vs == 0 || fs == 0) return 0;
+
+	GLuint p = glCreateProgram();
+	glAttachShader(p, vs);
+	glAttachShader(p, fs);
+	// 主程序里 vPosition 也是 0 号属性（上传网格时按名字查到的就是它），
+	// 这里显式钉死成 0，保证深度 pass 复用同一个 VAO 也不会错位
+	glBindAttribLocation(p, 0, "vPosition");
+	glLinkProgram(p);
+	GLint ok = 0;
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		GLint logLen = 0;
+		glGetProgramiv(p, GL_INFO_LOG_LENGTH, &logLen);
+		std::string log((size_t)logLen, '\0');
+		glGetProgramInfoLog(p, logLen, NULL, &log[0]);
+		std::cout << "[错误] 阴影着色器链接失败:\n" << log << std::endl;
+		return 0;
+	}
+	glDeleteShader(vs);
+	glDeleteShader(fs);
+	return p;
+}
+
+// ---------------------------------------------------------------------------
+// 初始化阴影贴图
+//   center      —— 场景中心，光空间正交投影正对这里
+//   halfX/halfZ —— 场景在 X / Z 方向的半边长（米），决定正交盒要多大
+// 做的三件事：
+//   1) 编译深度着色器 shadowProgram
+//   2) 建一张 2048×2048 的深度纹理 + FBO（只写深度，不写颜色）
+//   3) 算光空间矩阵：光源方向斜着从上往下照（带一点倾角，阴影更立体）
+// ---------------------------------------------------------------------------
+void initShadowMap(const glm::vec3& center, float halfX, float halfZ)
+{
+	if (shadowProgram == 0) {
+		shadowProgram = buildShadowProgram();
+		shadowUniModel = glGetUniformLocation(shadowProgram, "model");
+		shadowUniLightSpace = glGetUniformLocation(shadowProgram, "lightSpaceMatrix");
+	}
+
+	// 光空间矩阵：方向光从斜上方照下来（方向向量 = 光线前进方向）
+	glm::vec3 lightDir = glm::normalize(glm::vec3(0.28f, -1.0f, 0.36f));
+	glm::vec3 lightEye = center - lightDir * 30.0f;		// 相机在光源那一侧
+	glm::vec3 up(0.0f, 0.0f, 1.0f);						// 光几乎垂直向下，up 不能取 (0,1,0)
+	glm::mat4 lightView = glm::lookAt(lightEye, center, up);
+	float half = (halfX > halfZ ? halfX : halfZ) * 1.15f + 1.0f;
+	glm::mat4 lightProj = glm::ortho(-half, half, -half, half, 1.0f, 80.0f);
+	lightSpaceMatrix = lightProj * lightView;
+
+	if (shadowFBO == 0) {
+		glGenFramebuffers(1, &shadowFBO);
+		glGenTextures(1, &shadowTex);
+		glBindTexture(GL_TEXTURE_2D, shadowTex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE,
+			0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+		// 贴图范围外全当「没遮挡」（深度 = 1）
+		float border[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex, 0);
+		glDrawBuffer(GL_NONE);		// 只写深度，不写颜色
+		glReadBuffer(GL_NONE);
+		GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (st != GL_FRAMEBUFFER_COMPLETE) {
+			std::cout << "[警告] 阴影 FBO 不完整：0x" << std::hex << st << std::dec << std::endl;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	}
+	std::cout << "[渲染] 阴影贴图就绪：" << SHADOW_SIZE << "x" << SHADOW_SIZE
+		<< "，覆盖半边长 " << half << " 米" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 阴影 pass 递归绘制：只画 castShadow == 1 的网格，模型矩阵和主通道一样逐级相乘
+// ---------------------------------------------------------------------------
+void drawShadowCaster(const SceneNode* node, const glm::mat4& parentWorld)
+{
+	if (node == NULL || !node->visible) return;
+	if (reflectingPass && node->reflective) return;
+
+	glm::mat4 world = parentWorld * localMatrix(node);
+
+	if (node->mesh != NULL && node->castShadow == 1 && node->gpu != NULL) {
+		glUniformMatrix4fv(shadowUniModel, 1, GL_FALSE, &world[0][0]);
+		glBindVertexArray(node->gpu->vao);
+		glDrawArrays(GL_TRIANGLES, 0, node->gpu->vertexCount);
+	}
+	for (size_t i = 0; i < node->children.size(); i++) {
+		drawShadowCaster(node->children[i], world);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 平面反射 FBO：窗口多大就建多大（没变就不重建）
+// ---------------------------------------------------------------------------
+void ensureReflectionFBO(int w, int h)
+{
+	if (w <= 0 || h <= 0) return;
+	if (reflFBO != 0 && reflW == w && reflH == h) return;
+
+	if (reflFBO != 0) {
+		glDeleteFramebuffers(1, &reflFBO);
+		glDeleteTextures(1, &reflTex);
+		glDeleteRenderbuffers(1, &reflDepth);
+		reflFBO = 0;
+	}
+
+	reflW = w;
+	reflH = h;
+	glGenFramebuffers(1, &reflFBO);
+	glBindFramebuffer(GL_FRAMEBUFFER, reflFBO);
+
+	glGenTextures(1, &reflTex);
+	glBindTexture(GL_TEXTURE_2D, reflTex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, reflTex, 0);
+
+	glGenRenderbuffers(1, &reflDepth);
+	glBindRenderbuffer(GL_RENDERBUFFER, reflDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, reflDepth);
+
+	GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	if (st != GL_FRAMEBUFFER_COMPLETE) {
+		std::cout << "[警告] 倒影 FBO 不完整：0x" << std::hex << st << std::dec << std::endl;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
 // ---------------------------------------------------------------------------
 // 纹理加载（stb_image）
 //

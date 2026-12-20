@@ -31,6 +31,8 @@
 #include "../game/Match.h"
 #include "../game/Ball.h"
 #include "../world/Scoreboard.h"
+#include "../world/Scene.h"			// sceneSetArenaVisible：放出比赛场地
+#include "../world/Hall.h"			// hallAlignToTable：球馆对齐到 1 号球台
 #include "../audio/Audio.h"
 
 #include <cstdio>
@@ -405,6 +407,8 @@ void tutorialStart()
 	matchBestOf = 1;		// 教程只打一局，别拖
 
 	menuPage = MP_NONE;
+	sceneSetArenaVisible(1);		// 教程开场前场地是藏着的（主菜单背景是球馆），先把比赛场地放出来
+	hallAlignToTable(1);			// 摆到 1 号球台上，让活动球台和那张静态球台重合
 	matchStart();			// 进 GS_PLAYING，球交到玩家手上
 	match.coinPhase = 0;
 	match.serveSide = 0;
