@@ -14,8 +14,12 @@
 #include "../core/Globals.h"
 #include "../game/Match.h"
 #include "../game/Appearance.h"
+#include "../game/HallWalk.h"
+#include "../world/Scene.h"			// sceneSetArenaVisible：放出比赛场地
+#include "../world/Hall.h"			// hallAlignToTable：球馆对齐到球台
 #include "../audio/Audio.h"
 #include "../net/NetGame.h"
+#include "../net/LanLobby.h"
 
 #include <string>
 #include <cmath>
@@ -26,6 +30,12 @@
 // 菜单状态
 // ---------------------------------------------------------------------------
 MenuPage menuPage = MP_MAIN;		// 一启动就是主菜单（gameState 初值也是 GS_MENU）
+
+// ---- 球馆流程：从馆里点中球台弹出来的「对战设置」页 ----
+// fromHall = true  面板是从球馆选台弹出来的：返回键回球馆而不是回主菜单，
+//                  点 AI 强度开局时先把球馆对齐到 pendingTable 那张球台
+static bool fromHall = false;
+static int pendingTable = -1;
 
 // ---------------------------------------------------------------------------
 // 虚拟画布：整个菜单按「640 高」设计（跟 HUD 的基准一致），画的时候投影再缩放到
@@ -64,6 +74,8 @@ static Rect mainBtn[4];			// 人机对战 / 联机对战 / 设置 / 外观
 static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
 static Rect boBtn[4];			// 对战设置页：单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
+static Rect startBtn;			// 对战设置页：「开始比赛」独立按钮（选项选好再点它才开局）
+static Rect lanVsBtn;			// 联机大厅里从球馆弹出来的对战设置页：面板下方「邀请对方 / 接受邀请」（绿按钮）
 static Rect setBtn[12];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制 新手教程
 static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
@@ -155,10 +167,10 @@ static void layout()
 		ph = H * 0.875f;
 		if (ph > 560.0f) ph = 560.0f;
 	}
-	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式 + 强度 + 赛制 + 返回，要够高
+	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式 + 强度 + 赛制 + 开始比赛 + 返回，要够高
 		pw = 520.0f;
 		if (pw > W * 0.90f) pw = W * 0.90f;
-		ph = 424.0f;
+		ph = 470.0f;
 	}
 	if (menuPage == MP_NET) {					// 联机中心：模式/赛制 + 两个 tab + 找房面板
 		pw = 620.0f;
@@ -175,17 +187,23 @@ static void layout()
 	panelRect.w = pw;
 	panelRect.h = ph;
 
-	// 主菜单四个按钮
-	float bw = pw * 0.52f;
-	float bh = 48.0f;
-	float gap = 10.0f;
-	float by = panelRect.y + ph * 0.30f;
+	// 主菜单四个按钮：进入球馆 / 联机对战（局域网大厅）/ 设置 / 外观
+	float bw = pw * 0.56f;
+	float bh = 46.0f;
+	float gap = 9.0f;
+	float by = panelRect.y + ph * 0.28f;
 	for (int i = 0; i < 4; i++) {
 		mainBtn[i].x = cx - bw * 0.5f;
 		mainBtn[i].y = by + i * (bh + gap);
 		mainBtn[i].w = bw;
 		mainBtn[i].h = bh;
 	}
+
+	// 联机大厅里弹出的对战设置页：面板正下方再挂一个「邀请对方 / 接受邀请」大按钮
+	lanVsBtn.x = cx - 190.0f;
+	lanVsBtn.y = panelRect.y + ph + 14.0f;
+	lanVsBtn.w = 380.0f;
+	lanVsBtn.h = 44.0f;
 
 	// 对战设置页：第一行模式（经典 / 道具），第二段 AI 强度，第三段赛制，最后返回
 	float mw = 196.0f, mh = 50.0f, mgap = 16.0f;
@@ -215,9 +233,15 @@ static void layout()
 		boBtn[i].h = bh4;
 	}
 
-	diffBtn[5].x = cx - 70.0f;
-	diffBtn[5].y = panelRect.y + 340.0f;
-	diffBtn[5].w = 140.0f;
+	// 底部两个按钮：「开始比赛」（主按钮、居中偏上）+「返回」（小按钮、在下面）
+	startBtn.x = cx - 140.0f;
+	startBtn.y = panelRect.y + 334.0f;
+	startBtn.w = 280.0f;
+	startBtn.h = 54.0f;
+
+	diffBtn[5].x = cx - 75.0f;
+	diffBtn[5].y = panelRect.y + 398.0f;
+	diffBtn[5].w = 150.0f;
 	diffBtn[5].h = 40.0f;
 
 	// 设置页：七行 + 返回（多了「赛制」和「重看新手教程」，行距收到 46，起点上提到 0.22）
@@ -508,16 +532,13 @@ static bool keyIsHot(const char* tex)
 	if (tex == NULL) return false;
 
 	// 一个一个比对，别用 strstr —— "m_k_l" 会误命中 "m_k_lb"
+	// 击球键固定是 J / K / L（打左 / 中 / 右），加上走位和功能键要亮
 	static const char* hot[] = {
 		"m_k_w", "m_k_a", "m_k_s", "m_k_d",						// 移动
-		"m_k_r", "m_k_f", "m_k_v",								// 发球
-		"m_k_u", "m_k_i", "m_k_o",								// 击球：左
-		"m_k_j", "m_k_k", "m_k_l",								// 击球：中
-		"m_k_m", "m_k_comma", "m_k_dot",						// 击球：右
+		"m_k_j", "m_k_k", "m_k_l",								// 击球：左 / 中 / 右（发球同理）
+		"m_k_space",											// 释放道具 / 球馆里选台
 		"m_k_enter", "m_k_esc", "m_k_tab",						// 开局 / 退出 / 回菜单
-		"m_k_shift", "m_k_bksp",								// 相机微调 / 复位
-		"m_k_f1", "m_k_f2", "m_k_f12",							// 判定框 / 帧率 / 截图
-		"m_k_up", "m_k_down", "m_k_left", "m_k_right"			// 相机微调方向
+		"m_k_f1", "m_k_f2", "m_k_f12"							// 判定框 / 帧率 / 截图
 	};
 	for (int i = 0; i < (int)(sizeof(hot) / sizeof(hot[0])); i++) {
 		if (strcmp(hot[i], tex) == 0) return true;
@@ -754,6 +775,10 @@ static void drawTitle(const char* title, const char* sub)
 // ---------------------------------------------------------------------------
 void menuOpen()
 {
+	if (lanLobbyActive()) lanLobbyLeave();	// 回主菜单 = 退出联机大厅（停广播、关会话）
+	hallWalkLeave();					// 回菜单：藏馆内角色、收悬停光圈、球馆复位、藏比赛场地
+	fromHall = false;
+	pendingTable = -1;
 	menuPage = MP_MAIN;
 	gameState = GS_MENU;
 	toastTimer = 0.0f;
@@ -763,11 +788,49 @@ void menuOpen()
 }
 
 // ---------------------------------------------------------------------------
-// 按当前 AI 强度开局
+// 球馆选台：馆里点中一张球台 → 弹出「对战设置」页（记住是哪张球台）
+//   table —— int，球台编号 0..7
+// ---------------------------------------------------------------------------
+void menuOpenForTable(int table)
+{
+	pendingTable = table;
+	fromHall = true;
+	menuPage = MP_DIFFICULTY;
+	toastTimer = 0.0f;
+	helpOpen = false;
+}
+
+bool menuPageOpen()
+{
+	return menuPage != MP_NONE;
+}
+
+bool menuFromHall()
+{
+	return fromHall;
+}
+
+int menuPendingTable()
+{
+	return pendingTable;
+}
+
+// ---------------------------------------------------------------------------
+// 按当前 AI 强度开局（从球馆选台来的，先让球馆对齐到那张球台）
 // ---------------------------------------------------------------------------
 void menuStartMatch()
 {
 	if (netStatusCode() != 0) netShutdown();	// 之前挂着的联机会话先断掉，免得两套逻辑打架
+	if (lanLobbyActive()) lanLobbyCancelInvite();	// 去和 AI 练球就不挂着对战邀请了（大厅广播照常）
+	if (fromHall && pendingTable >= 0) {
+		hallWalkBeginMatch(pendingTable);		// 藏馆内角色、显示比赛场地、球馆平移到所选球台
+	}
+	else {
+		sceneSetArenaVisible(1);				// 不是从球馆来的（比如教程 / 旧入口）：把比赛场地摆到 1 号球台
+		hallAlignToTable(1);
+	}
+	fromHall = false;
+	pendingTable = -1;
 	menuPage = MP_NONE;
 	helpOpen = false;
 	matchStart();						// 里面会把 gameState 置成 GS_PLAYING
@@ -1143,8 +1206,9 @@ void menuDraw()
 	hudSetAdditive(false);
 
 	// 全屏暗罩（让 3D 场景退到后面）
-	// 0.66 → 0.42：玩家要能看见后面的球台和两个人，不然主菜单像贴在一张黑纸上
-	hudDrawRect(0.0f, 0.0f, W, H, 0.02f, 0.03f, 0.05f, 0.42f);
+	// 主菜单现在是馆外全景夜景：暗罩轻一点（0.26），别把整栋建筑压黑
+	float veilA = 0.42f;
+	hudDrawRect(0.0f, 0.0f, W, H, 0.02f, 0.03f, 0.05f, veilA);
 
 	// 面板：联机已经连上时整块收起来，屏幕上只留一句提示（见下面 MP_NET 分支）
 	bool netReadyPage = (menuPage == MP_NET && netReady());
@@ -1158,8 +1222,8 @@ void menuDraw()
 	if (menuPage == MP_MAIN) {
 		drawTitle("m_title", "m_sub");
 
-		drawButton(mainBtn[0], "m_single", 28.0f, false);
-		drawButton(mainBtn[1], "m_online", 28.0f, false);
+		drawButton(mainBtn[0], "m_hall", 30.0f, false);		// 进入球馆（单机）
+		drawButton(mainBtn[1], "m_online", 28.0f, false);	// 联机对战（局域网大厅）
 		drawButton(mainBtn[2], "m_settings", 28.0f, false);
 		drawButton(mainBtn[3], "m_looks", 28.0f, false);
 
@@ -1171,6 +1235,14 @@ void menuDraw()
 	}
 	else if (menuPage == MP_DIFFICULTY) {
 		drawTitle("m_setup", NULL);
+
+		// 从球馆选台弹出来的：面板顶上再叠一行提示「对准球台，点击开始比赛」
+		if (fromHall) {
+			hudSetAdditive(true);
+			float pkh = 32.0f;
+			float pkw = hudWidth("m_hall_pick", pkh);
+			drawHudImage("m_hall_pick", (W - pkw) * 0.5f, panelRect.y - 44.0f, pkh);
+		}
 
 		// 第一行：模式（经典 / 道具），当前选中的那个变绿
 		drawButton(modeBtn[0], "m_mode_classic", 24.0f, !itemMode);
@@ -1197,7 +1269,16 @@ void menuDraw()
 		for (int i = 0; i < 4; i++) {
 			drawButton(boBtn[i], boNames[i], 19.0f, matchBestOf == boVals[i]);
 		}
+		// 选项都选完之后，必须专门点这个「开始比赛」才开局（点 AI 强度只是选强度）
+		drawButton(startBtn, "m_start_game", 34.0f, true);
 		drawButton(diffBtn[5], "m_back", 20.0f, false);
+
+		// 联机大厅里从球馆选台弹出来的：面板正下方多一个「邀请对方在这张台对战 / 接受对方对战邀请」按钮
+		// （只有队友在线时才画；没队友时这里就和单机一样，只和 AI 练球）
+		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline()) {
+			bool accept = (lanLobbyPeerInviteTable() == pendingTable);
+			drawButton(lanVsBtn, accept ? "m_lan_acc" : "m_lan_btn", 30.0f, true);
+		}
 	}
 	else if (menuPage == MP_SETTINGS) {
 		drawTitle("m_settings", NULL);
@@ -1768,6 +1849,8 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 2; i++) if (modeBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 4; i++) if (boBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
+		if (startBtn.has(x, y)) return true;
+		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline() && lanVsBtn.has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
 		for (int i = 0; i < 12; i++) if (setBtn[i].has(x, y)) return true;
@@ -1821,10 +1904,29 @@ bool menuClick(double x, double y)
 	}
 
 	if (menuPage == MP_MAIN) {
-		if (mainBtn[0].has(x, y)) { menuPage = MP_DIFFICULTY; return true; }
-		if (mainBtn[1].has(x, y)) {
-			if (netSupport()) { menuPage = MP_NET; netIPFocus = false; }
-			else { toastTimer = 2.5f; audioPlay("bounce", 0.5f); }	// 编译时关掉联机才有这句
+		if (mainBtn[0].has(x, y)) {			// 进入球馆（单机）：切到馆内第三人称走动选台
+			audioPlay("bounce", 0.5f);
+			fromHall = false;
+			pendingTable = -1;
+			menuPage = MP_NONE;
+			helpOpen = false;
+			if (lanLobbyActive()) lanLobbyLeave();	// 从单机入口进馆 = 不是联机大厅
+			hallWalkEnter();
+			return true;
+		}
+		if (mainBtn[1].has(x, y)) {			// 联机对战：直接进联机大厅（进馆 + 局域网自动找队友）
+			audioPlay("bounce", 0.5f);
+			fromHall = false;
+			pendingTable = -1;
+			helpOpen = false;
+			menuPage = MP_NONE;
+			if (!lanLobbyAvailable()) {
+				hallWalkEnter();			// 没编联机：至少让人进馆
+				menuShowNotice("m_toast", 3.0f);
+			}
+			else {
+				lanLobbyEnter();
+			}
 			return true;
 		}
 		if (mainBtn[2].has(x, y)) { menuPage = MP_SETTINGS; return true; }
@@ -1837,14 +1939,45 @@ bool menuClick(double x, double y)
 		for (int i = 0; i < 4; i++) {
 			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("bounce", 0.4f); return true; }
 		}
+		// 点 AI 强度只是选中难度（变绿），不再一碰就开局
 		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;
-				menuStartMatch();
+				audioPlay("bounce", 0.4f);
 				return true;
 			}
 		}
-		if (diffBtn[5].has(x, y)) { menuPage = MP_MAIN; return true; }
+		// 联机大厅：面板下方「邀请对方在这张台对战 / 接受对方对战邀请」按钮
+		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline() && lanVsBtn.has(x, y)) {
+			audioPlay("bounce", 0.5f);
+			if (lanLobbyPeerInviteTable() == pendingTable) {
+				// 对方正好在这张台邀请我 → 接受，收起面板准备握手
+				if (lanLobbyAccept(pendingTable)) {
+					fromHall = false;
+					pendingTable = -1;
+					menuPage = MP_NONE;
+				}
+			}
+			else if (lanLobbyInvite(pendingTable)) {
+				// 发出邀请，收起面板：HUD 会提示「等对方走过来按空格接受」，Esc 可取消
+				fromHall = false;
+				pendingTable = -1;
+				menuPage = MP_NONE;
+			}
+			return true;
+		}
+		// 专门的「开始比赛」按钮：选项（模式 / 强度 / 赛制）都选好了，点它才真正开局（和 AI 打）
+		if (startBtn.has(x, y)) {
+			audioPlay("bounce", 0.5f);
+			menuStartMatch();
+			return true;
+		}
+		if (diffBtn[5].has(x, y)) {
+			// 从球馆选台弹出来的：返回 = 收起面板回到馆里继续逛
+			if (fromHall) { fromHall = false; pendingTable = -1; menuPage = MP_NONE; }
+			else menuPage = MP_MAIN;
+			return true;
+		}
 	}
 	else if (menuPage == MP_SETTINGS) {
 		if (setBtn[0].has(x, y)) volumeMaster -= 0.05f;
@@ -2179,6 +2312,11 @@ bool menuKey(int key)
 			dropNetSession();							// 匹配中按 Esc = 中断匹配
 			menuPage = MP_NET;
 		}
+		else if (menuPage == MP_DIFFICULTY && fromHall) {
+			fromHall = false;							// 从球馆选台弹出来的：Esc 回馆里
+			pendingTable = -1;
+			menuPage = MP_NONE;
+		}
 		else {
 			if (menuPage == MP_NET) dropNetSession();	// 从联机页退出：匹配中的会话立即中断
 			menuPage = MP_MAIN;
@@ -2187,7 +2325,17 @@ bool menuKey(int key)
 	}
 
 	if (key == GLFW_KEY_ENTER && menuPage == MP_MAIN) {
-		menuStartMatch();								// 直接按当前强度开局
+		// 主菜单回车 = 进入球馆（老朋友快捷路径；单机入口，先确保不在联机大厅）
+		fromHall = false;
+		pendingTable = -1;
+		menuPage = MP_NONE;
+		if (lanLobbyActive()) lanLobbyLeave();
+		hallWalkEnter();
+		return true;
+	}
+	if (key == GLFW_KEY_ENTER && menuPage == MP_DIFFICULTY) {
+		// 对战设置页回车 = 按当前选好的模式 / 强度 / 赛制直接开始比赛
+		menuStartMatch();
 		return true;
 	}
 

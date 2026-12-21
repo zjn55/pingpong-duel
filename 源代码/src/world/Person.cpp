@@ -1,5 +1,5 @@
 // ===========================================================================
-// world/Person.cpp —— 方块小人：骨架搭建 + 手臂 / 腿 / 挥拍动画
+// world/Person.cpp —— 木头关节木偶人：骨架搭建 + 手臂 / 腿 / 挥拍动画
 // ===========================================================================
 #include "Angel.h"
 #include "Person.h"
@@ -16,8 +16,32 @@ const float SWING_TIME = 0.45f;		// 一次挥拍动作的总时长（秒；判�
 const float SWING_IMPACT_T = 0.42f;
 const float SWING_FOLLOW_T = 0.62f;
 // ---------------------------------------------------------------------------
-// 造一个方块小人：头 + 躯干 + 双腿（髋-膝-踝）+ 左臂 + 持拍臂（肩-肘-腕）+ 球拍
+// 小工具：把半径 0.5 的球缩放成椭球，用来拼圆润的身体部件（头、肩、手臂、裤腿…）
+// 参数：
+//   parent —— SceneNode*，椭球挂到哪个节点底下
+//   name   —— const std::string&，节点名（层级展示 / 调试用）
+//   pos    —— const glm::vec3&，椭球中心在父节点局部坐标里的位置
+//   size   —— const glm::vec3&，x / y / z 三个方向的椭球直径（宽、高、厚）
+//   color  —— const glm::vec3&，颜色（没有贴图，直接是基色）
+//   spec   —— float，高光强度（布料 0.15 左右，皮肤 0.3）
+//   shin   —— float，高光指数（越小高光越散）
+// 返回值：SceneNode*，新造出来的网格节点
+// ---------------------------------------------------------------------------
+static SceneNode* addEllipsoid(SceneNode* parent, const std::string& name, const glm::vec3& pos,
+	const glm::vec3& size, const glm::vec3& color, float spec, float shin)
+{
+	SceneNode* n = addMeshNode(name, parent, pos, glm::vec3(0.0f), size, newSphere(0.5f, 14, 10), "", color, spec, shin, 0);
+	n->cullBack = 1;		// 球体是封闭实心体：背对相机的那一半不画
+	return n;
+}
+
+// ---------------------------------------------------------------------------
+// 造一个小人（精修版）：圆润的椭球部件拼出球衣 / 短裤 / 球袜 / 球鞋，
+// 用单独的节点挂头（短发 + 双耳 + 脸）、脖子、领口、护腕和球拍。
 // 层级：场景 → 小人 → 肩 → 肘 → 腕 → 球拍   （球拍在第 6 层）
+// 注意：所有关节节点的位置（髋 ±0.085,0.36 / 膝 0.18 / 踝 0.18 / 肩 ±0.215,0.76 /
+//       肘 -0.14 / 腕 -0.13 / 球拍 (0,-0.03,-0.02) / 拍面中心 (0,-0.07,0)）
+//       必须和原版保持一致 —— 球拍判定、IK、挥拍角度全都以这些数值为准。
 // 局部坐标以脚底为原点，y 向上
 // ---------------------------------------------------------------------------
 const float PERSON_SCALE = 1.35f;		// 小人整体缩放
@@ -30,94 +54,107 @@ const float WRIST_BASE = 0.0f;			// 手腕不额外转
 PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec3& position,
 	const glm::vec3& shirtColor, float faceYaw)
 {
-	const glm::vec3 skin(0.88f, 0.70f, 0.55f);
-	const glm::vec3 pants(0.18f, 0.20f, 0.26f);
-	const glm::vec3 shoe(0.12f, 0.12f, 0.14f);
-	const glm::vec3 rubber(0.85f, 0.20f, 0.20f);
+	(void)shirtColor;									// 木偶人造型统一用木头原色，衣服颜色不再使用
+	const glm::vec3 woodL(0.84f, 0.66f, 0.43f);			// 浅木色（头、胸、四肢主体）
+	const glm::vec3 wood(0.76f, 0.57f, 0.35f);			// 木色（骨盆、手、脚）
+	const glm::vec3 woodD(0.52f, 0.36f, 0.21f);			// 深木色（外露的球关节、脖子）
+	const glm::vec3 woodK(0.34f, 0.22f, 0.12f);			// 最深的木色（关节轴钉 / 头顶小木钮）
+	const glm::vec3 rubber(0.85f, 0.20f, 0.20f);		// 红色胶皮
+	const glm::vec3 sponge(0.13f, 0.13f, 0.15f);		// 球拍背面海绵
+	const glm::vec3 woodHandle(0.55f, 0.36f, 0.20f);	// 拍柄木色
 
 	PersonRig rig;
 	rig.root = addNode(name, parent, position, glm::vec3(0.0f, faceYaw, 0.0f), glm::vec3(PERSON_SCALE));
 
-	// ---- 双腿：髋 → 膝 → 踝，三段都能单独转 ----
+	// ---- 双腿：髋 → 膝 → 踝，关节球外露（画室人体木偶那种）----
 	for (int i = 0; i < 2; i++) {
 		float sx = (i == 0) ? -0.085f : 0.085f;
-		char nm[32];
 		std::string side = (i == 0) ? "左" : "右";
 
 		SceneNode* thigh = addNode(side + "髋", rig.root,
 			glm::vec3(sx, 0.36f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		sprintf(nm, "%s大腿", side.c_str());
-		addMeshNode(nm, thigh, glm::vec3(0.0f, -0.09f, 0.0f), glm::vec3(0.0f),
-			glm::vec3(0.105f, 0.18f, 0.125f), newCube(), "", pants, 0.12f, 16.0f, 0);
+		// 髋关节球（深木色）
+		addEllipsoid(thigh, side + "髋关节", glm::vec3(0.0f), glm::vec3(0.132f, 0.132f, 0.138f), woodD, 0.35f, 36.0f);
+		// 大腿：木色椭球段
+		addEllipsoid(thigh, side + "大腿", glm::vec3(0.0f, -0.092f, 0.0f),
+			glm::vec3(0.132f, 0.225f, 0.142f), woodL, 0.30f, 36.0f);
 
 		SceneNode* shin = addNode(side + "膝", thigh,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		sprintf(nm, "%s小腿", side.c_str());
-		addMeshNode(nm, shin, glm::vec3(0.0f, -0.09f, 0.0f), glm::vec3(0.0f),
-			glm::vec3(0.09f, 0.18f, 0.105f), newCube(), "", pants, 0.12f, 16.0f, 0);
+		// 膝关节球（深木色）+ 小腿
+		addEllipsoid(shin, side + "膝关节", glm::vec3(0.0f), glm::vec3(0.112f, 0.112f, 0.118f), woodD, 0.35f, 36.0f);
+		addEllipsoid(shin, side + "小腿", glm::vec3(0.0f, -0.098f, 0.0f), glm::vec3(0.108f, 0.215f, 0.118f), woodL, 0.30f, 36.0f);
 
 		SceneNode* foot = addNode(side + "踝", shin,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		sprintf(nm, "%s脚", side.c_str());
-		addMeshNode(nm, foot, glm::vec3(0.0f, -0.025f, -0.03f), glm::vec3(0.0f),
-			glm::vec3(0.10f, 0.05f, 0.18f), newCube(), "", shoe, 0.1f, 16.0f, 0);
+		// 踝关节球 + 木脚（一块圆润的木头脚掌，不做鞋）
+		addEllipsoid(foot, side + "踝关节", glm::vec3(0.0f), glm::vec3(0.090f, 0.090f, 0.095f), woodD, 0.35f, 36.0f);
+		addEllipsoid(foot, side + "木脚", glm::vec3(0.0f, -0.030f, -0.045f), glm::vec3(0.114f, 0.066f, 0.215f), wood, 0.30f, 32.0f);
 
 		if (i == 0) { rig.thighL = thigh; rig.shinL = shin; rig.footL = foot; }
 		else { rig.thighR = thigh; rig.shinR = shin; rig.footR = foot; }
 	}
 
-	// ---- 躯干 ----
-	rig.torso = addMeshNode("躯干", rig.root, glm::vec3(0.0f, 0.57f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.34f, 0.42f, 0.20f), newCube(), "", shirtColor, 0.2f, 24.0f, 0);
+	// ---- 躯干：胸 + 腰关节 + 骨盆，全是木头颜色 ----
+	rig.torso = addNode("躯干", rig.root, glm::vec3(0.0f, 0.57f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	// 木偶胸腔（节点名保留「球衣」，胸前校徽 attachChestLogo 仍按这个椭球表面贴）
+	addEllipsoid(rig.torso, "球衣", glm::vec3(0.0f, -0.01f, 0.0f), glm::vec3(0.36f, 0.40f, 0.225f), woodL, 0.28f, 36.0f);
+	// 肩胸：横向加宽把两侧肩关节连起来
+	addEllipsoid(rig.torso, "肩胸", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.44f, 0.165f, 0.21f), woodL, 0.28f, 36.0f);
+	// 腰关节：深木色球，做出上下半身分节的感觉
+	addEllipsoid(rig.torso, "腰关节", glm::vec3(0.0f, -0.152f, 0.0f), glm::vec3(0.255f, 0.125f, 0.20f), woodD, 0.35f, 36.0f);
+	// 骨盆（节点名保留「短裤」）
+	addEllipsoid(rig.torso, "短裤", glm::vec3(0.0f, -0.235f, 0.0f), glm::vec3(0.315f, 0.20f, 0.218f), wood, 0.30f, 32.0f);
 
-	// ---- 脖子 + 头 ----
-	addMeshNode("脖子", rig.root, glm::vec3(0.0f, 0.79f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.09f, 0.06f, 0.09f), newCube(), "", skin, 0.15f, 16.0f, 0);
+	// ---- 脖子（深木色颈关节） + 木头圆头 ----
+	addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.795f, 0.0f), glm::vec3(0.095f, 0.105f, 0.095f), woodD, 0.35f, 36.0f);
 	SceneNode* head = addMeshNode("头", rig.root, glm::vec3(0.0f, 0.88f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", skin, 0.3f, 32.0f, 0);
+		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", woodL, 0.32f, 40.0f, 0);
+	head->cullBack = 1;		// 封闭球体，背面剔除
+	// 头顶小木钮（像玩具木偶头上的圆木珠）
+	addEllipsoid(head, "头顶木钮", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.050f, 0.040f, 0.050f), woodK, 0.35f, 36.0f);
 
-	// ---- 脸：一块贴着头球面的圆片，贴图就是表情包 ----
-	// 半径比头大 1.5 毫米，避免和头共面闪烁；不投影（贴在头上，投影算多余）。
+	// ---- 脸：贴着木偶头球面的圆片，贴图仍是 8 张表情头像 ----
 	rig.face = addMeshNode("脸", head, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
 		newFaceCap(0.1165f, 0.083f, 40), "", glm::vec3(1.0f), 0.1f, 8.0f, 0);
 	rig.face->castShadow = 0;
 
-	// ---- 左臂（上臂 + 前臂 + 手，自然下垂）----
+	// ---- 左臂：肩球 → 上臂 → 肘球 → 前臂 → 木手 ----
 	SceneNode* lArm = addNode("左肩", rig.root, glm::vec3(-0.215f, 0.76f, 0.0f),
 		glm::vec3(0.0f), glm::vec3(1.0f));
-	addMeshNode("左上臂", lArm, glm::vec3(0.0f, -0.08f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.07f, 0.16f, 0.07f), newCube(), "", skin, 0.2f, 24.0f, 0);
+	addEllipsoid(lArm, "左肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
+	addEllipsoid(lArm, "左上臂", glm::vec3(0.0f, -0.092f, 0.0f), glm::vec3(0.098f, 0.175f, 0.102f), woodL, 0.30f, 36.0f);
 	SceneNode* lElbow = addNode("左肘", lArm, glm::vec3(0.0f, -0.16f, 0.0f),
 		glm::vec3(8.0f, 0.0f, 0.0f), glm::vec3(1.0f));
-	addMeshNode("左前臂", lElbow, glm::vec3(0.0f, -0.07f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.062f, 0.14f, 0.062f), newCube(), "", skin, 0.2f, 24.0f, 0);
-	addMeshNode("左手", lElbow, glm::vec3(0.0f, -0.15f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.07f, 0.07f, 0.07f), newCube(), "", skin, 0.2f, 24.0f, 0);
+	addEllipsoid(lElbow, "左肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
+	addEllipsoid(lElbow, "左前臂", glm::vec3(0.0f, -0.080f, 0.0f), glm::vec3(0.084f, 0.16f, 0.088f), woodL, 0.30f, 36.0f);
+	addEllipsoid(lElbow, "左手", glm::vec3(0.0f, -0.170f, 0.0f), glm::vec3(0.090f, 0.105f, 0.090f), wood, 0.30f, 32.0f);
+	rig.lShoulder = lArm;		// 存下来：走路摆臂 / 挥拍配平 / 站姿呼吸都要动这只手
+	rig.lElbow = lElbow;
 
-	// ---- 持拍臂：肩 → 肘 → 腕 → 球拍，挥拍动画只改这三个关节 ----
+	// ---- 持拍臂：肩 → 肘 → 腕 → 球拍（关节位置一个都没动，挥拍 / IK 照旧）----
 	SceneNode* shoulder = addNode("右肩", rig.root, glm::vec3(0.215f, 0.76f, 0.0f),
 		glm::vec3(SHOULDER_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addMeshNode("右上臂", shoulder, glm::vec3(0.0f, -0.07f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.072f, 0.14f, 0.072f), newCube(), "", skin, 0.2f, 24.0f, 0);
+	addEllipsoid(shoulder, "右肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
+	addEllipsoid(shoulder, "右上臂", glm::vec3(0.0f, -0.082f, 0.0f), glm::vec3(0.098f, 0.165f, 0.102f), woodL, 0.30f, 36.0f);
 
 	SceneNode* elbow = addNode("右肘", shoulder, glm::vec3(0.0f, -0.14f, 0.0f),
 		glm::vec3(ELBOW_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addMeshNode("右前臂", elbow, glm::vec3(0.0f, -0.06f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.064f, 0.13f, 0.064f), newCube(), "", skin, 0.2f, 24.0f, 0);
+	addEllipsoid(elbow, "右肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
+	addEllipsoid(elbow, "右前臂", glm::vec3(0.0f, -0.072f, 0.0f), glm::vec3(0.084f, 0.15f, 0.088f), woodL, 0.30f, 36.0f);
 
-	// 手腕：挥拍时靠它「抖腕」，三种球的手腕动作各不相同
 	SceneNode* wrist = addNode("右手腕", elbow, glm::vec3(0.0f, -0.13f, 0.0f),
 		glm::vec3(WRIST_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addMeshNode("右手", wrist, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.075f, 0.075f, 0.075f), newCube(), "", skin, 0.2f, 24.0f, 0);
+	addEllipsoid(wrist, "右腕关节", glm::vec3(0.0f), glm::vec3(0.082f, 0.082f, 0.082f), woodD, 0.35f, 36.0f);
+	addEllipsoid(wrist, "右手", glm::vec3(0.0f, -0.012f, 0.0f), glm::vec3(0.090f, 0.100f, 0.092f), wood, 0.30f, 32.0f);
 
-	// 球拍：拍柄插在手里，拍面用薄立方体（圆柱没有上下底面，做拍面会变成空心圈）
+	// 球拍：拍柄插在手里，拍面是压扁的椭球（圆拍面），圆心在球拍节点 (0,-0.07,0)
+	// —— 这个圆心是 paddleFaceWorldPos 的取值点，位置 / 大小都保持原样
 	SceneNode* paddle = addNode("球拍", wrist, glm::vec3(0.0f, -0.03f, -0.02f),
 		glm::vec3(0.0f), glm::vec3(1.0f));
-	addMeshNode("拍柄", paddle, glm::vec3(0.0f, 0.055f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.030f, 0.10f, 0.030f), newCube(), "", glm::vec3(0.55f, 0.36f, 0.20f), 0.2f, 24.0f, 0);
-	addMeshNode("拍面", paddle, glm::vec3(0.0f, -0.07f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(0.17f, 0.17f, 0.020f), newCube(), "", rubber, 0.35f, 48.0f, 0);
+	addEllipsoid(paddle, "拍柄", glm::vec3(0.0f, 0.055f, 0.0f), glm::vec3(0.048f, 0.115f, 0.04f), woodHandle, 0.25f, 28.0f);
+	addEllipsoid(paddle, "拍面", glm::vec3(0.0f, -0.07f, 0.0f), glm::vec3(0.168f, 0.185f, 0.020f), rubber, 0.35f, 48.0f);
+	addEllipsoid(paddle, "拍背", glm::vec3(0.0f, -0.07f, 0.011f), glm::vec3(0.158f, 0.174f, 0.012f), sponge, 0.15f, 24.0f);
 
 	rig.shoulder = shoulder;
 	rig.elbow = elbow;
@@ -155,17 +192,19 @@ void poseArm(PersonRig& rig, float shoulderDeg, float elbowDeg, float wristDeg, 
 }
 
 // ---------------------------------------------------------------------------
-// 挥拍姿势关键帧：每个球种三组角度（引拍 → 击球瞬间 → 随挥）
+// 挥拍姿势关键帧：每个球种三组角度（准备/引拍 → 击球瞬间 → 随挥）
 // 字段顺序：{ 肩抬头角, 肩侧摆角, 肘, 腕 }
-//   0 放高球：拍子先举高，再从上往下削到低位击球（击球点在腰腹高度，之后继续往下）
-//   1 扣杀　：举过头顶，在高位（额头以上）击球，然后一路往下压
-//   2 普通球：从右下往左上抹（引拍在身体右下方，击球后随挥甩到左上方）
-// 说明：三组动作的「击球瞬间」高度差拉开了，判定盒才谈得上各管一段高度
+//   0 放高球：屈肘把拍收在身前低位，击球时肘仍弯着、手腕往上一抖把球挑起来，随挥顺势抬臂
+//   1 扣杀　：高引拍（拍在脑后、肘弯着蓄力）→ 击球时屈肘下压 + 手腕猛甩，随挥收到身前
+//   2 普通球：右前方屈肘引拍 → 转肩送肘、肘保持弯曲，靠前臂和手腕把球抽出去，随挥抹到左前
+// 说明：1) 三组动作的「击球瞬间」拍面高度差和原来对齐（~0.98 / ~1.28 / ~1.02 米），
+//          判定盒是按拍面实时算的，所以框的大小和高度手感不变；
+//       2) 肘角全程保持 58°~105° 的弯曲，不再有「直着胳膊硬抡」的木棍感
 // ---------------------------------------------------------------------------
 const ArmPose SWING_KEYS[3][3] = {
-	{ { 115.0f,  4.0f, 50.0f,  15.0f }, { 45.0f,   4.0f, 85.0f,  25.0f }, { 12.0f,   4.0f, 40.0f,   5.0f } },
-	{ { 200.0f,  0.0f, 60.0f, -15.0f }, { 140.0f,  0.0f, 25.0f, -25.0f }, { 40.0f,   0.0f, 55.0f, -25.0f } },
-	{ { 12.0f,  32.0f, 55.0f,   0.0f }, { 72.0f,  20.0f, 32.0f,  -8.0f }, { 112.0f, 34.0f, 45.0f,   0.0f } }
+	{ { 55.0f,  10.0f, 105.0f,  10.0f }, { 48.0f,   6.0f, 88.0f,  32.0f }, { 95.0f,  10.0f, 72.0f,   8.0f } },
+	{ { 188.0f,  8.0f,  92.0f, -18.0f }, { 130.0f,  6.0f, 66.0f, -38.0f }, { 62.0f,  12.0f, 58.0f, -22.0f } },
+	{ { 24.0f,  30.0f,  88.0f,   4.0f }, { 64.0f,  18.0f, 66.0f, -14.0f }, { 110.0f, 32.0f, 58.0f,  -4.0f } }
 };
 
 // ---------------------------------------------------------------------------
@@ -188,11 +227,11 @@ void poseLegs(PersonRig& rig, float amount, float lateral)
 	float latAbs = fabsf(lateral);
 	float fw = 1.0f - latAbs;
 	if (fw < 0.0f) fw = 0.0f;
-	float swing = 26.0f * amount * fw;
+	float swing = 32.0f * amount * fw;		// 步幅加大一点，走起来更有劲
 
 	// 侧向分量：前半个周期右腿朝移动方向跨出去，后半个周期左腿跟上
 	float dir = (lateral >= 0.0f) ? 1.0f : -1.0f;
-	float side = 24.0f * amount * latAbs;
+	float side = 28.0f * amount * latAbs;
 	float stepR = side * fmaxf(0.0f, s);
 	float stepL = side * fmaxf(0.0f, -s);
 
@@ -205,9 +244,9 @@ void poseLegs(PersonRig& rig, float amount, float lateral)
 		rig.thighR->rotation.z = dir * stepR;
 	}
 
-	// 摆动腿抬膝：一条腿往前摆的时候膝盖弯起来
-	if (rig.shinL != NULL) rig.shinL->rotation.x = -amount * (12.0f + 30.0f * fmaxf(0.0f, -s));
-	if (rig.shinR != NULL) rig.shinR->rotation.x = -amount * (12.0f + 30.0f * fmaxf(0.0f, s));
+	// 摆动腿抬膝：一条腿往前摆的时候膝盖弯起来（抬得比原来高，跨步更利落）
+	if (rig.shinL != NULL) rig.shinL->rotation.x = -amount * (14.0f + 38.0f * fmaxf(0.0f, -s));
+	if (rig.shinR != NULL) rig.shinR->rotation.x = -amount * (14.0f + 38.0f * fmaxf(0.0f, s));
 
 	// 脚踝反向补偿，让脚掌尽量贴着地面（前后 + 侧向都要补）
 	if (rig.footL != NULL) {
@@ -269,16 +308,20 @@ ArmPose swingKeyframePose(int type, float t)
 	const ArmPose* to = &b;
 	float u;
 
-	if (t < SWING_IMPACT_T) {			// 引拍：慢慢收到击球点
+	if (t < SWING_IMPACT_T) {			// 引拍 → 击球点：越来越快，击球那一下有个「甩」的加速感
 		u = t / SWING_IMPACT_T;
+		u = u * u * (2.0f - u);			// 平滑加速（起步缓、到击球点速度最快）
 		from = &a; to = &b;
 	}
-	else if (t < SWING_FOLLOW_T) {		// 击球后甩到最大幅度
+	else if (t < SWING_FOLLOW_T) {		// 击球后甩到最大幅度：先猛后缓（爆发式随挥）
 		u = (t - SWING_IMPACT_T) / (SWING_FOLLOW_T - SWING_IMPACT_T);
+		float k = 1.0f - u;
+		u = 1.0f - k * k;				// 二次方缓出
 		from = &b; to = &c;
 	}
-	else {								// 随挥 → 回到准备姿势
+	else {								// 随挥 → 回到准备姿势：平滑收住
 		u = (t - SWING_FOLLOW_T) / (1.0f - SWING_FOLLOW_T);
+		u = u * u * (3.0f - 2.0f * u);
 		from = &c; to = &a;
 	}
 
@@ -311,11 +354,13 @@ void updateWalk(PersonRig& rig, float dx, float dz, float maxPerFrame, float dt)
 	}
 	if (amount > 1.0f) amount = 1.0f;
 
-	// 这一步里「横向」占多少：0 = 纯前后走，±1 = 纯侧移
+	// 这一步里「横向 / 前后」各占多少：横向 0 = 纯前后、±1 = 纯侧移；前后 + 往前、- 倒退
 	float lateral = 0.0f;
+	float forward = 0.0f;
 	float sum = fabsf(dx) + fabsf(dz);
 	if (sum > 1e-6f) {
 		lateral = dx / sum;
+		forward = dz / sum;
 	}
 
 	// 平滑一下，避免按键刚按下时腿突然一抖
@@ -323,11 +368,181 @@ void updateWalk(PersonRig& rig, float dx, float dz, float maxPerFrame, float dt)
 	if (k > 1.0f) k = 1.0f;
 	rig.walkAmount += (amount - rig.walkAmount) * k;
 	rig.walkLateral += (lateral - rig.walkLateral) * k;
+	rig.walkFwd += (forward - rig.walkFwd) * k;
 
 	// 每走 0.85 米转一整圈（左右各迈一步）
 	rig.walkPhase += moved / 0.85f * 6.2831853f;
 
 	poseLegs(rig, rig.walkAmount, rig.walkLateral);
+}
+
+// ---------------------------------------------------------------------------
+// 身体律动（走位倾斜 / 起伏 + 挥拍发力 + 左臂配平 + 站姿呼吸）
+// 参数与返回值见 Person.h 的 poseBody 声明
+// 说明：状态全部做指数平滑，从走到停、从挥拍到收拍都是连续过渡，不跳帧
+// ---------------------------------------------------------------------------
+static float uposeApproach(float cur, float target, float k)
+{
+	return cur + (target - cur) * k;
+}
+
+float poseBody(PersonRig& rig, int swingType, float swingT, float dt, bool playMode)
+{
+	if (dt < 0.0f) dt = 0.0f;
+	if (dt > 0.05f) dt = 0.05f;
+	rig.idlePhase += dt;
+
+	float wa = rig.walkAmount;
+	if (wa < 0.0f) wa = 0.0f;
+	float lat = rig.walkLateral;
+	float fwd = rig.walkFwd;
+	float fw = 1.0f - fabsf(lat);
+	if (fw < 0.0f) fw = 0.0f;
+
+	float tFwd = 0.0f;			// 前倾（度，正 = 往前压）
+	float tSide = 0.0f;			// 侧倾（度，正 = 往自己右边压）
+	float tDrop = 0.0f;			// 重心下沉（米，正 = 往下）
+	float tShX = 16.0f, tShZ = -6.0f, tElX = 78.0f;	// 左臂（不持拍那只手）
+	// 右手（持拍手）只在「日常走路」模式里由这里摆；对局里的持拍臂交给准备姿势 / 挥拍关键帧 / IK
+	float rSh = 8.0f, rEl = 20.0f, rZ = 0.0f;
+	bool poseRightNow = false;
+
+	if (!playMode) {
+		// ======== 日常走路：人怎么走就怎么摆——身体基本直立，两条手臂一前一后自然甩 ========
+		// 左手与左腿反相（左腿迈前时左手甩后），右手与右腿反相（右腿在后时右手甩前）
+		// 也就是两条手臂互相反相、各自与同侧腿反相；肘随前摆弯一点，脚步沉一点，整体松弛自然
+		tShX = 2.0f; tShZ = -4.0f; tElX = 14.0f;		// 站定：两臂自然下垂微屈
+		rSh = 8.0f; rEl = 20.0f; rZ = 0.0f;
+		poseRightNow = true;
+
+		if (wa > 0.003f) {
+			float fw2 = 1.0f - fabsf(lat) * 0.85f;		// 横移时前后摆臂幅度小一点
+			if (fw2 < 0.0f) fw2 = 0.0f;
+			float s = sinf(rig.walkPhase);
+			// 左臂与左腿反相：左腿在前（s>0）→ 左臂往后
+			tShX += 34.0f * wa * fw2 * (-s);
+			tShZ += -4.0f * wa * lat;
+			tElX += 26.0f * wa * fw2 * fmaxf(0.0f, -s) + 8.0f * wa;
+			// 右臂与右腿反相：与左腿同相（s>0 时右臂往前甩）
+			rSh += 30.0f * wa * fw2 * s;
+			rEl += 18.0f * wa * fw2 * fmaxf(0.0f, s) + 6.0f * wa;
+			rZ = 4.0f * wa * lat;
+			// 身体直立，只有一点点前倾 / 侧倾；每步稍稍一沉
+			tFwd += 3.5f * wa * fwd;
+			tSide += 6.0f * wa * lat;
+			tDrop += 0.028f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
+		}
+		else {
+			// 站定：轻微呼吸起伏
+			float br = sinf(rig.idlePhase * 2.4f);
+			tDrop += 0.005f * (0.5f + 0.5f * br);
+			tShX += 1.5f * br;
+			tElX += 2.0f * br;
+			rSh += 1.0f * br;
+			rEl += 1.5f * br;
+		}
+		swingType = -1;			// 日常走路不做挥拍发力这套
+	}
+	else {
+		// ======== 对局中：乒乓球准备姿势（屈膝压重心、两臂都弯在身前），走位带运动感 ========
+		if (wa > 0.003f) {
+			// 往前跑身体往前压，倒退时略微后仰（幅度收着点，别像鞠躬）
+			tFwd += 8.0f * wa * fwd;
+			// 横移时往移动方向压重心
+			tSide += 10.0f * wa * lat;
+			// 每迈一步沉一下（半个周期一步 → 用 2*phase 算）
+			tDrop += 0.024f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
+			// 左臂与左腿反相小幅摆动（只是肘弯着前后带一点，不甩开），横移时略微张开配平
+			float s = sinf(rig.walkPhase);
+			tShX += 14.0f * wa * fw * (-s);
+			tShZ += -4.0f * wa * lat;
+			tElX += 8.0f * wa + 10.0f * wa * fabsf(s);
+		}
+		else {
+			// 站定：轻微呼吸起伏
+			float br = sinf(rig.idlePhase * 2.4f);
+			tDrop += 0.006f * (0.5f + 0.5f * br);
+			tFwd += 1.2f * (0.5f + 0.5f * br);
+			tShX += 1.5f * br;
+			tElX += 2.5f * br;
+		}
+	}
+
+	// ---- 目标姿态：挥拍发力 ----
+	if (swingType >= 0) {
+		float t = swingT;
+		if (t < 0.0f) t = 0.0f;
+		if (t > 1.0f) t = 1.0f;
+
+		// drive：0 = 准备，击球瞬间（SWING_IMPACT_T）= 1，随挥后平滑收回
+		float drive;
+		if (t < SWING_IMPACT_T) {
+			float u = t / SWING_IMPACT_T;
+			drive = u * u;						// 越接近击球越用力
+		}
+		else {
+			float u = (t - SWING_IMPACT_T) / (1.0f - SWING_IMPACT_T);
+			float k = 1.0f - u;
+			drive = k * k * (3.0f - 2.0f * k);
+		}
+		if (swingType == 0) {					// 放高球：沉下去往上一挑；左手压住不乱动
+			tDrop += 0.085f * drive;
+			tFwd += 7.0f * drive;
+			tShX += -6.0f * drive;
+			tShZ += 4.0f * drive;
+			tElX += 6.0f * drive;
+		}
+		else if (swingType == 2) {				// 扣杀：引拍挺身，击球往前压并把重心砸下去；
+			// 左手只抬到胸前偏左、肘仍然弯着（像排球/网球扣杀时另一只手找球保持平衡），不举过头
+			float rise = (t < SWING_IMPACT_T)
+				? sinf(t / SWING_IMPACT_T * 3.14159265f) : 0.0f;
+			tDrop += -0.05f * rise + 0.06f * drive;
+			tFwd += 18.0f * drive;
+			tShX += 26.0f * drive;
+			tShZ += -6.0f * drive;
+			tElX += -22.0f * drive;
+		}
+		else {									// 正常击球：往前送肩；左手收在身前顺势一带
+			tDrop += 0.035f * drive;
+			tFwd += 10.0f * drive;
+			tShX += 4.0f * drive;
+			tShZ += 6.0f * drive;
+			tElX += 8.0f * drive;
+		}
+		// 挥拍时横移的侧倾让位给发力前倾
+		tSide *= 1.0f - 0.5f * drive;
+	}
+
+	// ---- 指数平滑（帧率无关）----
+	float k = 1.0f - expf(-dt * 16.0f);
+	float kd = 1.0f - expf(-dt * 22.0f);
+	rig.bodyLeanFwd = uposeApproach(rig.bodyLeanFwd, tFwd, k);
+	rig.bodyLeanSide = uposeApproach(rig.bodyLeanSide, tSide, k);
+	rig.bodyDrop = uposeApproach(rig.bodyDrop, tDrop, kd);
+	rig.lShX = uposeApproach(rig.lShX, tShX, k);
+	rig.lShZ = uposeApproach(rig.lShZ, tShZ, k);
+	rig.lElX = uposeApproach(rig.lElX, tElX, k);
+
+	// ---- 写回骨架：根节点绕脚底小角度倾斜（rotation.x 正 = 后仰，所以前倾取负）----
+	if (rig.root != NULL) {
+		rig.root->rotation.x = -rig.bodyLeanFwd * 0.01745329f;
+		// 场景图里 rotation.z 是绕世界 Z 轴（在朝向 yaw 之后才转）：
+		// 朝 -Z（yaw 0）时往右压 = 负角；朝 +Z（yaw 180，对面 AI）时方向反着来，
+		// 所以乘 cos(yaw) 把符号对回去；朝 ±X 的极少数情况（球馆里侧对镜头）侧倾自动收敛为 0
+		float yawCos = cosf(rig.root->rotation.y * 0.01745329f);
+		rig.root->rotation.z = -rig.bodyLeanSide * 0.01745329f * yawCos;
+	}
+	if (rig.lShoulder != NULL) {
+		rig.lShoulder->rotation.x = rig.lShX;
+		rig.lShoulder->rotation.z = rig.lShZ;
+	}
+	if (rig.lElbow != NULL) rig.lElbow->rotation.x = rig.lElX;
+	// 日常走路模式：持拍那只手也按走路节奏前后自然摆（对局里不碰，交给 poseArm / IK）
+	if (poseRightNow && rig.shoulder != NULL) {
+		poseArm(rig, rSh, rEl, WRIST_BASE, rZ);
+	}
+
+	return -rig.bodyDrop;		// 负值 = 往下沉
 }
 // ---------------------------------------------------------------------------
 // 球拍中心的世界坐标：直接取「球拍」节点的世界矩阵平移部分
@@ -494,6 +709,12 @@ void poseSit(PersonRig& rig, float t)
 			WRIST_BASE,
 			8.0f * t);
 	}
+	// 左手同样弯着肘搭到腿上（t = 0 时正好接回站姿：肩 16 / 肘 78）
+	if (rig.lShoulder != NULL) {
+		rig.lShoulder->rotation.x = 16.0f + 18.0f * t;
+		rig.lShoulder->rotation.z = -6.0f + 14.0f * t;
+	}
+	if (rig.lElbow != NULL) rig.lElbow->rotation.x = 78.0f - 20.0f * t;
 
 	rig.walkAmount = 0.0f;
 }

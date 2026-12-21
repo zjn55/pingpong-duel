@@ -22,6 +22,15 @@ bool netBeginHost();					// 开房间（绑 NET_PORT，等对手）
 bool netBeginJoin(const char* ip);		// 加入（对方 IP）
 void netShutdown();						// 断开、释放会话
 
+// ---- 局域网大厅（球馆里自动配对 → 同一张球台开打）----
+// 参数：table —— int，双方约好的球台号 0..7（主机记下并写进 WELCOME，客机据此对齐球馆）
+// 返回：bool，true = 会话建好了（握手完成看 netLanReadyTable）
+bool netLanHost(int table);				// 当主机：NetUdp 绑 NET_PORT 等对方来连
+bool netLanJoin(const char* ip);		// 当客机：去连主机 ip:NET_PORT
+// 握手完成、可以开局时返回约好的桌号 0..7；否则 -1（只查询，不改状态）
+int  netLanReadyTable();
+bool netLanMode();						// 当前会话是不是局域网大厅开的（NetUdp）
+
 // ---- 服务器联机（中继 + 房间号；ngrok 只转 TCP，所以走 NetTcp）----
 // 参数 serverAddr —— const char*，形如 "x.tcp.cp<br>:34567" 或 "127.0.0.1:45679"，缺端口按 45679
 //       bo         —— int，几局几胜：1 / 2 / 3（房主建房时定的，客机以房主为准）

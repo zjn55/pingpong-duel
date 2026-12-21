@@ -141,6 +141,18 @@ static int  gAutoExitFrames = 0;
 static int  gSnapCount = 0;
 
 // ---------------------------------------------------------------------------
+// 局域网大厅（NetUdp）专用的输入队列
+// 为什么单独一队：客机每显示帧发一份按键（60 份/秒），主机每 1/120 秒跑一个物理 tick；
+// 把按键先排进队列，每个 tick 取一份（队列空就沿用上一份方向），
+// 这样两边帧率不一样（一台 60 帧、一台 144 帧）时人物速度也一致。
+// ---------------------------------------------------------------------------
+static bool gLanSession = false;			// 当前会话是不是大厅开的
+static int  gLanTable = -1;					// 主机侧：约好的桌号
+static std::deque<NetInput> gUdpInQ;		// 客机发来、还没被 tick 消费的按键
+static NetInput gUdpLastIn;					// 最近一份按键（队列空了沿用它的方向）
+static bool gUdpHasLastIn = false;
+
+// ---------------------------------------------------------------------------
 // 编译期是否带联机
 // ---------------------------------------------------------------------------
 bool netSupport()
@@ -741,6 +753,10 @@ bool netBeginJoin(const char* ip)
 void netShutdown()
 {
 	scanSocketsClose();				// 扫描/应答用的 socket 一并收掉
+	gLanSession = false;
+	gLanTable = -1;
+	gUdpInQ.clear();
+	gUdpHasLastIn = false;
 	if (gInMatch) {
 		matchSetNetMode(false, 0);
 		gInMatch = false;
@@ -757,6 +773,88 @@ void netShutdown()
 	gRematch = NR_NONE;
 	gRematchT = 0.0f;
 	gPeerGone = false;
+}
+
+// ---------------------------------------------------------------------------
+// 局域网大厅：主机 / 客机会话（NetUdp，走 45678 端口）
+// ---------------------------------------------------------------------------
+bool netLanHost(int table)
+{
+#ifndef NET_DISABLED
+	netShutdown();
+	if (table < 0 || table > 7) table = 0;
+	NetUdp* s = new NetUdp();
+	if (!s->startHost(table)) {
+		std::cout << "[联机] 大厅开局（主机）失败：" << s->lastError() << std::endl;
+		delete s;
+		return false;
+	}
+	gNet = s;
+	gIsHost = true;
+	netHostAuthority = true;
+	gLocalSide = 0;
+	gMySlot = 0;
+	gPlaySide[0] = 0;
+	gPlaySide[1] = 1;
+	gMyPlaySide = 0;
+	gAmPlaying = true;
+	gBo = 3;						// 局域网对战固定三局两胜、经典模式（无道具）
+	gLanSession = true;
+	gLanTable = table;
+	std::cout << "[联机] 大厅主机已在 " << table << " 号台就位，等对方连进来（端口 " << (int)NET_PORT << "）" << std::endl;
+	return true;
+#else
+	(void)table;
+	return false;
+#endif
+}
+
+bool netLanJoin(const char* ip)
+{
+#ifndef NET_DISABLED
+	netShutdown();
+	NetUdp* s = new NetUdp();
+	if (!s->startJoin(ip)) {
+		std::cout << "[联机] 大厅开局（客机）失败：" << s->lastError() << std::endl;
+		delete s;
+		return false;
+	}
+	gNet = s;
+	gIsHost = false;
+	netHostAuthority = true;
+	gLocalSide = 1;
+	gMySlot = 1;
+	gPlaySide[0] = 0;
+	gPlaySide[1] = 1;
+	gMyPlaySide = 1;
+	gAmPlaying = true;
+	gBo = 3;
+	gLanSession = true;
+	gLanTable = -1;
+	std::cout << "[联机] 大厅客机正在连接主机 " << ip << ":" << (int)NET_PORT << " …" << std::endl;
+	return true;
+#else
+	(void)ip;
+	return false;
+#endif
+}
+
+bool netLanMode()
+{
+	return gLanSession;
+}
+
+int netLanReadyTable()
+{
+#ifdef NET_DISABLED
+	return -1;
+#else
+	if (!gLanSession || gInMatch) return -1;
+	NetUdp* u = dynamic_cast<NetUdp*>(gNet);
+	if (u == NULL || !u->ready()) return -1;
+	int t = gIsHost ? u->hostTable() : u->peerTable();
+	return (t >= 0 && t <= 7) ? t : -1;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1162,8 @@ void netBeginMatchNow()
 	if (!gNet->ready()) return;
 
 	matchSetNetMode(true, gMyPlaySide);		// 在场上：0/1 是我这一侧；-1 表示观战（两侧都听网络）
+	// 局域网大厅对战固定经典模式（无道具），两边一致
+	if (gLanSession) itemMode = false;
 	// 赛制用房间定的 BO（整场打几局），盖掉设置页里的单机偏好；客机也照房主的来
 	if (gBo == 1 || gBo == 3 || gBo == 5 || gBo == 7) matchBestOf = (int)gBo;
 	matchStart();
@@ -1071,6 +1171,8 @@ void netBeginMatchNow()
 	// 传输层里还压着上一局的第 1、2、3… 个 tick，先清掉再让 tick 从 1 重数。
 	// 不清的话第二局主机先吃到上一局的旧输入：客机小人按老节奏自己乱走、操作变卡。
 	gNet->resetStream();
+	gUdpInQ.clear();
+	gUdpHasLastIn = false;
 
 	gAccum = 0.0;
 	gSnapTick = 0;
@@ -1417,6 +1519,55 @@ static void applyRemoteInputs()
 }
 
 // ---------------------------------------------------------------------------
+// 局域网（NetUdp）：把客机发来的按键从传输层搬进队列
+// 说明：NetUdp 的包每次带最近 4 个 tick，这里按 tick 顺序（1,2,3…）全部取出排队，
+//       丢一个包下一包会补齐；队列只留最近 16 份，防止卡顿时越积越多。
+// ---------------------------------------------------------------------------
+static void pumpUdpInputs()
+{
+#ifndef NET_DISABLED
+	NetUdp* u = dynamic_cast<NetUdp*>(gNet);
+	if (u == NULL) return;
+	for (int guard = 0; guard < 32; guard++) {
+		NetInput in;
+		uint32_t h = 0;
+		uint32_t next = gSlotTick[1] + 1;
+		if (!u->remoteInput(next, in, h)) break;
+		gSlotTick[1] = next;
+		gUdpInQ.push_back(in);
+		while (gUdpInQ.size() > 16) gUdpInQ.pop_front();
+	}
+#endif
+}
+
+// 主机：物理 tick 开始前把「客机这一 tick 的输入」摆进比赛层
+// 说明：方向键每个 tick 都用当前这份（队列空就沿用上一份，按住不松不会掉速）；
+//       发球 / 击球只在拿到新按键的那一个 tick 触发一次。
+static void applyUdpTickInput()
+{
+	if (!gLanSession) return;
+	if (!gUdpInQ.empty()) {
+		gUdpLastIn = gUdpInQ.front();
+		gUdpInQ.pop_front();
+		gUdpHasLastIn = true;
+		adoptRemoteLook(gUdpLastIn.look);		// 客机的头像 / 球色跟着他的按键过来
+	}
+	if (!gUdpHasLastIn) {
+		matchSetTickInput(1, 0, 0);
+		return;
+	}
+	matchSetTickInput(1, gUdpLastIn.mx, gUdpLastIn.mz);
+	if (gUdpLastIn.serve) {
+		sideServe(1, gUdpLastIn.serve - 1);
+		gUdpLastIn.serve = 0;
+	}
+	if (gUdpLastIn.swing) {
+		sideSwing(1, (gUdpLastIn.swing - 1) / 3, (gUdpLastIn.swing - 1) % 3);
+		gUdpLastIn.swing = 0;
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 主机：把当前世界拍成一张快照
 // ---------------------------------------------------------------------------
 static void sendSnapshot(float dt)
@@ -1711,12 +1862,14 @@ void netStep(float dt)
 
 	if (gIsHost) {
 		// ---- 主机：吃客机输入 → 固定步长推进 → 发快照 ----
-		applyRemoteInputs();
+		if (gLanSession) pumpUdpInputs();		// 局域网：客机按键先进队列，下面每个 tick 取一份
+		applyRemoteInputs();					// 中继（NetTcp）多人房：按座位执行客机按键
 
 		if (dt > 0.1f) dt = 0.1f;				// 窗口被拖动过就别一次补太多
 		gAccum += dt;
 		int steps = 0;
 		while (gAccum >= NET_TICK_DT && steps < 6) {
+			if (gLanSession) applyUdpTickInput();
 			matchUpdate(NET_TICK_DT);
 			gAccum -= NET_TICK_DT;
 			steps++;
