@@ -1,0 +1,670 @@
+// ===========================================================================
+// net/LanLobby.cpp —— 局域网联机大厅（见 LanLobby.h 顶部说明）
+// ===========================================================================
+#include "LanLobby.h"
+
+#ifndef NET_DISABLED
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#endif
+
+#include "NetGame.h"
+#include "../game/HallWalk.h"
+#include "../ui/Menu.h"
+#include "../core/Globals.h"
+#include "../audio/Audio.h"
+#include "../world/Hall.h"
+
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <iostream>
+
+#ifndef NET_DISABLED
+
+// 大厅广播端口（和旧「扫描房间」的 45680、打球的 45678 错开）
+#define LAN_HALL_PORT    45682
+#define LAN_HALL_MAGIC   0x50414C50u		// "PLAP"（大厅存在包）
+#define LAN_HALL_VER     1
+
+// 广播标志位
+enum
+{
+	LAN_FL_INVITE     = 1,		// 我在 inviteTable 发着对战邀请
+	LAN_FL_ACCEPT     = 2,		// 我确认了 acceptTable（echo acceptSeq），正在握手
+	LAN_FL_INMATCH    = 4,		// 我在联机对局里
+	LAN_FL_CONNECTING = 8,		// 我在握手
+	LAN_FL_BUSY_AI    = 16,		// 我在和 AI 练球（人不在大厅里走动）
+	LAN_FL_LEAVE      = 32		// 我离开大厅了（拜拜包）
+};
+
+// 大厅广播包（一条广播 = 我现在的全部状态，不握手、不重传，靠每 60ms 一包续命）
+struct LanPresencePkt
+{
+	uint32_t magic;
+	uint16_t ver;
+	uint16_t flags;
+	uint32_t playerId;
+	int32_t  inviteTable;		// -1 = 没发邀请
+	uint32_t inviteSeq;
+	int32_t  acceptTable;		// -1 = 没在确认
+	uint32_t acceptSeq;
+	float    x, z;				// 球馆里的脚底位置
+	float    yaw;				// 朝向（度）
+};
+
+// 大厅阶段
+enum LanPhase
+{
+	LP_OFF = 0,
+	LP_HALL,			// 在大厅里逛 / 等队友 / 发邀请
+	LP_CONNECTING,		// 双方已约定桌号，正在做 NetUdp 握手
+	LP_STARTING,		// 握手完成，等主循环把比赛开起来
+	LP_MATCH			// 联机对局进行中
+};
+
+// ---- 本机状态 ----
+static bool     active = false;
+static LanPhase phase = LP_OFF;
+static SOCKET   sock = INVALID_SOCKET;
+static uint32_t myId = 0;
+static float    sendTimer = 0.0f;
+
+static int      myInvTable = -1;		// 我发出的邀请在哪张台
+static uint32_t myInvSeq = 0;
+static float    myInvAge = 0.0f;
+static bool     myAccepting = false;	// 我在广播「我确认了」
+static int      myAccTable = -1;
+static uint32_t myAccSeq = 0;
+
+static int      confirmTable = -1;		// 双方约定的桌号
+static int      pendingStart = -1;		// 等主循环取走的开局桌号
+static float    connectWait = 0.0f;
+
+// ---- 队友（1v1 只记一个）----
+struct PeerState
+{
+	bool     present;
+	uint32_t id;
+	char     ip[32];
+	glm::vec3 rawPos;
+	glm::vec3 pos;
+	float    yaw;
+	float    shownYaw;
+	float    lastSeen;
+	int      invTable;
+	uint32_t invSeq;
+	int      accTable;
+	uint32_t accSeq;
+	uint16_t flags;
+
+	PeerState() : present(false), id(0), rawPos(0.0f), pos(0.0f), yaw(0.0f), shownYaw(0.0f),
+		lastSeen(0.0f), invTable(-1), invSeq(0), accTable(-1), accSeq(0), flags(0)
+	{
+		ip[0] = '\0';
+	}
+};
+static PeerState peer;
+
+// 第一次开大厅前把 Winsock 拉起来（NetUdp 要等开局才 WSAStartup，大厅比它早）
+static void lanWsaUp()
+{
+	static bool ready = false;
+	if (ready) return;
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) ready = true;
+}
+
+// 已算好的本机广播目标地址（进入大厅时算一次）
+#define LAN_MAX_TARGETS 8
+static sockaddr_in bcastTarget[LAN_MAX_TARGETS];
+static int          bcastCount = 0;
+
+// ---------------------------------------------------------------------------
+// 准备广播目标：255.255.255.255 + 每块网卡的子网广播 + 127.255.255.255（同机双开调试）
+// ---------------------------------------------------------------------------
+static void buildBroadcastTargets()
+{
+	bcastCount = 0;
+	sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons(LAN_HALL_PORT);
+
+	to.sin_addr.s_addr = INADDR_BROADCAST;
+	bcastTarget[bcastCount++] = to;
+
+	char ips[4][32] = { {0} };
+	int n = netLocalIPv4(ips, 4);
+	for (int i = 0; i < n && bcastCount < LAN_MAX_TARGETS; i++) {
+		unsigned a1 = 0, b1 = 0, c1 = 0;
+		if (sscanf_s(ips[i], "%u.%u.%u", &a1, &b1, &c1) != 3) continue;
+		char bc[32];
+		sprintf_s(bc, "%u.%u.%u.255", a1, b1, c1);
+		to.sin_addr.s_addr = inet_addr(bc);
+		if (to.sin_addr.s_addr == INADDR_NONE) continue;
+		bcastTarget[bcastCount++] = to;
+	}
+
+	// 回环网段的广播地址：同一台电脑开两个窗口调试时也能互相看见
+	to.sin_addr.s_addr = inet_addr("127.255.255.255");
+	if (to.sin_addr.s_addr != INADDR_NONE && bcastCount < LAN_MAX_TARGETS) {
+		bcastTarget[bcastCount++] = to;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 广播当前状态
+// 参数：copies —— int，连发几份（状态刚变化时多发几份抗丢包）
+// ---------------------------------------------------------------------------
+static void sendPresence(int copies)
+{
+	if (sock == INVALID_SOCKET) return;
+	LanPresencePkt p;
+	memset(&p, 0, sizeof(p));
+	p.magic = LAN_HALL_MAGIC;
+	p.ver = (uint16_t)LAN_HALL_VER;
+	p.flags = 0;
+	if (myInvTable >= 0) p.flags |= LAN_FL_INVITE;
+	if (myAccepting) p.flags |= LAN_FL_ACCEPT;
+	if (phase == LP_MATCH) p.flags |= LAN_FL_INMATCH;
+	if (phase == LP_CONNECTING || phase == LP_STARTING) p.flags |= LAN_FL_CONNECTING;
+	if (gameState == GS_PLAYING || gameState == GS_OVER) p.flags |= LAN_FL_BUSY_AI;
+	p.playerId = myId;
+	p.inviteTable = myInvTable;
+	p.inviteSeq = myInvSeq;
+	p.acceptTable = myAccepting ? myAccTable : -1;
+	p.acceptSeq = myAccSeq;
+	p.x = hallWalkPos.x;
+	p.z = hallWalkPos.z;
+	p.yaw = hallWalkCamYawDeg();
+
+	for (int c = 0; c < copies; c++) {
+		for (int i = 0; i < bcastCount; i++) {
+			sendto(sock, (const char*)&p, (int)sizeof(p), 0,
+				(sockaddr*)&bcastTarget[i], sizeof(bcastTarget[i]));
+		}
+	}
+}
+
+// 广播一句「我离开大厅了」
+static void sendLeave()
+{
+	if (sock == INVALID_SOCKET) return;
+	LanPresencePkt p;
+	memset(&p, 0, sizeof(p));
+	p.magic = LAN_HALL_MAGIC;
+	p.ver = (uint16_t)LAN_HALL_VER;
+	p.flags = (uint16_t)LAN_FL_LEAVE;
+	p.playerId = myId;
+	p.inviteTable = -1;
+	p.acceptTable = -1;
+	for (int c = 0; c < 3; c++) {
+		for (int i = 0; i < bcastCount; i++) {
+			sendto(sock, (const char*)&p, (int)sizeof(p), 0,
+				(sockaddr*)&bcastTarget[i], sizeof(bcastTarget[i]));
+		}
+	}
+}
+
+// 清空队友信息（可选带上日志原因）
+static void clearPeer(const char* why)
+{
+	if (peer.present || peer.id != 0) {
+		std::cout << "[联机大厅] 队友离开" << (why ? "：" : "") << (why ? why : "") << std::endl;
+	}
+	peer = PeerState();
+}
+
+// 清掉邀请 / 确认 / 握手这些临时状态（不动队友信息）
+static void clearInvites()
+{
+	myInvTable = -1;
+	myInvAge = 0.0f;
+	myAccepting = false;
+	myAccTable = -1;
+	myAccSeq = 0;
+	confirmTable = -1;
+	pendingStart = -1;
+	connectWait = 0.0f;
+	if (peer.present) {
+		peer.invTable = -1;
+		peer.invSeq = 0;
+		peer.accTable = -1;
+		peer.accSeq = 0;
+	}
+}
+
+// 我是不是对局主机：玩家 id 小的当主机（近端，算物理）
+static bool isHostRole()
+{
+	return peer.present && myId < peer.id;
+}
+
+// 现在是不是正处在「大厅里逛」的状态（能在馆里走动、能接受邀请）
+static bool inLobbyHall()
+{
+	return active && phase == LP_HALL && gameState == GS_HALL;
+}
+
+// 握手失败 / 超时：收干净回到大厅
+static void abortConnect(const char* why)
+{
+	std::cout << "[联机大厅] 连接中止：" << why << std::endl;
+	if (netStatusCode() != 0 || netInMatch()) netShutdown();
+	myAccepting = false;
+	myAccTable = -1;
+	myAccSeq = 0;
+	confirmTable = -1;
+	pendingStart = -1;
+	connectWait = 0.0f;
+	phase = LP_HALL;
+}
+
+// ---------------------------------------------------------------------------
+// 双方约定在 table 号球台开打：主机开 NetUdp 主机，客机去连主机
+// 参数：table   —— int，桌号 0..7
+//       echoSeq —— uint32_t，回显「邀请方的邀请序号」，让对方认出这是确认给它的
+// ---------------------------------------------------------------------------
+static void confirmMatch(int table, uint32_t echoSeq)
+{
+	if (phase != LP_HALL || !peer.present) return;
+	if (table < 0 || table > 7) return;
+	bool host = isHostRole();
+
+	myInvTable = -1;					// 已经约上了，不再需要自己的邀请
+	myAccepting = true;
+	myAccTable = table;
+	myAccSeq = echoSeq;
+	confirmTable = table;
+	pendingStart = -1;
+	connectWait = 0.0f;
+
+	bool ok = host ? netLanHost(table) : netLanJoin(peer.ip);
+	if (!ok) {
+		myAccepting = false;
+		myAccTable = -1;
+		confirmTable = -1;
+		phase = LP_HALL;
+		std::cout << "[联机大厅] 开局失败：网络会话建不起来" << std::endl;
+		return;
+	}
+	phase = LP_CONNECTING;
+	sendPresence(4);
+	std::cout << "[联机大厅] 约定在 " << table << " 号球台对战，我是"
+		<< (host ? "主机（近端）" : "客机（远端）") << "，正在握手…" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 收到一条大厅广播
+// ---------------------------------------------------------------------------
+static void onPresence(const LanPresencePkt& p, const sockaddr_in& from)
+{
+	if (p.magic != LAN_HALL_MAGIC || p.ver != (uint16_t)LAN_HALL_VER) return;
+	if (p.playerId == myId) return;						// 自己的广播
+
+	// 离开通知
+	if (p.flags & LAN_FL_LEAVE) {
+		if (peer.present && peer.id == p.playerId) {
+			if (phase == LP_CONNECTING || phase == LP_STARTING) abortConnect("对方离开了");
+			clearPeer("对方离开了大厅");
+		}
+		return;
+	}
+
+	// 只认一个队友：已经有一个在线的队友时，别的 id 的包忽略（1v1 只打一个）
+	if (peer.present && peer.id != p.playerId && peer.lastSeen < 2.5f) return;
+
+	if (!peer.present || peer.id != p.playerId) {
+		peer = PeerState();
+		peer.id = p.playerId;
+		inet_ntop(AF_INET, (const void*)&from.sin_addr, peer.ip, sizeof(peer.ip));
+		peer.rawPos = glm::vec3(p.x, 0.0f, p.z);
+		peer.pos = peer.rawPos;
+		peer.yaw = p.yaw;
+		peer.shownYaw = p.yaw;
+		std::cout << "[联机大厅] 队友进入大厅：" << peer.ip << "（id " << peer.id << "）" << std::endl;
+	}
+
+	peer.present = true;
+	peer.lastSeen = 0.0f;
+	peer.rawPos = glm::vec3(p.x, 0.0f, p.z);
+	peer.yaw = p.yaw;
+	peer.invTable = (p.inviteTable >= 0 && p.inviteTable <= 7) ? p.inviteTable : -1;
+	peer.invSeq = p.inviteSeq;
+	peer.accTable = (p.acceptTable >= 0 && p.acceptTable <= 7) ? p.acceptTable : -1;
+	peer.accSeq = p.acceptSeq;
+	peer.flags = p.flags;
+}
+
+// ---------------------------------------------------------------------------
+// 把 socket 里已经到的包全部收掉（非阻塞）
+// ---------------------------------------------------------------------------
+static void pollRecv()
+{
+	if (sock == INVALID_SOCKET) return;
+	static char buf[512];
+	while (true) {
+		sockaddr_in from;
+		int fromLen = (int)sizeof(from);
+		int n = recvfrom(sock, buf, (int)sizeof(buf), 0, (sockaddr*)&from, &fromLen);
+		if (n <= 0) return;					// 没包了（WSAEWOULDBLOCK）
+		if (n < (int)sizeof(LanPresencePkt)) continue;
+		LanPresencePkt p;
+		memcpy(&p, buf, sizeof(p));
+		onPresence(p, from);
+	}
+}
+
+// 角度差折到 -180~180
+static float angDiff(float a, float b)
+{
+	float d = a - b;
+	while (d > 180.0f) d -= 360.0f;
+	while (d < -180.0f) d += 360.0f;
+	return d;
+}
+
+#else	// NET_DISABLED：没有联机时全部空实现
+
+bool lanLobbyAvailable() { return false; }
+bool lanLobbyEnter() { return false; }
+void lanLobbyLeave() {}
+bool lanLobbyActive() { return false; }
+void lanLobbyUpdate(float) {}
+bool lanLobbyPeerOnline() { return false; }
+bool lanLobbyPeerPose(glm::vec3&, float&) { return false; }
+int  lanLobbyInvite(int) { return 0; }
+void lanLobbyCancelInvite() {}
+int  lanLobbyMyInviteTable() { return -1; }
+int  lanLobbyPeerInviteTable() { return -1; }
+bool lanLobbyAccept(int) { return false; }
+int  lanLobbyPendingStart() { return -1; }
+bool lanLobbyConnecting() { return false; }
+void lanLobbyOnMatchStarted(int) {}
+void lanLobbyReturnToHall() { hallWalkEnter(); }
+
+#endif
+
+// ===========================================================================
+// 对外接口（两种编译开关共用）
+// ===========================================================================
+#ifndef NET_DISABLED
+
+bool lanLobbyAvailable()
+{
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 进入联机大厅：开广播 socket + 直接进馆
+// ---------------------------------------------------------------------------
+bool lanLobbyEnter()
+{
+	if (active) lanLobbyLeave();
+
+	// 摇一个本局唯一的玩家 id：进程号 + 开机毫秒数 + 一点随机
+	myId = (uint32_t)GetCurrentProcessId() * 2654435761u
+		^ (uint32_t)(GetTickCount64() & 0xFFFFFFFFu)
+		^ 0x9E3779B9u;
+	if (myId == 0) myId = 1;
+
+	// 开 socket：绑定固定端口 + 允许复用（同一台电脑开两个窗口调试时两个都能收到广播）
+	lanWsaUp();
+	sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (sock == INVALID_SOCKET) {
+		std::cout << "[联机大厅] 广播 socket 创建失败，只能单机逛馆" << std::endl;
+	}
+	else {
+		BOOL reuse = TRUE;
+		setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+		BOOL bc = TRUE;
+		setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (const char*)&bc, sizeof(bc));
+
+		sockaddr_in a;
+		memset(&a, 0, sizeof(a));
+		a.sin_family = AF_INET;
+		a.sin_addr.s_addr = INADDR_ANY;
+		a.sin_port = htons(LAN_HALL_PORT);
+		if (bind(sock, (sockaddr*)&a, sizeof(a)) != 0) {
+			std::cout << "[联机大厅] 端口 " << LAN_HALL_PORT << " 绑定失败，只能单机逛馆" << std::endl;
+			closesocket(sock);
+			sock = INVALID_SOCKET;
+		}
+		else {
+			u_long nb = 1;
+			ioctlsocket(sock, FIONBIO, &nb);
+		}
+	}
+
+	peer = PeerState();
+	clearInvites();
+	phase = LP_HALL;
+	active = true;
+	sendTimer = 0.0f;
+	buildBroadcastTargets();
+
+	hallWalkEnter();				// 直接进馆：用户马上就能在球馆里走动
+	sendPresence(3);
+
+	std::cout << "[联机大厅] 已进入联机大厅（id " << myId << "）。同一局域网里点「联机对战」的人会自动出现在这座球馆里" << std::endl;
+	{
+		char ips[4][32] = { {0} };
+		int n = netLocalIPv4(ips, 4);
+		for (int i = 0; i < n; i++) std::cout << "[联机大厅] 本机地址：" << ips[i] << std::endl;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 离开大厅
+// ---------------------------------------------------------------------------
+void lanLobbyLeave()
+{
+	if (!active && sock == INVALID_SOCKET) return;
+	sendLeave();
+	if (netStatusCode() != 0 || netInMatch()) netShutdown();
+	if (sock != INVALID_SOCKET) {
+		closesocket(sock);
+		sock = INVALID_SOCKET;
+	}
+	peer = PeerState();
+	clearInvites();
+	phase = LP_OFF;
+	active = false;
+	std::cout << "[联机大厅] 已离开联机大厅" << std::endl;
+}
+
+bool lanLobbyActive() { return active; }
+
+bool lanLobbyPeerOnline() { return active && peer.present; }
+
+bool lanLobbyPeerPose(glm::vec3& pos, float& yawDeg)
+{
+	if (!active || !peer.present) return false;
+	pos = peer.pos;
+	yawDeg = peer.shownYaw;
+	return true;
+}
+
+int lanLobbyMyInviteTable() { return (active && myInvTable >= 0) ? myInvTable : -1; }
+int lanLobbyPeerInviteTable() { return (active && peer.present && peer.invTable >= 0) ? peer.invTable : -1; }
+bool lanLobbyConnecting() { return active && (phase == LP_CONNECTING || phase == LP_STARTING); }
+int lanLobbyPendingStart() { int t = pendingStart; pendingStart = -1; return t; }
+
+// ---------------------------------------------------------------------------
+// 发出邀请
+// ---------------------------------------------------------------------------
+int lanLobbyInvite(int table)
+{
+	if (!active || phase != LP_HALL) return 0;
+	if (!peer.present) return 0;
+	if (table < 0 || table > 7) return 0;
+	if (myInvTable == table) return 1;		// 已经在邀请这张台了
+	myInvTable = table;
+	myInvSeq++;
+	if (myInvSeq == 0) myInvSeq = 1;
+	myInvAge = 0.0f;
+	sendPresence(4);
+	std::cout << "[联机大厅] 已在 " << table << " 号球台发出对战邀请（序号 " << myInvSeq << "），等对方过来按空格接受" << std::endl;
+	return 1;
+}
+
+void lanLobbyCancelInvite()
+{
+	if (myInvTable < 0) return;
+	myInvTable = -1;
+	myInvAge = 0.0f;
+	if (active) {
+		sendPresence(3);
+		std::cout << "[联机大厅] 已取消对战邀请" << std::endl;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 接受对方的邀请（我走到了 table 号球台）
+// ---------------------------------------------------------------------------
+bool lanLobbyAccept(int table)
+{
+	if (!active || phase != LP_HALL) return false;
+	if (!peer.present) return false;
+	if (table < 0 || peer.invTable != table) return false;
+	confirmMatch(table, peer.invSeq);
+	return phase == LP_CONNECTING;
+}
+
+// ---------------------------------------------------------------------------
+// 联机对局真正开局了
+// ---------------------------------------------------------------------------
+void lanLobbyOnMatchStarted(int table)
+{
+	if (!active) return;
+	phase = LP_MATCH;
+	myInvTable = -1;
+	myAccepting = false;
+	myAccTable = -1;
+	myAccSeq = 0;
+	confirmTable = -1;
+	pendingStart = -1;
+	connectWait = 0.0f;
+	if (peer.present) {
+		peer.invTable = -1;
+		peer.invSeq = 0;
+		peer.accTable = -1;
+		peer.accSeq = 0;
+	}
+	sendPresence(3);
+	std::cout << "[联机大厅] 联机对局开始（" << table << " 号球台）" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 从 AI 练球 / 联机对局 / 握手失败 回到大厅球馆
+// ---------------------------------------------------------------------------
+void lanLobbyReturnToHall()
+{
+	if (netStatusCode() != 0 || netInMatch()) netShutdown();
+	clearInvites();
+	if (active) {
+		phase = LP_HALL;
+		sendTimer = 0.0f;
+	}
+	hallWalkEnter();
+	audioLoop("step", 0.0f);
+}
+
+// ---------------------------------------------------------------------------
+// 每帧更新
+// ---------------------------------------------------------------------------
+void lanLobbyUpdate(float dt)
+{
+	if (!active) return;
+	if (dt < 0.0f) dt = 0.0f;
+	if (dt > 0.25f) dt = 0.25f;
+
+	pollRecv();
+
+	// ---- 队友心跳与位置平滑 ----
+	if (peer.present) {
+		peer.lastSeen += dt;
+		if (peer.lastSeen > 2.5f) {
+			if (phase == LP_CONNECTING || phase == LP_STARTING) abortConnect("对方掉线了");
+			clearPeer("超时未收到广播");
+		}
+		else {
+			// 位置平滑（12 倍速收敛）；一帧瞬移超过半张台就当作刚传送，直接贴过去
+			float d2 = (peer.rawPos.x - peer.pos.x) * (peer.rawPos.x - peer.pos.x)
+				+ (peer.rawPos.z - peer.pos.z) * (peer.rawPos.z - peer.pos.z);
+			if (d2 > 9.0f) peer.pos = peer.rawPos;
+			else {
+				float k = dt * 12.0f;
+				if (k > 1.0f) k = 1.0f;
+				peer.pos.x += (peer.rawPos.x - peer.pos.x) * k;
+				peer.pos.z += (peer.rawPos.z - peer.pos.z) * k;
+			}
+			float ky = dt * 14.0f;
+			if (ky > 1.0f) ky = 1.0f;
+			peer.shownYaw += angDiff(peer.yaw, peer.shownYaw) * ky;
+		}
+	}
+
+	// ---- 我发出的邀请：超时 / 走远 自动取消 ----
+	if (myInvTable >= 0 && phase == LP_HALL) {
+		myInvAge += dt;
+		if (myInvAge > 30.0f) {
+			lanLobbyCancelInvite();
+		}
+		else if (inLobbyHall() && !menuPageOpen()) {
+			// 面板关着还在馆里走动：离开那张球台就当作不邀了
+			if (hallWalkNearTable() != myInvTable) lanLobbyCancelInvite();
+		}
+	}
+
+	// ---- 状态机 ----
+	if (phase == LP_HALL) {
+		if (peer.present && inLobbyHall()) {
+			if (myInvTable >= 0 && peer.invTable == myInvTable) {
+				// 两个人互相邀请同一张台 → 直接开打
+				confirmMatch(myInvTable, peer.invSeq);
+			}
+			else if (isHostRole()) {
+				// 我是主机：对方（客机）确认了我的邀请
+				if (myInvTable >= 0 && peer.accTable == myInvTable && peer.accSeq == myInvSeq) {
+					confirmMatch(myInvTable, peer.accSeq);
+				}
+			}
+			else {
+				// 我是客机：我邀请的，对方（主机）确认了
+				if (myInvTable >= 0 && peer.accTable == myInvTable && peer.accSeq == myInvSeq) {
+					confirmMatch(myInvTable, peer.accSeq);
+				}
+			}
+		}
+	}
+	else if (phase == LP_CONNECTING) {
+		connectWait += dt;
+		if (netLanReadyTable() >= 0) {
+			pendingStart = (confirmTable >= 0) ? confirmTable : netLanReadyTable();
+			phase = LP_STARTING;
+			connectWait = 0.0f;
+			sendPresence(2);
+			std::cout << "[联机大厅] 握手完成，准备在 " << pendingStart << " 号球台开局" << std::endl;
+		}
+		else if (connectWait > 10.0f) {
+			abortConnect("等待握手超时");
+		}
+	}
+	else if (phase == LP_STARTING) {
+		connectWait += dt;
+		if (connectWait > 15.0f) abortConnect("开局超时");
+	}
+
+	// ---- 定时广播（约 16 帧每秒）----
+	sendTimer += dt;
+	if (sendTimer >= 0.06f) {
+		sendTimer = 0.0f;
+		sendPresence(1);
+	}
+}
+
+#endif	// NET_DISABLED

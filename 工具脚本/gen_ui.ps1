@@ -311,3 +311,15 @@ New-UiText "先去打" "m_tut_dlg_later.png" 18 4 -Alpha
 
 # 「?」操作说明面板底部的入口按钮
 New-UiText "新手教程" "m_tut_btn.png" 24 4 -Alpha
+
+# ---- 局域网联机大厅：主菜单「联机对战」沿用 m_online.png；下面是大厅内提示与球台面板按钮 ----
+New-UiText "邀请对方在这张球台对战" "m_lan_btn.png" 30 4 -Alpha
+New-UiText "接受对方对战邀请" "m_lan_acc.png" 30 4 -Alpha
+New-UiText "联机大厅 · 正在搜索局域网队友… 也可以按空格和 AI 练球等待" "m_lan_wait_peer.png" 24 4 -Alpha
+New-UiText "联机大厅 · 队友已进入球馆：走到同一张球台，按空格可以邀请 / 接受对战" "m_lan_peer_ok.png" 24 4 -Alpha
+New-UiText "对方邀请你在 " "m_lan_inv_pre.png" 26 4 -Alpha
+New-UiText " 号球台对战 · 走过去按空格接受" "m_lan_inv_suf.png" 26 4 -Alpha
+New-UiText "已向对方发出邀请 · 等对方走过来按空格接受（Esc 取消）" "m_lan_wait.png" 24 4 -Alpha
+New-UiText "正在连接对手，准备开局…" "m_lan_conn.png" 28 4 -Alpha
+New-UiText "WASD 走动 · 拖动转视角 · 走近球台按空格（邀请 / 接受 / 和 AI 练球）· Esc 离开大厅" "m_lan_hint.png" 20 4 -Alpha
+New-UiText "和 AI 练球中 · 按 Esc 回到联机大厅" "m_lan_ai_hint.png" 24 4 -Alpha

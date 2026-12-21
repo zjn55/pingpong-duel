@@ -23,6 +23,12 @@ static glm::vec3 lastPos(0.0f);				// 上一帧位置（算步态用）
 static PersonRig avatar;
 static bool avatarBuilt = false;
 
+// 联机大厅里的队友角色（红衣，懒创建；只有联机大厅有人时才建）
+static PersonRig peerRig;
+static bool peerBuilt = false;
+static bool peerVisible = false;
+static glm::vec3 peerLastPos(0.0f);			// 上一帧位置（算队友的步态）
+
 static double mouseX = 0.0, mouseY = 0.0;	// 鼠标（帧缓冲坐标）
 static bool mouseValid = false;
 static int hoverNow = -1;
@@ -243,6 +249,10 @@ void hallWalkEnter()
 	avatar.root->position = hallWalkPos;
 	avatar.root->rotation.y = camYaw;	// 角色背对相机、面朝镜头前方（0 = 看向 -Z 馆内）
 
+	// 队友角色先藏起来，等 lanLobbyUpdate 每帧按在线状态再摆出来
+	if (peerBuilt) peerRig.root->visible = 0;
+	peerVisible = false;
+
 	// 切到馆内走动状态（菜单收起）
 	gameState = GS_HALL;
 	menuPage = MP_NONE;
@@ -255,6 +265,8 @@ void hallWalkEnter()
 void hallWalkLeave()
 {
 	if (avatarBuilt) avatar.root->visible = 0;
+	if (peerBuilt) peerRig.root->visible = 0;
+	peerVisible = false;
 	hoverNow = -1;
 	forceHover = -1;
 	debugCamLocked = false;
@@ -266,6 +278,8 @@ void hallWalkLeave()
 void hallWalkBeginMatch(int table)
 {
 	if (avatarBuilt) avatar.root->visible = 0;
+	if (peerBuilt) peerRig.root->visible = 0;
+	peerVisible = false;
 	hoverNow = -1;
 	forceHover = -1;
 	hallSetHover(-1);
@@ -363,6 +377,66 @@ void hallWalkUpdate(float dt)
 			}
 		}
 	}
+}
+
+// 把一棵子树的本色乘上一个颜色（用来把队友木偶人染成偏红的红木色，和自己一眼区分）
+static void tintSubtree(SceneNode* n, const glm::vec3& mul)
+{
+	if (n == NULL) return;
+	n->baseColor.x *= mul.x;
+	n->baseColor.y *= mul.y;
+	n->baseColor.z *= mul.z;
+	for (size_t i = 0; i < n->children.size(); i++) tintSubtree(n->children[i], mul);
+}
+
+// ---------------------------------------------------------------------------
+// 联机大厅：同大厅队友的角色（红衣木偶人）
+// 做法和自己完全一样：按「相对自己朝向」的位移驱动 updateWalk + poseBody(日常走路)，
+// 所以队友走起来也是自然摆臂迈腿；位置平滑交给 LanLobby 做（这里收到的是平滑后的点）
+// ---------------------------------------------------------------------------
+void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, float dt)
+{
+	if (!on) {
+		if (peerBuilt && peerVisible) {
+			peerRig.root->visible = 0;
+			peerVisible = false;
+		}
+		return;
+	}
+	if (!peerBuilt) {
+		// 队友：木偶人原色是统一木头色（buildPerson 不用 shirtColor），
+		// 这里把整棵骨架染成红木色（偏红），和本机的原木色一眼区分
+		peerRig = buildPerson("联机队友", rootNode, pos, glm::vec3(0.80f, 0.28f, 0.24f), yawDeg);
+		tintSubtree(peerRig.root, glm::vec3(1.0f, 0.60f, 0.54f));
+		peerBuilt = true;
+		peerVisible = true;
+		peerLastPos = pos;
+	}
+	if (!peerVisible) {
+		// 刚出现 / 重新出现：直接摆到当前位置，别从旧位置滑过来
+		peerVisible = true;
+		peerLastPos = pos;
+		peerRig.root->visible = 1;
+	}
+
+	// 位移换算成队友自己局部坐标（前 / 右），和本机一样喂给 updateWalk
+	float dxw = pos.x - peerLastPos.x;
+	float dzw = pos.z - peerLastPos.z;
+	float step2 = dxw * dxw + dzw * dzw;
+	float dxLocal = 0.0f, dzLocal = 0.0f;
+	if (step2 < 9.0f) {					// 单帧跳超过 3 米当作瞬移，不播大步态
+		float cy = glm::radians(yawDeg);
+		float fwdX = -sinf(cy), fwdZ = -cosf(cy);
+		float rgtX = cosf(cy), rgtZ = -sinf(cy);
+		dxLocal = dxw * rgtX + dzw * rgtZ;
+		dzLocal = dxw * fwdX + dzw * fwdZ;
+	}
+	peerRig.root->position = pos;
+	peerRig.root->rotation.y = yawDeg;
+	updateWalk(peerRig, dxLocal, dzLocal, 0.09f, dt);
+	float bodyY = poseBody(peerRig, -1, 0.0f, dt, false);	// 球馆里都是日常走路姿态
+	peerRig.root->position.y = pos.y + bodyY;
+	peerLastPos = pos;
 }
 
 // ---------------------------------------------------------------------------

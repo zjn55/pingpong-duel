@@ -27,8 +27,18 @@ public:
 	~NetUdp();
 
 	// 作为主机开房间：绑定 NET_PORT，等客机打招呼
+	// 参数：table —— int，约好在几号球台开打（0..7；-1 = 不指定，旧流程用）；
+	//                握手回 WELCOME 时捎给客机，两边才能把球馆对齐到同一张台
 	// 返回：bool，true = 端口绑定成功
-	bool startHost();
+	bool startHost(int table = -1);
+
+	// 主机侧：我开局时指定的球台号（-1 = 没指定）
+	int hostTable() const { return m_hostTable; }
+	// 客机侧：从 WELCOME 里收到的主机球台号（-1 = 没指定 / 还没收到）
+	int peerTable() const { return m_peerTable; }
+
+	// 重开一局前清空收发缓冲（旧 tick 不清会被下一局当成有效输入）
+	void resetStream() override { outBuf.clear(); inBuf.clear(); }
 
 	// 作为客机加入：向 ip:NET_PORT 喊 HELLO
 	// 参数：ip —— const char*，对方 IP（点分十进制，例如 "192.168.1.5"）
@@ -86,6 +96,10 @@ private:
 
 	// 最近一次收到对方包的时刻（GetTickCount64，毫秒）：peerAlive() 用它判超时
 	unsigned long long lastRecvMs;
+
+	// 约好的球台号：主机自己记一份，客机从 WELCOME 里收
+	int m_hostTable;
+	int m_peerTable;
 
 	// 进程内只初始化一次 Winsock
 	static bool wsaReady;
