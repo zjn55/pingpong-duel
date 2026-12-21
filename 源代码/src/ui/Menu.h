@@ -59,6 +59,20 @@ void menuNetTab(int t);
 //       sec —— float，挂多少秒
 void menuShowNotice(const char* tex, float sec);
 
+// ---- 单机对局暂停（对局中左上角「暂停」按钮 + 暂停浮层）----
+// 只有单机对局（非联机、非新手教程）会用到；联机对局没有暂停
+bool pauseActive();								// 当前是否停在暂停浮层里（true = 对局冻结）
+void pauseEnter();								// 进入暂停（主循环据此冻结 matchUpdate / tutorialUpdate）
+void pauseResume();								// 继续游戏（解除暂停）
+bool pauseButtonHit(double x, double y);		// 鼠标是否点在左上角「暂停」按钮上（x/y 为帧缓冲像素）
+// 画左上角「暂停」按钮：mx/my —— double，鼠标帧缓冲像素坐标（算悬浮高亮）
+void pauseDrawButton(double mx, double my);
+// 画暂停遮罩 + 面板 +「继续游戏 / 结束对局 / 返回菜单」三个按钮：mx/my 同上
+void pauseDrawOverlay(double mx, double my);
+// 暂停浮层点击：x/y —— double，鼠标帧缓冲像素坐标
+// 返回 int：0 没点到按钮 / 1 继续游戏 / 2 结束对局（回球馆）/ 3 返回菜单
+int  pauseClick(double x, double y);
+
 // ---- 显示设置（也放在菜单模块里，因为它只碰窗口，不碰场景）----
 void applyFullscreen(bool on);					// 全屏 / 窗口切换
 void applyResolution(int idx);					// 换窗口分辨率（0/1/2 三档）

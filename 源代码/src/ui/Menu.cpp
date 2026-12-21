@@ -94,6 +94,13 @@ static const float BADGE_S = 84.0f;
 // 操作说明面板（点「?」展开，Esc 或再点一下收起来）
 static bool helpOpen = false;
 
+// ---- 单机对局暂停浮层 ----
+static bool pauseOn = false;			// true = 对局已暂停（暂停浮层显示中）
+static Rect pauseFrameBtn;				// 对局中左上角「暂停」按钮
+static Rect pauseBtn[3];				// 暂停浮层：继续游戏 / 结束对局 / 返回菜单
+static Rect pausePanel;					// 暂停浮层面板
+static void pauseLayout();				// 算按钮矩形（画和点共用同一份）
+
 // 联机页的 IP 输入（点一下输入框就能改，Esc 返回）
 // 编辑规则：点进输入框之后的第一笔输入会整体替换旧地址（不用先按一堆 Backspace）
 //           之后 Backspace 逐位删、Delete 一键清空、主键盘和小键盘的数字都认
@@ -789,7 +796,131 @@ void menuOpen()
 	toastTimer = 0.0f;
 	toastTex = "m_toast";
 	helpOpen = false;					// 回菜单时操作说明一律收起
+	pauseOn = false;					// 回菜单也解除暂停
 	audioLoop("step", 0.0f);			// 回菜单要停掉脚步循环
+}
+
+// ---------------------------------------------------------------------------
+// 单机对局暂停浮层
+// ---------------------------------------------------------------------------
+// 版式：屏幕正中间一块面板，标题「已暂停」，下面三个按钮竖着排：
+//   继续游戏 / 结束对局（回球馆）/ 返回菜单；下方一行小字提示 Esc / Tab 直接回球馆
+// 坐标统一用虚拟画布（高 640），按钮矩形由 pauseLayout() 统一算，画和点击共用
+// ---------------------------------------------------------------------------
+static void pauseLayout()
+{
+	float W = menuVW();
+	float H = MENU_VH;
+	float cx = W * 0.5f;
+
+	// 对局中左上角「暂停」按钮
+	pauseFrameBtn.x = 18.0f;
+	pauseFrameBtn.y = 16.0f;
+	pauseFrameBtn.w = 96.0f;
+	pauseFrameBtn.h = 40.0f;
+
+	float pw = 360.0f;
+	float ph = 340.0f;
+	pausePanel.x = cx - pw * 0.5f;
+	pausePanel.y = (H - ph) * 0.5f;
+	pausePanel.w = pw;
+	pausePanel.h = ph;
+
+	float bw = 250.0f;
+	float bh = 48.0f;
+	float gap = 14.0f;
+	float by = pausePanel.y + 94.0f;
+	for (int i = 0; i < 3; i++) {
+		pauseBtn[i].x = cx - bw * 0.5f;
+		pauseBtn[i].y = by + i * (bh + gap);
+		pauseBtn[i].w = bw;
+		pauseBtn[i].h = bh;
+	}
+}
+
+bool pauseActive()
+{
+	return pauseOn;
+}
+
+void pauseEnter()
+{
+	pauseOn = true;
+}
+
+void pauseResume()
+{
+	pauseOn = false;
+}
+
+bool pauseButtonHit(double x, double y)
+{
+	pauseLayout();
+	return pauseFrameBtn.has(vx(x), vx(y));
+}
+
+void pauseDrawButton(double mx, double my)
+{
+	hoverX = vx(mx);
+	hoverY = vx(my);
+	hudBegin2DVirtual(menuVW(), MENU_VH);
+	pauseLayout();
+	drawButton(pauseFrameBtn, "m_pause_btn", 24.0f, false);
+	hudEnd2D();
+}
+
+void pauseDrawOverlay(double mx, double my)
+{
+	hoverX = vx(mx);
+	hoverY = vx(my);
+	float W = menuVW();
+	float H = MENU_VH;
+	hudBegin2DVirtual(W, H);
+	pauseLayout();
+
+	// 整屏压暗，表示对局已经停住
+	hudSetAdditive(false);
+	hudDrawRect(0.0f, 0.0f, W, H, 0.0f, 0.0f, 0.0f, 0.55f);
+
+	// 面板底 + 四边细框（和操作说明面板同一套配色）
+	const Rect& p = pausePanel;
+	hudDrawRect(p.x, p.y, p.w, p.h, 0.07f, 0.09f, 0.13f, 0.97f);
+	float b = 2.0f;
+	hudDrawRect(p.x, p.y, p.w, b, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(p.x, p.y + p.h - b, p.w, b, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(p.x, p.y, b, p.h, 0.40f, 0.72f, 0.88f, 0.95f);
+	hudDrawRect(p.x + p.w - b, p.y, b, p.h, 0.40f, 0.72f, 0.88f, 0.95f);
+
+	// 标题
+	float th = 44.0f;
+	float tw = hudWidth("m_pause_title", th);
+	hudSetAdditive(true);
+	drawHudImage("m_pause_title", p.x + (p.w - tw) * 0.5f, p.y + 24.0f, th);
+
+	// 三个按钮：继续游戏 / 结束对局 / 返回菜单
+	static const char* labels[3] = { "m_pause_continue", "m_pause_end", "m_pause_menu" };
+	for (int i = 0; i < 3; i++) {
+		drawButton(pauseBtn[i], labels[i], 24.0f, false);
+	}
+
+	// 底部小字：Esc / Tab 直接返回球馆
+	float hh = 20.0f;
+	float hw = hudWidth("m_pause_hint", hh);
+	hudSetAdditive(true);
+	drawHudImage("m_pause_hint", p.x + (p.w - hw) * 0.5f, p.y + 288.0f, hh);
+
+	hudEnd2D();
+}
+
+int pauseClick(double x, double y)
+{
+	pauseLayout();
+	double px = vx(x);
+	double py = vx(y);
+	for (int i = 0; i < 3; i++) {
+		if (pauseBtn[i].has(px, py)) return i + 1;
+	}
+	return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -838,6 +969,7 @@ void menuStartMatch()
 	pendingTable = -1;
 	menuPage = MP_NONE;
 	helpOpen = false;
+	pauseOn = false;				// 开局清掉上一次的暂停状态
 	matchStart();						// 里面会把 gameState 置成 GS_PLAYING
 	audioPlay("round", 0.8f);
 }
