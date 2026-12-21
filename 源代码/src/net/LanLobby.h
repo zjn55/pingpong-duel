@@ -40,6 +40,9 @@ bool lanLobbyPeerOnline();
 // 参数：pos —— glm::vec3&，写回球馆坐标；yawDeg —— float&，写回朝向（度）
 // 返回 bool：true = 队友在线
 bool lanLobbyPeerPose(glm::vec3& pos, float& yawDeg);
+// 取队友在外观页选的身体颜色（0~1）
+// 参数：color —— glm::vec3&，写回 RGB；返回 bool：true = 队友在线
+bool lanLobbyPeerBody(glm::vec3& color);
 
 // ---- 邀请 / 接受 ----
 // 我在 table 号球台（0..7）发出对战邀请

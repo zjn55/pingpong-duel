@@ -23,11 +23,12 @@ static glm::vec3 lastPos(0.0f);				// 上一帧位置（算步态用）
 static PersonRig avatar;
 static bool avatarBuilt = false;
 
-// 联机大厅里的队友角色（红衣，懒创建；只有联机大厅有人时才建）
+// 联机大厅里的队友角色（懒创建；只有联机大厅有人时才建）
 static PersonRig peerRig;
 static bool peerBuilt = false;
 static bool peerVisible = false;
 static glm::vec3 peerLastPos(0.0f);			// 上一帧位置（算队友的步态）
+static glm::vec3 peerBodyShown(0.0f);		// 上次给队友刷的身体颜色（变了才重刷）
 
 static double mouseX = 0.0, mouseY = 0.0;	// 鼠标（帧缓冲坐标）
 static bool mouseValid = false;
@@ -84,6 +85,26 @@ static void resolveInnerObstacles(glm::vec3& p)
 			float oz = hz - fabsf(dz);
 			if (ox < oz) p.x = c.x + (dx >= 0.0f ? hx : -hx);
 			else p.z = c.z + (dz >= 0.0f ? hz : -hz);
+		}
+	}
+
+	// 每张球台左右两块蓝色挡板（沿 Z 方向的长条薄板，AABB 推离）
+	// X 方向多留 0.06 米：肩膀比碰撞半径略宽，贴住挡板时别让手臂插进板子里
+	for (int i = 0; i < HALL_TABLE_COUNT; i++) {
+		glm::vec3 c = hallTableCenter(i);
+		float hx = HALL_BARRIER_HALF_THICK + WALK_RADIUS + 0.06f;
+		float hz = HALL_BARRIER_HALF_LEN + WALK_RADIUS;
+		for (int s = -1; s <= 1; s += 2) {
+			float bx = c.x + s * HALL_BARRIER_OFFSET;
+			float bz = c.z;
+			float dx = p.x - bx;
+			float dz = p.z - bz;
+			if (fabsf(dx) < hx && fabsf(dz) < hz) {
+				float ox = hx - fabsf(dx);
+				float oz = hz - fabsf(dz);
+				if (ox < oz) p.x = bx + (dx >= 0.0f ? hx : -hx);
+				else p.z = bz + (dz >= 0.0f ? hz : -hz);
+			}
 		}
 	}
 }
@@ -231,10 +252,11 @@ void hallWalkSetMouse(double mx, double my)
 void hallWalkEnter()
 {
 	if (!avatarBuilt) {
-		// 馆内操控的角色：同样是可以动骨架的小人（蓝衣，和玩家同色）
+		// 馆内操控的角色：同样是可以动骨架的小人，身体颜色 = 外观页选的颜色
 		avatar = buildPerson("馆内角色", rootNode, glm::vec3(0.0f), glm::vec3(0.20f, 0.42f, 0.78f), 0.0f);
 		avatarBuilt = true;
 	}
+	setBodyColor(avatar, lookLocal.body);
 
 	hallWalkPos = glm::vec3(0.0f, 0.0f, 7.4f);		// 站在馆内靠前（离前墙约 4 米，留出相机在身后的空间），面朝馆内
 	lastPos = hallWalkPos;
@@ -379,22 +401,26 @@ void hallWalkUpdate(float dt)
 	}
 }
 
-// 把一棵子树的本色乘上一个颜色（用来把队友木偶人染成偏红的红木色，和自己一眼区分）
-static void tintSubtree(SceneNode* n, const glm::vec3& mul)
+// ---------------------------------------------------------------------------
+// 外观页改了身体颜色：立刻刷到球馆里操控的角色身上（还没进过馆时什么都不做）
+// ---------------------------------------------------------------------------
+void hallWalkApplyLook()
 {
-	if (n == NULL) return;
-	n->baseColor.x *= mul.x;
-	n->baseColor.y *= mul.y;
-	n->baseColor.z *= mul.z;
-	for (size_t i = 0; i < n->children.size(); i++) tintSubtree(n->children[i], mul);
+	if (avatarBuilt) setBodyColor(avatar, lookLocal.body);
 }
 
 // ---------------------------------------------------------------------------
-// 联机大厅：同大厅队友的角色（红衣木偶人）
+// 联机大厅：同大厅队友的角色（身体颜色 = 对方在外观页选的颜色）
 // 做法和自己完全一样：按「相对自己朝向」的位移驱动 updateWalk + poseBody(日常走路)，
 // 所以队友走起来也是自然摆臂迈腿；位置平滑交给 LanLobby 做（这里收到的是平滑后的点）
+// 参数：
+//   on        —— bool，队友是否在线 / 是否该显示；false 时藏起来直接返回
+//   pos       —— const glm::vec3&，队友脚底位置（已平滑的球馆坐标）
+//   yawDeg    —— float，队友朝向（度）
+//   bodyColor —— const glm::vec3&，队友的身体颜色（大厅广播里带过来的）
+//   dt        —— float，本帧时间（秒），用来推进走路摆臂
 // ---------------------------------------------------------------------------
-void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, float dt)
+void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt)
 {
 	if (!on) {
 		if (peerBuilt && peerVisible) {
@@ -404,13 +430,16 @@ void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, float dt)
 		return;
 	}
 	if (!peerBuilt) {
-		// 队友：木偶人原色是统一木头色（buildPerson 不用 shirtColor），
-		// 这里把整棵骨架染成红木色（偏红），和本机的原木色一眼区分
 		peerRig = buildPerson("联机队友", rootNode, pos, glm::vec3(0.80f, 0.28f, 0.24f), yawDeg);
-		tintSubtree(peerRig.root, glm::vec3(1.0f, 0.60f, 0.54f));
+		setBodyColor(peerRig, bodyColor);
+		peerBodyShown = bodyColor;
 		peerBuilt = true;
 		peerVisible = true;
 		peerLastPos = pos;
+	}
+	if (peerBodyShown.r != bodyColor.r || peerBodyShown.g != bodyColor.g || peerBodyShown.b != bodyColor.b) {
+		setBodyColor(peerRig, bodyColor);		// 对方在对面改了颜色，这边跟着变
+		peerBodyShown = bodyColor;
 	}
 	if (!peerVisible) {
 		// 刚出现 / 重新出现：直接摆到当前位置，别从旧位置滑过来

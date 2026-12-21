@@ -52,13 +52,17 @@ float hallWalkCamYawDeg();
 // 当前操控角色的站位（世界坐标）
 extern glm::vec3 hallWalkPos;
 
-// ---- 联机大厅：同大厅队友的角色（红衣木偶人，和蓝衣的自己区分开）----
+// 外观页改了身体颜色后调用：把 lookLocal.body 立刻刷到球馆里操控的角色身上
+void hallWalkApplyLook();
+
+// ---- 联机大厅：同大厅队友的角色（身体颜色 = 对方在外观页选的颜色）----
 // 每帧在馆内状态下调用：on = true 显示队友并更新站位/步态；on = false 藏起来
-//   on      —— bool，队友是否在线 / 是否该显示
-//   pos     —— const glm::vec3&，队友脚底位置（已经平滑过的球馆坐标）
-//   yawDeg  —— float，队友朝向（度，和相机水平角同一定义：0 = 面朝 -Z）
-//   dt      —— float，本帧时间（秒），用来推进走路摆臂
-void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, float dt);
+//   on        —— bool，队友是否在线 / 是否该显示
+//   pos       —— const glm::vec3&，队友脚底位置（已经平滑过的球馆坐标）
+//   yawDeg    —— float，队友朝向（度，和相机水平角同一定义：0 = 面朝 -Z）
+//   bodyColor —— const glm::vec3&，队友的身体颜色（大厅广播里带过来的，变了会自动重刷）
+//   dt        —— float，本帧时间（秒），用来推进走路摆臂
+void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt);
 
 // ---- 自检入口（截图用）----
 //   x/z —— 角色站位；camYaw/camPitch —— 相机朝向；hover —— 强制高亮的球台（-1 = 按鼠标算）

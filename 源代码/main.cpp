@@ -1548,14 +1548,14 @@ int main(int argc, char** argv)
 		// ---- 球馆内的第三人称走动 + 悬停选台 + 联机大厅队友角色 ----
 		if (gameState == GS_HALL) {
 			hallWalkUpdate(dt);
-			glm::vec3 peerPos(0.0f);
+			glm::vec3 peerPos(0.0f), peerBody(0.0f);
 			float peerYaw = 0.0f;
-			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw);
-			hallWalkPeerSync(peerOn, peerPos, peerYaw, dt);		// 队友在线就画出来并跟着他的广播位置走
+			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw) && lanLobbyPeerBody(peerBody);
+			hallWalkPeerSync(peerOn, peerPos, peerYaw, peerBody, dt);	// 队友在线就画出来并跟着他的广播位置走
 		}
 		else {
 			// 不在球馆里（比赛 / 菜单）：队友角色藏起来（对局场地里用不上）
-			hallWalkPeerSync(false, hallWalkPos, 0.0f, dt);
+			hallWalkPeerSync(false, hallWalkPos, 0.0f, glm::vec3(0.0f), dt);
 		}
 
 		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----

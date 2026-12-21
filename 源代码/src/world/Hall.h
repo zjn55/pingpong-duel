@@ -22,7 +22,13 @@
 // ---- 球馆尺寸（米）----
 extern const float HALL_HX;			// 17.0：X 方向半宽（-17 ~ 17）
 extern const float HALL_HZ;			// 11.5：Z 方向半深（-11.5 ~ 11.5）
-extern const float HALL_H;			// 6.2 ：层高
+extern const float HALL_H;
+
+// ---- 挡板位置（和 Hall.cpp buildBarrier 的摆放一致，HallWalk 碰撞共用）----
+// 每张球台左右各一块，沿 Z 方向长条摆放
+extern const float HALL_BARRIER_OFFSET;		// 3.15：挡板中心离球台中心的 X 距离
+extern const float HALL_BARRIER_HALF_LEN;	// 1.20：挡板沿 Z 方向半长（板长 2.40）
+extern const float HALL_BARRIER_HALF_THICK;	// 0.025：挡板半厚（板厚 0.05）			// 6.2 ：层高
 
 // ---- 8 张球台 / 12 盏吊灯（编译期常量，可作数组长度）----
 enum { HALL_TABLE_COUNT = 8, HALL_LAMP_COUNT = 12 };

@@ -186,6 +186,7 @@ New-UiText "外观" "m_looks.png" 48
 New-UiText "头像" "m_lab_av.png" 34
 New-UiText "乒乓球颜色" "m_lab_ball.png" 34
 New-UiText "拖尾颜色" "m_lab_trail.png" 34
+New-UiText "身体颜色" "m_lab_body.png" 34
 
 # ---- 联机赛末「再来一局」（第 38 轮新增）----
 # 联机打完一局不能单边重开：一个人按 Enter 就在自己这边开新局，对面还停在

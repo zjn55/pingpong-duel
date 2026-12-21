@@ -81,6 +81,7 @@ static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
 static Rect ballSw[6];			// 球色色块
 static Rect trailSw[6];			// 拖尾色色块
+static Rect bodySw[6];			// 木偶人身体颜色色块
 static Rect lookBack;			// 外观页的返回
 static Rect helpBtn;			// 右上角「?」操作说明按钮
 static Rect helpTutBtn;		// 操作说明面板底部的「新手教程」按钮（面板画的时候算，点击时用）
@@ -181,6 +182,10 @@ static void layout()
 	if (menuPage == MP_SETTINGS) {				// 设置页多了一行「重看新手教程」，面板要再高一点
 		ph = H * 0.78f;
 		if (ph > 500.0f) ph = 500.0f;
+	}
+	if (menuPage == MP_LOOKS) {					// 外观页：头像 + 身体颜色 + 球色 + 拖尾色，四块内容要够高
+		ph = 560.0f;
+		if (ph > H * 0.94f) ph = H * 0.94f;
 	}
 	panelRect.x = cx - pw * 0.5f;
 	panelRect.y = H * 0.5f - ph * 0.5f;
@@ -442,13 +447,13 @@ static void layout()
 		helpBtn.y = 20.0f;
 	}
 
-	// ---- 外观页：4×2 头像 + 两排色块 + 返回 ----
+	// ---- 外观页：4×2 头像 + 三排色块（球色 / 拖尾色 / 身体颜色）+ 返回 ----
 	{
-		float cell = 58.0f;
-		float cgap = 9.0f;
+		float cell = 54.0f;
+		float cgap = 8.0f;
 		float gw = 4.0f * cell + 3.0f * cgap;
 		float gx = cx - gw * 0.5f;
-		float gy = panelRect.y + 112.0f;
+		float gy = panelRect.y + 104.0f;
 		for (int i = 0; i < 8; i++) {
 			lookBtn[i].x = gx + (i % 4) * (cell + cgap);
 			lookBtn[i].y = gy + (i / 4) * (cell + cgap);
@@ -456,26 +461,26 @@ static void layout()
 			lookBtn[i].h = cell;
 		}
 
-		float sw = 42.0f;
+		float sw = 40.0f;
 		float sgap = 10.0f;
 		float swTotal = 6.0f * sw + 5.0f * sgap;
 		float sx = cx - swTotal * 0.5f;
-		float syB = gy + 2.0f * cell + cgap + 30.0f;		// 球色
-		float syT = syB + sw + 34.0f;						// 拖尾
-		for (int i = 0; i < 6; i++) {
-			ballSw[i].x = sx + i * (sw + sgap);
-			ballSw[i].y = syB;
-			ballSw[i].w = sw;
-			ballSw[i].h = sw;
-
-			trailSw[i].x = sx + i * (sw + sgap);
-			trailSw[i].y = syT;
-			trailSw[i].w = sw;
-			trailSw[i].h = sw;
+		float syB = gy + 2.0f * cell + cgap + 34.0f;		// 球色
+		float syT = syB + sw + 36.0f;						// 拖尾
+		float syBody = syT + sw + 36.0f;					// 身体颜色
+		Rect* rows[3] = { ballSw, trailSw, bodySw };
+		float rowY[3] = { syB, syT, syBody };
+		for (int k = 0; k < 3; k++) {
+			for (int i = 0; i < 6; i++) {
+				rows[k][i].x = sx + i * (sw + sgap);
+				rows[k][i].y = rowY[k];
+				rows[k][i].w = sw;
+				rows[k][i].h = sw;
+			}
 		}
 
 		lookBack.x = cx - 90.0f;
-		lookBack.y = panelRect.y + ph - 58.0f;
+		lookBack.y = panelRect.y + ph - 56.0f;
 		lookBack.w = 180.0f;
 		lookBack.h = 42.0f;
 	}
@@ -1738,7 +1743,7 @@ void menuDraw()
 		}
 	}
 	else if (menuPage == MP_LOOKS) {
-		// ---- 外观：头像 / 球色 / 拖尾色 ----
+		// ---- 外观：头像 / 球色 / 拖尾色 / 身体颜色 ----
 		drawTitle("m_looks", NULL);
 
 		float labelH = 20.0f;
@@ -1766,14 +1771,15 @@ void menuDraw()
 			drawHudImage(avatarTexName(i), r.x + 5.0f, r.y + 5.0f, r.w - 10.0f);
 		}
 
-		// 两排色块：先画一排球色，再画一排拖尾色
-		const glm::vec3* pal[2] = { BALL_SWATCH, TRAIL_SWATCH };
-		const Rect*      row[2] = { ballSw, trailSw };
-		const char*      lab[2] = { "m_lab_ball", "m_lab_trail" };
-		int              cur[2] = { swatchIndexOf(BALL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.ball),
-		                            swatchIndexOf(TRAIL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.trail) };
+		// 三排色块：球色 / 拖尾色 / 身体颜色
+		const glm::vec3* pal[3] = { BALL_SWATCH, TRAIL_SWATCH, BODY_SWATCH };
+		const Rect*      row[3] = { ballSw, trailSw, bodySw };
+		const char*      lab[3] = { "m_lab_ball", "m_lab_trail", "m_lab_body" };
+		int              cur[3] = { swatchIndexOf(BALL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.ball),
+		                            swatchIndexOf(TRAIL_SWATCH, LOOK_SWATCH_COUNT, lookLocal.trail),
+		                            swatchIndexOf(BODY_SWATCH, LOOK_SWATCH_COUNT, lookLocal.body) };
 
-		for (int k = 0; k < 2; k++) {
+		for (int k = 0; k < 3; k++) {
 			hudSetAdditive(true);
 			drawHudImage(lab[k], row[k][0].x, row[k][0].y - labelH - 8.0f, labelH);
 
@@ -2223,6 +2229,15 @@ bool menuClick(double x, double y)
 			if (trailSw[i].has(x, y)) {
 				lookLocal.trail = TRAIL_SWATCH[i];
 				lookApplyScene();
+				audioPlay("bounce", 0.45f);
+				return true;
+			}
+		}
+		// 选身体颜色：立刻刷到自己木偶人身上（球馆里 / 比赛里 / 联机对局都生效）
+		for (int i = 0; i < LOOK_SWATCH_COUNT; i++) {
+			if (bodySw[i].has(x, y)) {
+				lookLocal.body = BODY_SWATCH[i];
+				lookApplyBodies();
 				audioPlay("bounce", 0.45f);
 				return true;
 			}

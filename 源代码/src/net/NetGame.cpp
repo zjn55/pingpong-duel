@@ -1481,6 +1481,7 @@ static void adoptRemoteLook(const uint8_t look[8])
 	memcpy(gRemoteLook, look, 8);
 	lookUnpack(look, lookRemote);
 	lookApplyFaces();				// 对面小人的脸换成他的头像
+	lookApplyBodies();				// 对面小人的身体换成他选的颜色
 }
 
 // ---------------------------------------------------------------------------
