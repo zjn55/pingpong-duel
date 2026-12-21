@@ -48,10 +48,10 @@
 enum TutStep
 {
 	TS_MOVE = 0,		// W A S D 四个键都按过
-	TS_SERVE,			// 按 R / F / V 选左 / 中 / 右三个落点各发一球
-	TS_MOVE_SERVE,		// 先走一步，再按 R / F / V 选落点、左键发球（这一段没有 AI）
-	TS_HIT,				// 球停住，用 左键 / 右键 / 中键 各打回去一次
-	TS_HIT_KEYS,		// 认识鼠标击球（Enter 继续）
+	TS_SERVE,			// 按 J / K / L 打左 / 中 / 右三个落点各发一球
+	TS_MOVE_SERVE,		// 先走一步，再按 J / K / L 发球（这一段没有 AI）
+	TS_HIT,				// 球停住，用 J / K / L 各打回去一次（左 / 中 / 右落点）
+	TS_HIT_KEYS,		// 认识 J / K / L 击球（Enter 继续）
 	TS_MATCH,			// 和入门 AI 打一局
 	TS_DONE				// 结束
 };
@@ -90,8 +90,9 @@ static float serveWaitT = -1.0f;
 // 第 3 步：这一步里走过没有
 static bool movedThisStep = false;
 
-// 第 4 步：左键（正常）/ 右键（扣杀）/ 中键（高球）各打回去过一次没有
-// 下标 = action：0 高球（中键）/ 1 正常（左键）/ 2 扣杀（右键）
+// 第 4 步：J（左）/ K（中）/ L（右）各打回去过一次没有
+// 下标 = zone：0 左（J）/ 1 中（K）/ 2 右（L）
+// 说明：击球方式（高球 / 正常 / 扣杀）由球的高度自动选，这里只按落点键记账。
 static bool hitDone[3] = { false, false, false };
 static int  hitBase = 0;			// 进这一步时 playerHitCount 的值
 static bool frozen = false;			// 球现在是不是被冻住等按键
@@ -721,8 +722,8 @@ bool tutorialKey(int key)
 		}
 	}
 
-	// 第 2 / 3 步的发球记账、第 4 步的接球记账都改由下面的 tutorialMouseServe /
-// tutorialMouseHit 处理——击球相关已经全部换成鼠标，键盘只剩 Esc / Tab / Enter 和 WASD 走位。
+	// 第 2 / 3 步的发球记账、第 4 步的接球记账都改由下面的 tutorialServeZone /
+	// tutorialHitZone 处理——击球相关已经换成 J / K / L，键盘这边只剩 Esc / Tab / Enter 和 WASD 走位。
 
 	// ---- 第 6 步实战：不停球，按键直接交给比赛（教程只在旁边看）----
 	if (key == GLFW_KEY_ENTER) {
@@ -741,41 +742,44 @@ bool tutorialKey(int key)
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标击球（教程第 4 步）：球停住等击球时，把这一拍记进进度
-// 参数：action —— int，0 高球（中键）/ 1 正常（左键）/ 2 扣杀（右键）
+// 击球接球（教程第 4 步）：球停住等击球时，按 J / K / L 把这一拍记进进度
+// 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L），三键都要各打一次
 // 返回值：bool，true = 这一下被教程吃掉（人还没走到球跟前，不空挥）；
 //         false = 交给比赛正常挥拍（到位时这里已经把这拍记上了）
+// 说明：击球方式已经取消手动分类，这里不再按动作验证，只要球在任何一种击球框里就算到位。
 // ---------------------------------------------------------------------------
-bool tutorialMouseHit(int action)
+bool tutorialHitZone(int zone)
 {
 	if (!active || step != TS_HIT || !frozen) return false;
-	if (action < 0 || action > 2) return false;
+	if (zone < 0 || zone > 2) return false;
 
-	// 球不会自己凑到人跟前：玩家得把身位对上去，球进了这个动作的判定框才算到位。
-	// 到位之后什么都不动，交给比赛正常挥拍。
-	if (!ballInReach(0, ball.pos, action, 1.0f)) {
-		audioPlay("bounce", 0.45f);		// 听得出「这一下不算」，不是鼠标坏了
+	// 球不会自己凑到人跟前：玩家得把身位对上去，球进了任意一个击球框才算到位。
+	bool near = ballInReach(0, ball.pos, 0, 1.0f)
+		|| ballInReach(0, ball.pos, 1, 1.0f)
+		|| ballInReach(0, ball.pos, 2, 1.0f);
+	if (!near) {
+		audioPlay("bounce", 0.45f);		// 听得出「这一下不算」，不是按键坏了
 		float dx = holdPos.x - playerState.pos.x;
 		float dz = holdPos.z - playerState.pos.z;
 		std::cout << "[教程] 还没站到球跟前（水平距离 " << sqrtf(dx * dx + dz * dz)
-			<< " 米），走过去再点" << std::endl;
+			<< " 米），走过去再按" << std::endl;
 		return true;					// 吞掉这一下：原地别空挥
 	}
-	if (!hitDone[action]) {
-		hitDone[action] = true;
-		const char* nm = (action == 1) ? "左键（正常）" : ((action == 2) ? "右键（扣杀）" : "中键（高球）");
+	if (!hitDone[zone]) {
+		hitDone[zone] = true;
+		const char* nm = (zone == 0) ? "J（打左）" : ((zone == 2) ? "L（打右）" : "K（打中）");
 		std::cout << "[教程] 按下 " << nm << " 接球" << std::endl;
 	}
 	return false;
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标发球（教程第 2 / 3 步）：记下这一发瞄的是哪个落点区
-// 参数：zone —— int，0 左 / 1 中 / 2 右
+// 键盘发球（教程第 2 / 3 步）：记下这一发按的键打的是哪个落点区
+// 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 说明：只在「球还在手里」的时候记；等球真的飞出去以后，tutorialUpdate 再用
 //       lastServeZone 把对应落点记成完成。
 // ---------------------------------------------------------------------------
-void tutorialMouseServe(int zone)
+void tutorialServeZone(int zone)
 {
 	if (!active) return;
 	if (step != TS_SERVE && step != TS_MOVE_SERVE) return;
@@ -1008,20 +1012,21 @@ void tutorialDraw()
 			drawKeyRow(cx, progY, k, keyDone, 4, 26.0f * hs, 12.0f * hs);
 		}
 		else if (step == TS_SERVE) {
-			// 三个落点对应 R（左）/ F（中）/ V（右），发过哪块哪块键帽亮起来
-			static const char* const k[3] = { "m_key_r", "m_key_f", "m_key_v" };
+			// 三个落点对应 J（左）/ K（中）/ L（右），发过哪块哪块键帽亮起来
+			static const char* const k[3] = { "m_key_j", "m_key_k", "m_key_l" };
 			drawKeyRow(cx, progY, k, serveDone, 3, 26.0f * hs, 12.0f * hs);
 		}
 		else if (step == TS_HIT) {
-			// 显示顺序：左键（正常）/ 右键（扣杀）/ 中键（高球），和 hitDone 的下标错开排列
-			bool doneDisp[3] = { hitDone[1], hitDone[2], hitDone[0] };
-			static const char* const k[3] = { "m_mouse_l", "m_mouse_r", "m_mouse_m" };
-			drawKeyRow(cx, progY, k, doneDisp, 3, 26.0f * hs, 12.0f * hs);
+			// J（左）/ K（中）/ L（右）各打一次，和 hitDone 的下标一一对应
+			static const char* const k[3] = { "m_key_j", "m_key_k", "m_key_l" };
+			drawKeyRow(cx, progY, k, hitDone, 3, 26.0f * hs, 12.0f * hs);
 
 			// 球停住了：先让玩家自己走过去；
-			// 站到球跟前（正常击球框已经罩住球）才提示「用鼠标打回去」
+			// 站到球跟前（任意一种击球框罩住球）才提示「按 J / K / L 打回去」
 			if (frozen) {
-				bool near = ballInReach(0, holdPos, 1, 1.0f);
+				bool near = ballInReach(0, holdPos, 0, 1.0f)
+					|| ballInReach(0, holdPos, 1, 1.0f)
+					|| ballInReach(0, holdPos, 2, 1.0f);
 				// 提示放到顶部横带正下方：以前压在屏幕中下部，正好被人物后脑勺挡住
 				drawHudTextSolid(near ? "m_tut_hit_go" : "m_tut_walk_hit", cx,
 					bandY + bandH + 26.0f * hs, 26.0f * hs, 0.55f, 1.0f, 0.70f);

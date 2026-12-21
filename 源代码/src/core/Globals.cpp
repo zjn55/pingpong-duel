@@ -48,10 +48,7 @@ bool keyDown[512] = { false };
 float playYaw = -0.6f;
 float playPitch = 30.6f;
 
-// ---- 比赛中的鼠标准星 / 落点选择 ----
-float mouseFBX = 500.0f;		// 初始放在屏幕中心
-float mouseFBY = 320.0f;
-int shotZone = 1;				// 默认落点：中路（R 左 / F 中 / V 右 切换）
+// ---- 比赛操作：鼠标不再参与击球（J / K / L 打左 / 中 / 右），原鼠标准星 / shotZone 已移除 ----
 
 // ---- 观战（坐在椅子上）的环绕轨道相机 ----
 // specYaw 绕 Y 转、specPitch 抬降、specDist 离球桌中心的距离；鼠标拖动改前两个

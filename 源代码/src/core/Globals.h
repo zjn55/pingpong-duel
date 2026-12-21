@@ -64,13 +64,8 @@ extern float specYaw;
 extern float specPitch;
 extern float specDist;
 
-// ---- 比赛中的鼠标 + 落点选择（R / F / V 选落点，鼠标点左 / 右 / 中键击球）----
-// 鼠标在帧缓冲里的像素坐标（左上角原点），cursor_pos_callback 每帧更新（画准星用）
-extern float mouseFBX;
-extern float mouseFBY;
-// 当前选定的回球落点：0 左 / 1 中 / 2 右（以本地玩家视角为准）。
-// 按 R / F / V 切换（左 / 中 / 右），选中后一直保持；发球和击球都用它，默认中路。
-extern int shotZone;
+// ---- 比赛操作：WASD 走位，J / K / L 击球（打左 / 中 / 右，击球方式按球高自动选）----
+// 鼠标在比赛里不再参与击球，原 mouseFBX / mouseFBY / shotZone 已随准星一起移除。
 
 // ---- 比赛相机相对玩家脚底的位置偏移（米，世界坐标）----
 // 按住 Shift + 方向键 / W S 可以现场调试，Backspace 复位

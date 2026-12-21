@@ -187,6 +187,31 @@ int hallWalkHover()
 	return hoverNow;
 }
 
+// ---------------------------------------------------------------------------
+// 角色此刻挨着的球台（按脚下位置到每张球台的俯视距离判定，和鼠标指哪张无关）
+// 参数：无（读角色 root 的位置，没建角色时读 hallWalkPos）
+// 返回：int，0..7 = 在「靠近」范围内的最近一张球台编号；-1 = 附近没有球台
+// 说明：球台半尺寸约 长 1.37 / 宽 0.76，判定范围在此基础上各向外放宽 1.05 米，
+//       站在台边一圈都能按空格开局；同时挨着两张时取更近的那张。
+// ---------------------------------------------------------------------------
+int hallWalkNearTable()
+{
+	const float hx = 0.76f + 1.05f;
+	const float hz = 1.37f + 1.05f;
+	glm::vec3 p = avatarBuilt ? avatar.root->position : hallWalkPos;
+	int best = -1;
+	float bestD = 1e9f;
+	for (int i = 0; i < 8; i++) {
+		glm::vec3 c = hallTableCenter(i);
+		float dx = fabsf(p.x - c.x);
+		float dz = fabsf(p.z - c.z);
+		if (dx > hx || dz > hz) continue;			// 不在放宽后的球台矩形里 = 不靠近
+		float d = dx * dx + dz * dz;
+		if (d < bestD) { bestD = d; best = i; }
+	}
+	return best;
+}
+
 void hallWalkSetMouse(double mx, double my)
 {
 	mouseX = mx;
@@ -326,6 +351,7 @@ void hallWalkUpdate(float dt)
 			if (hoverCheckTimer <= 0.0f) {
 				hoverCheckTimer = 0.05f;
 				int h = hallWalkPickAtMouse();
+				if (h < 0) h = hallWalkNearTable();	// 鼠标没指着时，走近了的球台也亮起来
 				if (h != hoverNow) {
 					hoverNow = h;
 					hallSetHover(h);

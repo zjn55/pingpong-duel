@@ -47,15 +47,15 @@ void tutorialDraw();
 // 必须在场景 drawNode(rootNode) 之后、drawHud() 之前调用
 void tutorialDraw3D();
 
-// 鼠标击球（教程第 4 步：球停着等击球）。
-// 参数：action —— int，0 高球（中键）/ 1 正常（左键）/ 2 扣杀（右键）
+// 键盘击球（教程第 4 步：球停着等击球时，J / K / L 各打一次）。
+// 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回：bool，true = 这一下被教程吃掉了（还没走到球跟前，别真的挥拍）；
 //       false = 正常交给比赛去挥拍（到位时这里顺便把这一拍记进进度）
-bool tutorialMouseHit(int action);
+bool tutorialHitZone(int zone);
 
-// 鼠标发球（教程第 2 / 3 步）：记下这一发选的落点区，等球真的飞出去再记账。
-// 参数：zone —— int，0 左 / 1 中 / 2 右
-void tutorialMouseServe(int zone);
+// 键盘发球（教程第 2 / 3 步）：记下这一发按的是 J / K / L 哪个落点区，等球真的飞出去再记账。
+// 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
+void tutorialServeZone(int zone);
 
 // 键盘入口。返回 true = 这个键被教程吃掉了，不要再往下传给比赛
 // 参数：key —— int，GLFW 键码（只处理 Esc / Tab / Enter 和 WASD 走位；击球全走鼠标）

@@ -39,6 +39,10 @@ int hallWalkHover();
 // 鼠标左键点击：点中球台返回编号 0..7，否则 -1（不弹面板，由 main 决定）
 int hallWalkPickAtMouse();
 
+// 角色脚下挨着的球台（按站位到球台的距离判定，与鼠标指哪无关）：0..7，附近没有 = -1
+// 用于「走近球台按空格开局」：靠近时球台也会高亮，空格直接弹对战面板
+int hallWalkNearTable();
+
 // 当前相机状态（display 里算主视图用）
 void hallWalkCamera(glm::vec3& eye, glm::vec3& at);
 

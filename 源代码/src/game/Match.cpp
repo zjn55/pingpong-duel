@@ -662,7 +662,7 @@ int  coinPhaseNow()   { return match.coinPhase; }
 // ---------------------------------------------------------------------------
 // 开局猜球：定谁先发球
 // 说明：和真实比赛开球一个道理——掷一下，猜中的人先发。这里掷的结果先存着，
-//       等玩家用鼠标左键（正）/ 右键（反）表态；不点就 6 秒后由电脑替你随机猜一个。
+//       等玩家按 J（正）/ L（反）表态；不按就 6 秒后由电脑替你随机猜一个。
 // ---------------------------------------------------------------------------
 static void startCoinToss()
 {
@@ -673,7 +673,7 @@ static void startCoinToss()
 	match.coinServFirst = 0;
 	match.coinPlayerWon = false;
 	std::cout << "[猜球] 掷出：" << (match.coinFace == 0 ? "正面" : "反面")
-		<< "（鼠标左键猜正 / 右键猜反）" << std::endl;
+		<< "（J 猜正面 / L 猜反面）" << std::endl;
 }
 
 // 猜球阶段玩家表态
@@ -1058,6 +1058,7 @@ static bool startSwing(int side, int action, int zone, bool leanIn)
 	ps.pendingAction = action;
 	ps.pendingZone = zone;
 	ps.pendingServe = false;
+	ps.pendingAuto = false;			// 固定动作（AI / 客机转发 / 自检）；玩家的自动动作在 sideSwingAuto 里再打开
 	ps.hitArmed = false;
 
 	// 这一拍的目标点：按「挥拍到击球点那一刻」预推球会飞到哪。
@@ -1115,6 +1116,41 @@ bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
 }
 
 // ---------------------------------------------------------------------------
+// 按球的此刻高度选击球方式（玩家按 J / K / L 时自动选动作，不再手动分左键/右键/中键）
+// 参数：ballY —— float，球心的世界高度（米）
+// 返回：int，0 高球 / 1 正常 / 2 扣杀
+// 说明：阈值对准三个判定框实测的覆盖区间——
+//       放高球框 0.47~0.91，正常框 0.75~1.27，扣杀框 1.10~1.54；
+//       取各自最稳的中间段：低于 0.88 的贴台球只能挑高球，高于 1.24 的才扣杀；
+//       万一球落在两个框的缝里，resolveHit / refreshAutoAction 会再退一步换一个罩得住的框。
+// ---------------------------------------------------------------------------
+int autoSwingActionForHeight(float ballY)
+{
+	if (ballY < 0.88f) return 0;		// 贴台低球：挑高球
+	if (ballY > 1.24f) return 2;		// 高球：扣杀
+	return 1;							// 不高不低：正常打
+}
+
+// ---------------------------------------------------------------------------
+// 自动选动作的玩家挥拍入口（J / K / L 走这里）
+// 参数：side —— int，0 玩家 / 1 远端；zone —— int，0 左 / 1 中 / 2 右（由按的键决定）
+// 返回：bool，true = 起挥拍时球已经在框里（松一点的框也会起挥拍，挥空照做）
+// 说明：动作先按「按键这一刻」的球高挑一个，之后判定窗里每帧跟着球高重挑（refreshAutoAction）。
+// ---------------------------------------------------------------------------
+bool sideSwingAuto(int side, int zone)
+{
+	if (gameState != GS_PLAYING) return false;
+	if (match.pointPause > 0.0f) return false;
+	PlayerState& ps = stateOf(side);
+	if (ps.swing > 0.0f) return false;			// 正在挥拍，不叠加
+
+	int action = autoSwingActionForHeight(ball.pos.y);
+	bool ok = tryHitAt(side, ball.pos, action, zone);
+	if (ps.swing > 0.0f) ps.pendingAuto = true;	// tryHitAt 成功起挥拍后打开「自动动作」
+	return ok;
+}
+
+// ---------------------------------------------------------------------------
 // 判定窗内的命中结算：把「这一拍」变成球的速度
 // 参数：side —— int，0 玩家 / 1 AI
 // 说明：
@@ -1160,7 +1196,25 @@ static void resolveHit(int side)
 	// 判定窗：从 10% 一直开到 80%（约 0.32 秒）。窗外每一帧都拿「此刻」的拍面盒子
 	// 判一次，球哪一帧在盒子里，就哪一帧弹出去——所以「球在框里按下去」一定打得到，
 	// 提前半拍按下去也能追上球；出球点直接用球当前位置，球绝不位移。
-	if (!ballInReach(side, ball.pos, ps.pendingAction, grow)) return;
+	// 自动选动作的玩家这一拍：跟着「此刻」的球高动态重挑动作
+	// 先按球高挑（原框罩得住就定它；罩不住看三个框里有没有罩得住的），
+	// 都不罩就这一帧打不到，窗还开着就等下一帧。
+	if (ps.pendingAuto) {
+		int byH = autoSwingActionForHeight(ball.pos.y);
+		int act = -1;
+		if (ballInReach(side, ball.pos, byH, grow)) act = byH;
+		else {
+			for (int k = 0; k < 3; k++) {
+				if (ballInReach(side, ball.pos, k, grow)) { act = k; break; }
+			}
+		}
+		if (act < 0) return;
+		if (act != ps.pendingAction) {
+			ps.pendingAction = act;
+			ps.swingType = swingTypeForAction(act);
+		}
+	}
+	else if (!ballInReach(side, ball.pos, ps.pendingAction, grow)) return;
 
 	// 球飞到「预判的最佳击球点」那一刻才出球：这一拍之前手臂就在那儿等它，
 	// 所以出球时拍面正好压在球上
@@ -1210,6 +1264,7 @@ static void serveSwing(int side, int zone)
 	ps.pendingAction = 1;
 	ps.pendingZone = zone;
 	ps.pendingServe = true;
+	ps.pendingAuto = false;
 
 	// ★发球就站在自己现在的这个位置发：清掉上一拍残留的自动侧移，
 	//   否则发球瞬间会被旧的 slideTo 拽到另一边去（就是「人物瞬移」的原因）
@@ -1223,7 +1278,7 @@ static void serveSwing(int side, int zone)
 }
 
 // ---------------------------------------------------------------------------
-// 玩家发球：指定落点区域（鼠标左键 / 滚轮都走 mouseSwingNow → 这里）
+// 玩家发球：指定落点区域（J / K / L 触发 → 这里）
 // 参数：zone —— int，0 左 / 1 中 / 2 右
 // 返回：bool，true = 真的发出去了
 // ---------------------------------------------------------------------------
@@ -1405,6 +1460,34 @@ static void updateSlide(int side, float dt)
 //   4) 如果手臂摆好了、拍面离球还差一截（真够不着），才把身体朝那个方向
 //      挪一小步：每帧最多 1.5 m/s，整拍累计不超过 0.35 m，绝不瞬移。
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 每帧挥拍推进前：自动选动作的玩家这一拍，按球此刻高度同步 pendingAction / swingType
+// 参数：side —— int，0 玩家 / 1 AI
+// 说明：放在 animateSwing / applyContactIK / resolveHit 之前调一次，
+//       动作关键帧、手臂锚点、命中框、出球参数这一帧就全用同一个动作。
+//       球还没进 1.7 倍预备框时先沿用上一帧的动作，别乱抖。
+// ---------------------------------------------------------------------------
+static void refreshAutoAction(int side)
+{
+	PlayerState& ps = stateOf(side);
+	if (!ps.pendingAuto || !ps.hitPending || ps.swing <= 0.0f) return;
+	if (!ball.active || ball.lastHitter == side) return;
+
+	int byH = autoSwingActionForHeight(ball.pos.y);
+	int act = ps.pendingAction;
+	if (ballInReach(side, ball.pos, byH, 1.0f)) act = byH;
+	else if (ballInReach(side, ball.pos, byH, 1.7f)) act = byH;
+	else {
+		for (int k = 0; k < 3; k++) {
+			if (ballInReach(side, ball.pos, k, 1.7f)) { act = k; break; }
+		}
+	}
+	if (act != ps.pendingAction) {
+		ps.pendingAction = act;
+		ps.swingType = swingTypeForAction(act);
+	}
+}
+
 static void applyContactIK(int side, float dt)
 {
 	PlayerState& ps = stateOf(side);
@@ -2060,11 +2143,13 @@ void matchUpdate(float dt)
 	// ---- 4) 挥拍推进 + 到击球点触球 ----
 	// animateSwing 先摆关键帧，applyContactIK 再把拍面拉到球上（有接触点时才做）
 	if (playerState.swing > 0.0f) {
+		refreshAutoAction(0);
 		animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
 		applyContactIK(0, dt);
 		resolveHit(0);
 	}
 	if (aiState.swing > 0.0f) {
+		refreshAutoAction(1);
 		animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 		applyContactIK(1, dt);
 		resolveHit(1);

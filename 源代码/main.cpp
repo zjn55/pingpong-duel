@@ -282,63 +282,6 @@ static void drawHallHud()
 }
 
 // ---------------------------------------------------------------------------
-// 比赛准星（鼠标就是球拍）：画在鼠标位置上的十字 + 四角方框
-// 参数：无（读全局 mouseFBX / mouseFBY / shotZone）
-// 说明：鼠标只管「什么时候挥拍、怎么挥」（左键正常 / 右键扣杀 / 中键高球），
-//       不再负责选落点。落点由 R / F / V 选定（存在 shotZone 里），准星颜色和
-//       旁边的「左 / 中 / 右」就是当前落点的反馈：左青 / 中金 / 右橙。
-// ---------------------------------------------------------------------------
-static void drawAimReticle()
-{
-	if (gameState != GS_PLAYING) return;
-	if (netInMatch() && netLocalPlaySide() < 0) return;		// 观战不画
-	if (match.coinPhase > 0 || match.pickPhase > 0) return;
-
-	float hs = HEIGHT / 640.0f;
-	if (hs < 0.85f) hs = 0.85f;
-	float x = mouseFBX;
-	float y = mouseFBY;
-
-	float r = 1.00f, g = 0.94f, b = 0.62f, a = 1.0f;		// 中：金
-	if (shotZone == 0)      { r = 0.35f; g = 0.88f; b = 1.00f; }	// 左：青
-	else if (shotZone == 2) { r = 1.00f; g = 0.62f; b = 0.30f; }	// 右：橙
-
-	float gap = 6.0f * hs;
-	float arm = 10.0f * hs;
-	float th  = 2.0f * hs;
-	float hb  = 14.0f * hs;			// 外圈方框半边长
-	float bl  = 6.0f * hs;			// 四角短线长度
-
-	hudBegin2D();
-	hudSetAdditive(true);
-
-	// 十字的四条臂 + 中心点
-	hudDrawRect(x - gap - arm, y - th * 0.5f, arm, th, r, g, b, a);
-	hudDrawRect(x + gap, y - th * 0.5f, arm, th, r, g, b, a);
-	hudDrawRect(x - th * 0.5f, y - gap - arm, th, arm, r, g, b, a);
-	hudDrawRect(x - th * 0.5f, y + gap, th, arm, r, g, b, a);
-	hudDrawRect(x - 1.5f * hs, y - 1.5f * hs, 3.0f * hs, 3.0f * hs, r, g, b, a);
-
-	// 外圈四个角
-	hudDrawRect(x - hb, y - hb, bl, th, r, g, b, a);
-	hudDrawRect(x - hb, y - hb, th, bl, r, g, b, a);
-	hudDrawRect(x + hb - bl, y - hb, bl, th, r, g, b, a);
-	hudDrawRect(x + hb - th, y - hb, th, bl, r, g, b, a);
-	hudDrawRect(x - hb, y + hb - th, bl, th, r, g, b, a);
-	hudDrawRect(x - hb, y + hb - bl, th, bl, r, g, b, a);
-	hudDrawRect(x + hb - bl, y + hb - th, bl, th, r, g, b, a);
-	hudDrawRect(x + hb - th, y + hb - bl, th, bl, r, g, b, a);
-
-	// 落点文字：准星右下方标「左 / 中 / 右」（按 R / F / V 切换落点时跟着变）
-	{
-		const char* lab = (shotZone == 0) ? "m_aim_l" : ((shotZone == 2) ? "m_aim_r" : "m_aim_m");
-		drawHudImageColored(lab, x + 18.0f * hs, y + 8.0f * hs, 22.0f * hs, r, g, b);
-	}
-
-	hudEnd2D();
-}
-
-// ---------------------------------------------------------------------------
 // 每帧绘制
 // ---------------------------------------------------------------------------
 void display()
@@ -495,9 +438,6 @@ void display()
 	// ---- 新手教程：叠在比赛 HUD 上面（只在教程进行时画）----
 	tutorialDraw();
 
-	// ---- 比赛准星：鼠标就是球拍，准星画在最上层（教程光圈/提示之上）----
-	drawAimReticle();
-
 	// ---- 球馆模式（GS_HALL）：馆名 / 操作提示 / 悬停提示 ----
 	if (gameState == GS_HALL) {
 		if (!menuPageOpen()) drawHallHud();
@@ -533,10 +473,11 @@ void printHelp()
 	std::cout << "            空格 复位视角，F12 保存截图，q/ESC 退出" << std::endl;
 	std::cout << "【比赛】    Tab 回主菜单（比赛中随时可回）" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
-	std::cout << "            R / F / V = 选落点：左 / 中 / 右（选中后一直保持，屏幕准星跟着变色）" << std::endl;
-	std::cout << "            鼠标左键 = 正常击球（轮到自己发球时也是左键发球）" << std::endl;
-	std::cout << "            鼠标右键 = 扣杀    鼠标中键 / 滚轮向上 = 放高球" << std::endl;
-	std::cout << "            猜球定发球：左键猜正面 / 右键猜反面（道具赛开局）" << std::endl;
+	std::cout << "            J / K / L = 击球：打向左侧 / 中间 / 右侧（轮到自己发球时也是这三个键发球）" << std::endl;
+	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
+	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
+	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
+	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
 	std::cout << "            F1 显示/隐藏「击球范围盒」（拍面前方的长方体判定区）" << std::endl;
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
 	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
@@ -587,6 +528,47 @@ static void focus_callback(GLFWwindow* window, int focused)
 // ---------------------------------------------------------------------------
 // 键盘回调
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
+// 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
+// 返回值：无
+// 说明：落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）取消手动分类，
+//       由 Match.cpp 按来球高度自动挑（sideSwingAuto → 判定窗里每帧跟着球高重挑）。
+//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J 猜正、L 猜反。
+//       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
+//       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
+// ---------------------------------------------------------------------------
+static void keyboardHitNow(int zone)
+{
+	if (gameState != GS_PLAYING) return;
+	int ls = netInMatch() ? netLocalPlaySide() : 0;
+	if (ls < 0) return;
+	if (match.pointPause > 0.0f) return;
+
+	// 道具赛开局猜球：J（左）= 猜正面，L（右）= 猜反面，K 不参与
+	if (match.coinPhase == 1) {
+		if (zone == 0) coinGuessFace(0);
+		else if (zone == 2) coinGuessFace(1);
+		return;
+	}
+	bool guest = netInMatch() && !netIsHost();
+
+	// 轮到自己发球：球在手里，这一下是发球（选道具阶段也是发球穿墙，走同一条路）
+	if (match.serveSide == ls && ball.held && !ball.active) {
+		tutorialServeZone(zone);					// 教程第 2 / 3 步：记下这一发选的是哪块
+		if (guest) netPushServe(zone);
+		sideServe(ls, zone);
+		return;
+	}
+
+	// 教程第 4 步：球停着等击球；还没走到球跟前时这一下被教程吃掉，不空挥
+	if (tutorialHitZone(zone)) return;
+
+	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
+	if (guest) netPushSwing(act * 3 + zone + 1);	// 编号 1..9 = 动作*3 + 落点区 + 1
+	sideSwingAuto(ls, zone);
+}
+
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mode)
 {
 	// WASD 这类要「按住持续生效」的键，单独记状态
@@ -612,6 +594,18 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		}
 		if (key == GLFW_KEY_ESCAPE) {
 			menuOpen();				// Esc：回主菜单
+			return;
+		}
+		if (key == GLFW_KEY_SPACE) {
+			// 空格：走近了哪张球台就选哪张（靠近时球台会高亮），弹出「对战设置」面板；
+			// 鼠标正指着的球台也认（手不用离开鼠标）
+			int t = hallWalkNearTable();
+			if (t < 0) t = hallWalkPickAtMouse();
+			if (t < 0) t = hallWalkHover();
+			if (t >= 0) {
+				audioPlay("bounce", 0.5f);
+				menuOpenForTable(t);
+			}
 			return;
 		}
 		if (key == GLFW_KEY_E) {
@@ -695,21 +689,17 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		}
 	}
 
-	// ---- 落点选择：R / F / V = 左 / 中 / 右（比赛进行中有效，选中后一直保持）----
-	// 鼠标只管挥拍类型（左键正常 / 右键扣杀 / 中键高球），打哪一块由这里定。
-	// 观战时不响应；猜球 / 选道具浮层开着时也不改，免得误触。
+	// ---- 击球 / 发球：J / K / L = 打向左侧 / 中间 / 右侧（发球同理）----
+	// 击球方式不再手动分类：球低挑高球、中间正常打、球高扣杀，由比赛按球高自动选。
+	// 观战时不响应；猜球 / 选道具阶段也在 keyboardHitNow 里分开处理（猜球 J 正 L 反，选道具照常发球）。
 	if (gameState == GS_PLAYING
-		&& (key == GLFW_KEY_R || key == GLFW_KEY_F || key == GLFW_KEY_V)) {
-		if (netInMatch() && netLocalPlaySide() < 0) return;
-		if (match.coinPhase > 0 || match.pickPhase > 0) return;
-		shotZone = (key == GLFW_KEY_R) ? 0 : ((key == GLFW_KEY_V) ? 2 : 1);
-		std::cout << "[落点] " << (shotZone == 0 ? "左" : (shotZone == 2 ? "右" : "中"))
-			<< "（R/F/V 切换）" << std::endl;
+		&& (key == GLFW_KEY_J || key == GLFW_KEY_K || key == GLFW_KEY_L)) {
+		int zone = (key == GLFW_KEY_J) ? 0 : ((key == GLFW_KEY_L) ? 2 : 1);
+		keyboardHitNow(zone);
 		return;
 	}
 
-	// 击球 / 发球全部交给鼠标（见 mouse_button_callback → mouseSwingNow），
-	// 键盘这边只留 WASD 走位、R/F/V 选落点，以及 Enter / Tab / F1 / F2 / F12 这些功能键
+	// 鼠标在比赛里不再参与击球：走位 WASD，击球 J / K / L，功能键 Enter / Tab / F1 / F2 / F12
 
 	// ---- 联机赛末：对面在问「要不要再来一局」，Y 同意 / N 拒绝 ----
 	// 这两个键只在被问的时候才吃掉，平时还是走相机/其它逻辑
@@ -782,7 +772,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标：比赛里 = 球拍（点击挥拍，落点由 R / F / V 选）；球馆 / 菜单 / 观战 = 拖动看视角
+// 鼠标：只负责界面点击 / 球馆与观战拖动看视角；比赛里击球全走键盘 J / K / L
 // ---------------------------------------------------------------------------
 // 鼠标像素坐标 → 帧缓冲像素坐标
 // 为什么要换：HUD 与菜单是按帧缓冲尺寸（WIDTH/HEIGHT）画的，
@@ -800,39 +790,8 @@ static void cursorToFramebuffer(GLFWwindow* window, double& x, double& y)
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标击球 / 发球（左键正常、右键扣杀、中键或滚轮高球都走这里）
-// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀
-// 返回值：无
-// 说明：落点不再由鼠标位置决定——取全局 shotZone（R / F / V 选的左 / 中 / 右）。
-//       轮到本地发球时这一下就是发球，否则是挥拍。
-//       单机：永远是近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
-//       客机与原来键盘时代一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
+// 鼠标按键
 // ---------------------------------------------------------------------------
-static void mouseSwingNow(int action)
-{
-	if (gameState != GS_PLAYING) return;
-	int ls = netInMatch() ? netLocalPlaySide() : 0;
-	if (ls < 0) return;
-	if (match.pointPause > 0.0f || match.coinPhase > 0 || match.pickPhase > 0) return;
-
-	bool guest = netInMatch() && !netIsHost();
-	int zone = shotZone;
-
-	// 轮到自己发球：球在手里，这一下是发球（落点 = R / F / V 当前选的那一块）
-	if (match.serveSide == ls && ball.held && !ball.active) {
-		tutorialMouseServe(zone);					// 教程第 2 / 3 步：记下这一发选的是哪块
-		if (guest) netPushServe(zone);
-		sideServe(ls, zone);
-		return;
-	}
-
-	// 教程第 4 步：球停着等击球；还没走到球跟前时这一下被教程吃掉，不空挥
-	if (tutorialMouseHit(action)) return;
-
-	if (guest) netPushSwing(action * 3 + zone + 1);	// 编号 1..9 = 动作*3 + 落点区 + 1
-	sideSwing(ls, action, zone);
-}
-
 void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 {
 	// ---- 球馆模式：面板开着先给面板；否则按住拖动 = 转视角，轻点 = 选台 ----
@@ -901,42 +860,15 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		return;
 	}
 
-	// ---- 比赛（单机 / 联机）：鼠标就是球拍 ----
-	// 左键 = 正常击球（轮到自己发球时是左键发球；猜球时 = 猜正面）
-	// 右键 = 扣杀（猜球时 = 猜反面）　中键 = 高球　滚轮向上 = 高球（见 scroll_callback）
+	// ---- 比赛（单机 / 联机）：鼠标不再参与击球（击球改成 J / K / L，见 keyboardHitNow）----
+	// 只有观战（多人房里坐在椅子上）还能按住拖动绕球桌看；其余按键在比赛里一律忽略。
 	if (gameState == GS_PLAYING || gameState == GS_OVER) {
-		// 观战（多人房里坐在椅子上）：不击球，按住拖动 = 绕球桌看
 		if (netInMatch() && !netAmPlaying()) {
 			if (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT) {
 				dragging = (action == GLFW_PRESS);
 				if (action == GLFW_PRESS) glfwGetCursorPos(window, &lastMouseX, &lastMouseY);
 			}
-			return;
 		}
-		if (action != GLFW_PRESS) return;
-		if (gameState != GS_PLAYING) return;				// 结算画面不击球
-
-		// 道具赛开局猜球：左键猜正面，右键猜反面
-		if (match.coinPhase == 1) {
-			if (button == GLFW_MOUSE_BUTTON_LEFT) coinGuessFace(0);
-			else if (button == GLFW_MOUSE_BUTTON_RIGHT) coinGuessFace(1);
-			return;
-		}
-
-		int act = -1;
-		if (button == GLFW_MOUSE_BUTTON_LEFT) act = 1;			// 左键：正常
-		else if (button == GLFW_MOUSE_BUTTON_RIGHT) act = 2;	// 右键：扣杀
-		else if (button == GLFW_MOUSE_BUTTON_MIDDLE) act = 0;	// 中键：高球
-		if (act < 0) return;
-
-		// 记下点下去这一刻的鼠标位置（准星就画在这儿，不依赖上一帧）
-		double rx = 0.0, ry = 0.0;
-		glfwGetCursorPos(window, &rx, &ry);
-		cursorToFramebuffer(window, rx, ry);
-		mouseFBX = (float)rx;
-		mouseFBY = (float)ry;
-
-		mouseSwingNow(act);
 		return;
 	}
 
@@ -951,13 +883,11 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 
 void cursor_pos_callback(GLFWwindow* window, double x, double y)
 {
-	// 每帧都记下鼠标（帧缓冲坐标）：馆内悬停高亮、比赛准星都靠它
+	// 每帧都记下鼠标（帧缓冲坐标）：馆内悬停高亮靠它
 	{
 		double mx = x, my = y;
 		cursorToFramebuffer(window, mx, my);
 		hallWalkSetMouse(mx, my);
-		mouseFBX = (float)mx;
-		mouseFBY = (float)my;
 	}
 
 	if (!dragging) {
@@ -989,7 +919,7 @@ void cursor_pos_callback(GLFWwindow* window, double x, double y)
 			if (specPitch < 2.0f) specPitch = 2.0f;
 			return;
 		}
-		// 自己在场上：鼠标专门用来瞄准击球，比赛视角固定不再被鼠标拖动
+		// 自己在场上：比赛视角固定，鼠标不再用来瞄准 / 击球
 		return;
 	}
 
@@ -1009,18 +939,8 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 		return;
 	}
 
-	// 比赛里：滚轮向上 = 放高球（和鼠标中键同一拍），不再拿来缩放 / 调视角
-	if (gameState == GS_PLAYING || gameState == GS_OVER) {
-		if (gameState == GS_PLAYING && yoffset > 0.0) {
-			double rx = 0.0, ry = 0.0;
-			glfwGetCursorPos(window, &rx, &ry);
-			cursorToFramebuffer(window, rx, ry);
-			mouseFBX = (float)rx;
-			mouseFBY = (float)ry;
-			mouseSwingNow(0);
-		}
-		return;
-	}
+	// 比赛里滚轮不再击球 / 缩放 / 调视角（击球全走 J / K / L）
+	if (gameState == GS_PLAYING || gameState == GS_OVER) return;
 
 	camera->radius -= (float)yoffset * 0.25f;
 	if (camera->radius < 1.2f) camera->radius = 1.2f;
@@ -1577,28 +1497,32 @@ int main(int argc, char** argv)
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) {
-					// 教程第 2 步要求三个落点各发一球：自检把落点依次切到左 / 中 / 右（等同按 R / F / V），
-					// 再走和真人点击完全相同的 mouseSwingNow（教程才能记下这一球是哪个落点）
+					// 教程第 2 步要求三个落点各发一球：自检把落点依次切到左 / 中 / 右（等同按 J / K / L），
+					// 走真实按键同一条路（tutorialServeZone + sideServe），教程才能记下这一球是哪个落点
 					static int autoServeZone = 0;
-					shotZone = autoServeZone % 3;
-					mouseSwingNow(1);
+					int az = autoServeZone % 3;
+					tutorialServeZone(az);
+					sideServe(0, az);
 					autoServeZone++;
 					autoServeDelay = 0.6f;
 				}
 			}
 			// 自检专用：教程里球被冻住（第 4 步接球练习 / 第 6 步实战），
-			// 下面那段走位会把人带到球边；这里等「站到位、球在判定框里」再点鼠标。
-			// 第 4 步要求 左键（正常）/ 右键（扣杀）/ 中键（高球）各打一次，就轮着点
-			//（用独立计数器，靠帧号取模会和冻结周期锁相，永远只点到同一个）
+			// 下面那段走位会把人带到球边；这里等「站到位、球在判定框里」再按 J / K / L。
+			// 第 4 步要求 J（左）/ K（中）/ L（右）各打一次，就轮着按
+			//（用独立计数器，靠帧号取模会和冻结周期锁相，永远只按到同一个）
 			if (tutorialActive() && tutorialFreezeBall) {
 				static int tutKeySeq = 0;
-				static const int tutActs[3] = { 1, 2, 0 };	// 左键正常 / 右键扣杀 / 中键高球
-				int act = tutActs[tutKeySeq % 3];
-				if (playerState.swing <= 0.0f && frameCount > 0 && (frameCount % 10) == 0
-					&& ballInReach(0, ball.pos, act, 1.0f)) {
-					shotZone = 1;
-					mouseSwingNow(act);
-					tutKeySeq++;
+				static const int tutZones[3] = { 0, 1, 2 };	// J 打左 / K 打中 / L 打右
+				bool nearBall = ballInReach(0, ball.pos, 0, 1.0f)
+					|| ballInReach(0, ball.pos, 1, 1.0f)
+					|| ballInReach(0, ball.pos, 2, 1.0f);
+				if (playerState.swing <= 0.0f && frameCount > 0 && (frameCount % 10) == 0 && nearBall) {
+					int z = tutZones[tutKeySeq % 3];
+					if (!tutorialHitZone(z)) {			// false = 到位记账了，接着真挥拍
+						sideSwingAuto(0, z);
+						tutKeySeq++;
+					}
 				}
 			}
 
@@ -1612,7 +1536,7 @@ int main(int argc, char** argv)
 				int act = (ball.pos.y > 1.30f) ? 2 : ((ball.pos.y < 0.90f) ? 0 : 1);
 				if (ballInReach(0, ball.pos, act)) {
 
-					playerSwing(act, 1);
+					sideSwingAuto(0, 1);			// 等同按 K 打中间：动作由比赛按球高自动选
 					autoPlayerHits++;
 				}
 			}

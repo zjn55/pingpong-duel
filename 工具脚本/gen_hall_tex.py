@@ -329,7 +329,7 @@ def ui_text(text, filename, fontsize=56, pad=4):
 def gen_ui():
     ui_text("进入球馆", "m_hall.png", 48)
     ui_text("深圳大学小球馆 · 至柔馆", "m_hall_title.png", 30)
-    ui_text("WASD 走动 · 拖动鼠标转视角 · 点击球台开始比赛 · Esc 返回", "m_hall_hint.png", 24)
+    ui_text("WASD 走动 · 拖动鼠标转视角 · 走近球台按空格开局 · Esc 返回", "m_hall_hint.png", 24)
     ui_text("对准球台，点击开始比赛", "m_hall_pick.png", 34)
     # 主菜单底部提示换成球馆版（原来写的是「Enter 快速开始 / 比赛中按 Tab 回菜单」）
     ui_text("Enter 进入球馆 · Esc 退出 · 馆内点击球台开局", "m_hint.png", 24)

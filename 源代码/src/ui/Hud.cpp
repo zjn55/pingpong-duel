@@ -1290,6 +1290,52 @@ static void drawItemEffects(float hs)
 	hudSetAdditive(true);
 }
 
+// ---------------------------------------------------------------------------
+// 屏幕底部固定的「J 左 · K 中 · L 右」击球指示条
+// 参数：cx —— float，屏幕水平中线（像素）
+//       y  —— float，这一行顶部的 y（像素）
+//       hs —— float，HUD 统一缩放
+// 说明：取代原来的鼠标准星——击球键固定是 J / K / L，各自对应左 / 中 / 右落点，
+//       没有「选中态」，三组「键帽 + 落点字」一直亮着；配色沿用过去准星：
+//       左青 / 中金 / 右橙，扫一眼就知道按哪个键打哪边。
+// ---------------------------------------------------------------------------
+static void drawHitKeyHints(float cx, float y, float hs)
+{
+	static const char* const keyTex[3] = { "m_key_j", "m_key_k", "m_key_l" };
+	static const char* const aimTex[3] = { "m_aim_l", "m_aim_m", "m_aim_r" };
+	static const float col[3][3] = {
+		{ 0.35f, 0.88f, 1.00f },		// 左：青
+		{ 1.00f, 0.94f, 0.62f },		// 中：金
+		{ 1.00f, 0.62f, 0.30f }			// 右：橙
+	};
+	float hk = 22.0f * hs;				// 键帽字高
+	float ha = 18.0f * hs;				// 落点字高
+	float gapIn = 4.0f * hs;			// 键帽和落点字之间
+	float gapItem = 22.0f * hs;			// 三组之间
+	float padX = 14.0f * hs;
+
+	float widths[3], total = 0.0f;
+	for (int i = 0; i < 3; i++) {
+		widths[i] = hudWidth(keyTex[i], hk) + gapIn + hudWidth(aimTex[i], ha);
+		total += widths[i];
+	}
+	total += gapItem * 2.0f;
+
+	// 底板：压暗一点衬底，别让字和地胶混在一起
+	float x = cx - total * 0.5f;
+	hudSetAdditive(false);
+	hudDrawRect(x - padX, y - 3.0f * hs, total + padX * 2.0f, hk + 6.0f * hs,
+		0.03f, 0.05f, 0.08f, 0.55f);
+	hudSetAdditive(true);
+
+	for (int i = 0; i < 3; i++) {
+		drawHudImageColored(keyTex[i], x, y, hk, 1.0f, 1.0f, 1.0f);
+		x += hudWidth(keyTex[i], hk) + gapIn;
+		drawHudImageColored(aimTex[i], x, y + (hk - ha) * 0.5f, ha, col[i][0], col[i][1], col[i][2]);
+		x += hudWidth(aimTex[i], ha) + gapItem;
+	}
+}
+
 void drawHud()
 {
 	if (gameState == GS_MENU || gameState == GS_HALL) {
@@ -1422,6 +1468,14 @@ void drawHud()
 				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 			else
 				drawHudCenter("help", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
+		}
+
+		// 屏幕底部固定的「J 左 · K 中 · L 右」指示条：只在对局进行中、自己上场时画，
+		// 夹在发球进度条（-96hs）和 help 提示行（-44hs）中间那一格
+		if (gameState == GS_PLAYING && match.pickPhase == 0 && match.coinPhase == 0
+			&& !(netInMatch() && !netAmPlaying())
+			&& (!tutorialActive() || tutorialShowHints())) {
+			drawHitKeyHints(cx, HEIGHT - 70.0f * hs, hs);
 		}
 	}
 

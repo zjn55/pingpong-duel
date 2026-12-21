@@ -110,6 +110,7 @@ struct PlayerState
 	bool hitPending = false;			// 已经起挥拍，等挥到击球点再给球速度
 	int pendingAction = 1;
 	int pendingZone = 1;
+	bool pendingAuto = false;			// true = 这一拍不预设动作，按球的高度自动选击球方式（玩家 J/K/L）
 	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
 	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
 	float slideFrom = 0.0f;				// 自动够球：起始 x
@@ -182,6 +183,10 @@ void matchResetBall();				// 把球交到当前发球方手里
 // ---- 玩家操作 ----
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
+// 玩家按 J / K / L 击球：落点 zone 由按键决定，击球方式取消手动分类，
+// 按来球高度自动选（低的挑高球 / 中间正常打 / 高的扣杀），而且整个判定窗里会跟着球高动态重挑。
+int autoSwingActionForHeight(float ballY);	// 单看球高选动作（0 高球 / 1 正常 / 2 扣杀）
+bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
 
 // ---- 道具赛 ----
 // 参数：无
