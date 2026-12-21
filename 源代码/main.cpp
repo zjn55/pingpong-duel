@@ -44,6 +44,7 @@
 #include "ui/Tutorial.h"
 #include "audio/Audio.h"
 #include "net/NetGame.h"
+#include "net/LanLobby.h"
 
 // ---------------------------------------------------------------------------
 // 初始化：着色器 + uniform + 场景
@@ -274,9 +275,40 @@ static void drawHallHud()
 	hudBegin2DVirtual(VW, VH);
 	hudSetAdditive(true);
 	drawHudCenter("m_hall_title", VW * 0.5f, 22.0f, 30.0f);
-	drawHudCenter("m_hall_hint", VW * 0.5f, VH - 46.0f, 22.0f);
+	if (lanLobbyActive()) {
+		// ---- 联机大厅：馆名下面一行状态（等待队友 / 队友就位 / 收到邀请 / 已发邀请 / 正在连接）----
+		int peerInv = lanLobbyPeerInviteTable();
+		int myInv = lanLobbyMyInviteTable();
+		if (lanLobbyConnecting()) {
+			drawHudCenter("m_lan_conn", VW * 0.5f, 62.0f, 28.0f);
+		}
+		else if (peerInv >= 0) {
+			// 「对方邀请你在 [N] 号球台对战 · 走过去按空格接受」——桌号用金色数字拼在中间
+			float h = 26.0f;
+			float wPre = hudWidth("m_lan_inv_pre", h);
+			float wNum = hudNumberWidth(peerInv + 1, h);
+			float wSuf = hudWidth("m_lan_inv_suf", h);
+			float x0 = VW * 0.5f - (wPre + wNum + wSuf) * 0.5f;
+			drawHudImage("m_lan_inv_pre", x0, 62.0f, h);
+			drawHudNumberColored(peerInv + 1, x0 + wPre + 2.0f, 62.0f, h, 1.0f, 0.84f, 0.40f);
+			drawHudImage("m_lan_inv_suf", x0 + wPre + wNum + 4.0f, 62.0f, h);
+		}
+		else if (myInv >= 0) {
+			drawHudCenter("m_lan_wait", VW * 0.5f, 62.0f, 24.0f);
+		}
+		else if (lanLobbyPeerOnline()) {
+			drawHudCenter("m_lan_peer_ok", VW * 0.5f, 62.0f, 24.0f);
+		}
+		else {
+			drawHudCenter("m_lan_wait_peer", VW * 0.5f, 62.0f, 24.0f);
+		}
+		drawHudCenter("m_lan_hint", VW * 0.5f, VH - 46.0f, 20.0f);
+	}
+	else {
+		drawHudCenter("m_hall_hint", VW * 0.5f, VH - 46.0f, 22.0f);
+	}
 	if (hallWalkHover() >= 0) {
-		drawHudCenter("m_hall_pick", VW * 0.5f, 82.0f, 32.0f);
+		drawHudCenter("m_hall_pick", VW * 0.5f, lanLobbyActive() ? 102.0f : 82.0f, 32.0f);
 	}
 	hudEnd2D();
 }
@@ -326,43 +358,11 @@ void display()
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	}
 
-	// ======================= 通道 2：地面倒影（镜像场景）=======================
-	// 把整个世界关于 y = 0 平面镜像后画进一张 FBO：
-	// 相机在 (x, y, z)，镜像相机就是 (x, -y, z)；观察矩阵左乘一个 y 取反的镜像矩阵。
-	// 镜像后三角形绕序翻转，所以这趟临时把正面定义改成 CW，画完改回 CCW。
-	//
-	// 性能：倒影 FBO 只建「1/4 分辨率」（窗口宽高的四分之一，1080p 下是 480×270），
-	// 并且这一趟关掉阴影采样。倒影在地胶上本来就要经过水波扰动 + 模糊混合，
-	// 再降到 1/4 分辨率肉眼几乎看不出差别，但片元数只剩 1/16，倒影通道的开销快可以忽略。
-	// （半分辨率版本 1080p 实测 12.1ms，1/4 分辨率 10.9ms 左右；纹理是线性过滤，采样时自动放大回全屏。）
-	int reflW2 = (WIDTH + 3) / 4;
-	int reflH2 = (HEIGHT + 3) / 4;
-	ensureReflectionFBO(reflW2, reflH2);
-	bool reflOk = (reflFBO != 0);
-	if (reflOk) {
-		glBindFramebuffer(GL_FRAMEBUFFER, reflFBO);
-		glViewport(0, 0, reflW2, reflH2);
-		glClearColor(gFogColor.r, gFogColor.g, gFogColor.b, 1.0f);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		glUseProgram(program);
-		glm::mat4 mirror(1.0f);
-		mirror[1][1] = -1.0f;
-		glm::mat4 reflView = camera->viewMatrix * mirror;
-		glm::vec3 eyeMirror(eye3.x, -eye3.y, eye3.z);
-		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false, false);
-
-		// 视锥剔除换成倒影相机的视锥（镜像观察矩阵 × 投影），视野外的物体同样跳过
-		setCullFrustum(camera->projMatrix * reflView);
-		setCullEnabled(true);
-
-		glFrontFace(GL_CW);
-		reflectingPass = true;			// drawNode 会跳过 reflective 物体（地胶本身）
-		drawNode(rootNode, identity);
-		reflectingPass = false;
-		glFrontFace(GL_CCW);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	}
+	// ======================= 通道 2：地面倒影 —— 已取消 =======================
+	// 地板换成红色哑光地毯后不再需要镜面反射：
+	// 这一趟镜像场景渲染（FBO + 第二遍整场景绘制）整个去掉，省一笔帧时间；
+	// 主画面里 reflective 恒为 0，片元着色器不再采样 reflectionTex。
+	bool reflOk = false;
 
 	// ======================= 通道 3：主画面 =======================
 	glViewport(0, 0, WIDTH, HEIGHT);
@@ -443,6 +443,16 @@ void display()
 		if (!menuPageOpen()) drawHallHud();
 	}
 
+	// ---- 联机大厅里和 AI 练球时：屏幕上提醒一句「Esc 回大厅」----
+	if (lanLobbyActive() && !netInMatch() && (gameState == GS_PLAYING || gameState == GS_OVER)) {
+		float VW = 640.0f * (float)WIDTH / ((HEIGHT > 0) ? (float)HEIGHT : 1.0f);
+		if (VW < 640.0f) VW = 640.0f;
+		hudBegin2DVirtual(VW, 640.0f);
+		hudSetAdditive(true);
+		drawHudCenter("m_lan_ai_hint", VW * 0.5f, 78.0f, 24.0f);
+		hudEnd2D();
+	}
+
 	// ---- 主菜单（进入球馆 / 设置 / 外观）：盖在球馆实景之上 ----
 	if (gameState == GS_MENU) {
 		menuDraw();
@@ -478,6 +488,12 @@ void printHelp()
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
+	std::cout << "【联机大厅】主菜单点「联机对战」→ 直接进入球馆（联机大厅），同局域网里也点了联机的人会自动出现在同一座球馆" << std::endl;
+	std::cout << "            在这里照常 WASD 逛馆；走近球台按空格 → 点「开始比赛」可以先用 AI 练球等队友（Esc 回大厅）" << std::endl;
+	std::cout << "            人齐了：一人在球台面板点下方绿色按钮「邀请对方在这张球台对战」" << std::endl;
+	std::cout << "            另一人走到同一张球台按空格接受（或面板里点「接受对方对战邀请」）→ 自动握手开局（经典模式、三局两胜）" << std::endl;
+	std::cout << "            联机对局里 Esc / Tab = 退出对局回联机大厅；大厅里 Esc = 取消邀请 / 离开大厅回主菜单" << std::endl;
+	std::cout << "            大厅靠 UDP 广播 45682 互相发现（不用填 IP、不用建房），打球走 UDP 45678" << std::endl;
 	std::cout << "            F1 显示/隐藏「击球范围盒」（拍面前方的长方体判定区）" << std::endl;
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
 	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
@@ -593,6 +609,15 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			return;
 		}
 		if (key == GLFW_KEY_ESCAPE) {
+			if (lanLobbyActive()) {
+				// 联机大厅里：正发着对战邀请 → Esc 先取消邀请；否则退出大厅回主菜单
+				if (lanLobbyMyInviteTable() >= 0) {
+					lanLobbyCancelInvite();
+					audioPlay("bounce", 0.4f);
+					return;
+				}
+				lanLobbyLeave();
+			}
 			menuOpen();				// Esc：回主菜单
 			return;
 		}
@@ -603,6 +628,11 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			if (t < 0) t = hallWalkPickAtMouse();
 			if (t < 0) t = hallWalkHover();
 			if (t >= 0) {
+				// 联机大厅里：对方正好在这张球台邀请我 → 空格直接接受，开始握手开局
+				if (lanLobbyActive() && lanLobbyAccept(t)) {
+					audioPlay("bounce", 0.5f);
+					return;
+				}
 				audioPlay("bounce", 0.5f);
 				menuOpenForTable(t);
 			}
@@ -715,6 +745,11 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		break;
 
 	case GLFW_KEY_TAB:								// 回主菜单（比赛不销毁，停下来而已）
+		if (lanLobbyActive()) {						// 联机大厅里：Tab = 回球馆大厅（AI 练球 / 联机对局都回得去，大厅不掉线）
+			lanLobbyReturnToHall();
+			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
+			break;
+		}
 		menuOpen();
 		std::cout << "[提示] 已回到主菜单（Enter 或点「单机」重开一局）" << std::endl;
 		break;
@@ -723,6 +758,12 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		// 联机里正等对面点头：Esc 只收回请求，不退出游戏
 		if (netInMatch() && netRematchState() == 1) {
 			netRematchCancel();
+			break;
+		}
+		// 联机大厅里（和 AI 练球 / 联机对局）：Esc = 离开这一场，回联机大厅球馆（对方会收到离开通知）
+		if (lanLobbyActive()) {
+			lanLobbyReturnToHall();
+			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
 			break;
 		}
 		// ★比赛里 Esc 只回主菜单，不直接关程序：
@@ -1458,14 +1499,36 @@ int main(int argc, char** argv)
 
 		// ---- 联机：菜单里也要轮询（握手、收开局通知都靠它）----
 		netPoll(dt);
+		// ---- 联机大厅：收发广播、推进邀请/握手（不管在球馆还是练球都在跑）----
+		lanLobbyUpdate(dt);
+
+		// ---- 联机大厅：双方约好桌号且握手完成 → 球馆对齐那张台，双方同时开局 ----
+		if (lanLobbyActive()) {
+			int lanTable = lanLobbyPendingStart();
+			if (lanTable >= 0 && !netInMatch()) {
+				hallWalkBeginMatch(lanTable);		// 藏馆内角色、放出比赛场地、球馆平移到约定球台
+				menuPage = MP_NONE;
+				netBeginMatchNow();					// 主机权威：主机算物理发快照，客机发按键收快照
+				lanLobbyOnMatchStarted(lanTable);
+				audioPlay("round", 0.8f);
+				std::cout << "[联机大厅] 联机对局开始：" << lanTable << " 号球台" << std::endl;
+			}
+		}
 
 		// ---- 联机里对方退出了：立刻收拾干净回主菜单，别让人对着一个不再更新的画面 ----
 		// （收到 BYE 才知道；等待重赛时对面直接关窗就是这条路径）
 		if (netTakePeerGone()) {
 			netShutdown();
-			menuOpen();
-			menuShowNotice("m_rm_back", 4.5f);
-			std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
+			if (lanLobbyActive()) {
+				// 联机大厅：对方离开对局 → 自己回联机大厅球馆继续等（大厅不掉线）
+				lanLobbyReturnToHall();
+				std::cout << "[联机大厅] 对方已离开对局，回到联机大厅" << std::endl;
+			}
+			else {
+				menuOpen();
+				menuShowNotice("m_rm_back", 4.5f);
+				std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
+			}
 		}
 
 		// 自检：人数凑够之后自动开局（不用手动按 Enter）
@@ -1482,9 +1545,17 @@ int main(int argc, char** argv)
 			menuUpdate(dt, mx, my);
 		}
 
-		// ---- 球馆内的第三人称走动 + 悬停选台 ----
+		// ---- 球馆内的第三人称走动 + 悬停选台 + 联机大厅队友角色 ----
 		if (gameState == GS_HALL) {
 			hallWalkUpdate(dt);
+			glm::vec3 peerPos(0.0f);
+			float peerYaw = 0.0f;
+			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw);
+			hallWalkPeerSync(peerOn, peerPos, peerYaw, dt);		// 队友在线就画出来并跟着他的广播位置走
+		}
+		else {
+			// 不在球馆里（比赛 / 菜单）：队友角色藏起来（对局场地里用不上）
+			hallWalkPeerSync(false, hallWalkPos, 0.0f, dt);
 		}
 
 		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----
@@ -1559,7 +1630,7 @@ int main(int argc, char** argv)
 				if (dz < -step) dz = -step;
 				playerState.pos.z += dz;
 				if (playerState.pos.z < 0.95f) playerState.pos.z = 0.95f;	// 与 Match.cpp 的 PLAYER_Z_MIN 一致
-				if (playerState.pos.z > 2.90f) playerState.pos.z = 2.90f;	// 与 Match.cpp 的 PLAYER_Z_MAX 一致
+				if (playerState.pos.z > 3.80f) playerState.pos.z = 3.80f;	// 与 Match.cpp 的 PLAYER_Z_MAX 一致
 				// ★自检模式直接改坐标，必须自己补一次球桌碰撞，
 				//   否则球一靠近球网，这里就把人挪到球台里面去了
 				playerState.pos = resolveTableCollision(playerState.pos);
@@ -1724,6 +1795,7 @@ int main(int argc, char** argv)
 
 	// 联机：退出前先跟对面打个招呼，它会立刻显示「对方已离开」并回主菜单，
 	// 不用干等 4 秒的心跳超时（心跳只是进程被强杀时的兜底）
+	lanLobbyLeave();					// 联机大厅：广播一句「我走了」并关掉大厅 socket
 	netShutdown();
 
 	cleanData();

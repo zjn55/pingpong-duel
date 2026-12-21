@@ -28,7 +28,8 @@ bool NetUdp::wsaInit()
 NetUdp::NetUdp()
 	: sock(INVALID_SOCKET), havePeer(false), isHost(false), mySide(0),
 	  status(0), helloClock(0.0), beginFlag(false), beginSent(false),
-	  hashTick(0), hashValue(0), snapNew(false), rematchCount(0), lastRecvMs(0)
+	  hashTick(0), hashValue(0), snapNew(false), rematchCount(0), lastRecvMs(0),
+	  m_hostTable(-1), m_peerTable(-1)
 {
 	errText[0] = '\0';
 	memset(&peerAddr, 0, sizeof(peerAddr));
@@ -48,8 +49,10 @@ NetUdp::~NetUdp()
 // 建 socket 并绑端口（主机）/ 记下对方地址（客机）
 // 返回：bool
 // ---------------------------------------------------------------------------
-bool NetUdp::startHost()
+bool NetUdp::startHost(int table)
 {
+	m_hostTable = (table >= 0 && table <= 7) ? table : -1;
+	m_peerTable = -1;
 	if (!wsaInit()) {
 		status = 3;
 		sprintf_s(errText, sizeof(errText), "Winsock 初始化失败");
@@ -182,6 +185,7 @@ void NetUdp::recvAll()
 				w.h.side = 1;					// 客机是 1 号位
 				w.itemMode = itemMode ? 1 : 0;
 				w.bo = (uint8_t)((matchBestOf == 1 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
+				w.pad[0] = (uint8_t)((m_hostTable >= 0 && m_hostTable <= 7) ? m_hostTable : 0xFF);	// 约好的球台号捎过去
 				sendToPeer(&w, sizeof(w));
 			}
 			break;
@@ -194,6 +198,7 @@ void NetUdp::recvAll()
 				NetHelloPkt* w = (NetHelloPkt*)buf;
 				itemMode = (w->itemMode != 0);
 				if (w->bo == 1 || w->bo == 3 || w->bo == 5 || w->bo == 7) matchBestOf = w->bo;
+				m_peerTable = (w->pad[0] <= 7) ? (int)w->pad[0] : -1;	// 主机约好的球台号
 			}
 			break;
 
