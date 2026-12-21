@@ -1,5 +1,5 @@
 // ===========================================================================
-// world/Person.cpp —— 方块小人：骨架搭建 + 手臂 / 腿 / 挥拍动画
+// world/Person.cpp —— 木头关节木偶人：骨架搭建 + 手臂 / 腿 / 挥拍动画
 // ===========================================================================
 #include "Angel.h"
 #include "Person.h"
@@ -52,120 +52,102 @@ const float WRIST_BASE = 0.0f;			// 手腕不额外转
 PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec3& position,
 	const glm::vec3& shirtColor, float faceYaw)
 {
-	const glm::vec3 skin(0.90f, 0.72f, 0.57f);			// 肤色
-	const glm::vec3 hair(0.09f, 0.075f, 0.07f);			// 黑发
-	const glm::vec3 pants(0.16f, 0.19f, 0.27f);			// 深蓝运动短裤
-	const glm::vec3 white(0.94f, 0.94f, 0.96f);			// 领口 / 袜子 / 鞋底
-	const glm::vec3 shoe(0.90f, 0.90f, 0.89f);			// 白色球鞋鞋面
+	(void)shirtColor;									// 木偶人造型统一用木头原色，衣服颜色不再使用
+	const glm::vec3 woodL(0.84f, 0.66f, 0.43f);			// 浅木色（头、胸、四肢主体）
+	const glm::vec3 wood(0.76f, 0.57f, 0.35f);			// 木色（骨盆、手、脚）
+	const glm::vec3 woodD(0.52f, 0.36f, 0.21f);			// 深木色（外露的球关节、脖子）
+	const glm::vec3 woodK(0.34f, 0.22f, 0.12f);			// 最深的木色（关节轴钉 / 头顶小木钮）
 	const glm::vec3 rubber(0.85f, 0.20f, 0.20f);		// 红色胶皮
 	const glm::vec3 sponge(0.13f, 0.13f, 0.15f);		// 球拍背面海绵
-	const glm::vec3 wood(0.55f, 0.36f, 0.20f);			// 拍柄木色
-	const glm::vec3 shirtDark = shirtColor * 0.82f;		// 下摆 / 鞋跟：同色系深一号
+	const glm::vec3 woodHandle(0.55f, 0.36f, 0.20f);	// 拍柄木色
 
 	PersonRig rig;
 	rig.root = addNode(name, parent, position, glm::vec3(0.0f, faceYaw, 0.0f), glm::vec3(PERSON_SCALE));
 
-	// ---- 双腿：髋 → 膝 → 踝，三段都能单独转 ----
+	// ---- 双腿：髋 → 膝 → 踝，关节球外露（画室人体木偶那种）----
 	for (int i = 0; i < 2; i++) {
 		float sx = (i == 0) ? -0.085f : 0.085f;
-		float out = (i == 0) ? -1.0f : 1.0f;		// 外侧方向（x 正负）
 		std::string side = (i == 0) ? "左" : "右";
 
 		SceneNode* thigh = addNode(side + "髋", rig.root,
 			glm::vec3(sx, 0.36f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		// 短裤裤腿
-		addEllipsoid(thigh, side + "裤腿", glm::vec3(0.0f, -0.075f, 0.0f),
-			glm::vec3(0.155f, 0.23f, 0.175f), pants, 0.15f, 16.0f);
-		// 裤腿外侧白色竖条
-		addEllipsoid(thigh, side + "裤线", glm::vec3(out * 0.074f, -0.07f, 0.008f),
-			glm::vec3(0.022f, 0.19f, 0.15f), white, 0.15f, 16.0f);
+		// 髋关节球（深木色）
+		addEllipsoid(thigh, side + "髋关节", glm::vec3(0.0f), glm::vec3(0.132f, 0.132f, 0.138f), woodD, 0.35f, 36.0f);
+		// 大腿：木色椭球段
+		addEllipsoid(thigh, side + "大腿", glm::vec3(0.0f, -0.092f, 0.0f),
+			glm::vec3(0.132f, 0.225f, 0.142f), woodL, 0.30f, 36.0f);
 
 		SceneNode* shin = addNode(side + "膝", thigh,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		// 膝盖（盖住大腿/小腿的接缝）+ 裸露的小腿
-		addEllipsoid(shin, side + "膝盖", glm::vec3(0.0f), glm::vec3(0.112f, 0.11f, 0.115f), skin, 0.3f, 24.0f);
-		addEllipsoid(shin, side + "小腿", glm::vec3(0.0f, -0.08f, 0.0f), glm::vec3(0.102f, 0.22f, 0.112f), skin, 0.3f, 24.0f);
-		// 运动袜：白色袜筒 + 球队色袜口
-		addEllipsoid(shin, side + "袜筒", glm::vec3(0.0f, -0.148f, 0.0f), glm::vec3(0.108f, 0.10f, 0.118f), white, 0.12f, 16.0f);
-		addEllipsoid(shin, side + "袜口", glm::vec3(0.0f, -0.102f, 0.0f), glm::vec3(0.110f, 0.026f, 0.120f), shirtColor, 0.12f, 16.0f);
+		// 膝关节球（深木色）+ 小腿
+		addEllipsoid(shin, side + "膝关节", glm::vec3(0.0f), glm::vec3(0.112f, 0.112f, 0.118f), woodD, 0.35f, 36.0f);
+		addEllipsoid(shin, side + "小腿", glm::vec3(0.0f, -0.098f, 0.0f), glm::vec3(0.108f, 0.215f, 0.118f), woodL, 0.30f, 36.0f);
 
 		SceneNode* foot = addNode(side + "踝", shin,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-		// 球鞋：白色鞋底 + 白色鞋面 + 球队色鞋头 + 深色鞋跟
-		addEllipsoid(foot, side + "鞋底", glm::vec3(0.0f, -0.036f, -0.032f), glm::vec3(0.108f, 0.032f, 0.195f), white, 0.1f, 16.0f);
-		addEllipsoid(foot, side + "鞋面", glm::vec3(0.0f, -0.012f, -0.03f), glm::vec3(0.102f, 0.08f, 0.172f), shoe, 0.2f, 24.0f);
-		addEllipsoid(foot, side + "鞋头", glm::vec3(0.0f, -0.02f, -0.096f), glm::vec3(0.092f, 0.06f, 0.064f), shirtColor, 0.2f, 24.0f);
-		addEllipsoid(foot, side + "鞋跟", glm::vec3(0.0f, -0.016f, 0.03f), glm::vec3(0.094f, 0.064f, 0.045f), shirtDark, 0.2f, 24.0f);
+		// 踝关节球 + 木脚（一块圆润的木头脚掌，不做鞋）
+		addEllipsoid(foot, side + "踝关节", glm::vec3(0.0f), glm::vec3(0.090f, 0.090f, 0.095f), woodD, 0.35f, 36.0f);
+		addEllipsoid(foot, side + "木脚", glm::vec3(0.0f, -0.030f, -0.045f), glm::vec3(0.114f, 0.066f, 0.215f), wood, 0.30f, 32.0f);
 
 		if (i == 0) { rig.thighL = thigh; rig.shinL = shin; rig.footL = foot; }
 		else { rig.thighR = thigh; rig.shinR = shin; rig.footR = foot; }
 	}
 
-	// ---- 躯干：纯变换节点（挂在 root 的 (0, 0.57, 0)），球衣 / 下摆 / 短裤都是它的子节点 ----
-	// 注意：这里改成「分组节点 + 椭球子网格」之后，胸前校徽的挂法也跟着改了（见 Scene.cpp 的 attachChestLogo）
+	// ---- 躯干：胸 + 腰关节 + 骨盆，全是木头颜色 ----
 	rig.torso = addNode("躯干", rig.root, glm::vec3(0.0f, 0.57f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
-	// 球衣主体：椭球（root 坐标 y 约 0.36 ~ 0.76）
-	addEllipsoid(rig.torso, "球衣", glm::vec3(0.0f, -0.01f, 0.0f), glm::vec3(0.36f, 0.40f, 0.225f), shirtColor, 0.18f, 20.0f);
-	// 肩胸：横向加宽的一段，把两侧肩关节和球衣连成倒三角的运动体型
-	addEllipsoid(rig.torso, "肩胸", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.44f, 0.165f, 0.21f), shirtColor, 0.18f, 20.0f);
-	// 球衣下摆：深一号的包边，盖住短裤裤腰
-	addEllipsoid(rig.torso, "下摆", glm::vec3(0.0f, -0.155f, 0.0f), glm::vec3(0.355f, 0.13f, 0.24f), shirtDark, 0.15f, 16.0f);
-	// 短裤裤腰 / 臀部（root 坐标 y 约 0.235 ~ 0.435）
-	addEllipsoid(rig.torso, "短裤", glm::vec3(0.0f, -0.235f, 0.0f), glm::vec3(0.33f, 0.20f, 0.226f), pants, 0.15f, 16.0f);
+	// 木偶胸腔（节点名保留「球衣」，胸前校徽 attachChestLogo 仍按这个椭球表面贴）
+	addEllipsoid(rig.torso, "球衣", glm::vec3(0.0f, -0.01f, 0.0f), glm::vec3(0.36f, 0.40f, 0.225f), woodL, 0.28f, 36.0f);
+	// 肩胸：横向加宽把两侧肩关节连起来
+	addEllipsoid(rig.torso, "肩胸", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.44f, 0.165f, 0.21f), woodL, 0.28f, 36.0f);
+	// 腰关节：深木色球，做出上下半身分节的感觉
+	addEllipsoid(rig.torso, "腰关节", glm::vec3(0.0f, -0.152f, 0.0f), glm::vec3(0.255f, 0.125f, 0.20f), woodD, 0.35f, 36.0f);
+	// 骨盆（节点名保留「短裤」）
+	addEllipsoid(rig.torso, "短裤", glm::vec3(0.0f, -0.235f, 0.0f), glm::vec3(0.315f, 0.20f, 0.218f), wood, 0.30f, 32.0f);
 
-	// ---- 白色圆领口 + 脖子 + 头 ----
-	addEllipsoid(rig.root, "领口", glm::vec3(0.0f, 0.782f, -0.008f), glm::vec3(0.17f, 0.05f, 0.155f), white, 0.15f, 16.0f);
-	addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.80f, 0.0f), glm::vec3(0.10f, 0.11f, 0.10f), skin, 0.3f, 24.0f);
+	// ---- 脖子（深木色颈关节） + 木头圆头 ----
+	addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.795f, 0.0f), glm::vec3(0.095f, 0.105f, 0.095f), woodD, 0.35f, 36.0f);
 	SceneNode* head = addMeshNode("头", rig.root, glm::vec3(0.0f, 0.88f, 0.0f), glm::vec3(0.0f),
-		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", skin, 0.3f, 32.0f, 0);
-	// 短发：只包住头顶和后脑（球心往后、往上挪），不会挡住前面的脸
-	addEllipsoid(head, "短发", glm::vec3(0.0f, 0.023f, 0.033f), glm::vec3(0.222f, 0.222f, 0.222f), hair, 0.25f, 24.0f);
-	addEllipsoid(head, "头顶发", glm::vec3(0.006f, 0.10f, 0.022f), glm::vec3(0.13f, 0.074f, 0.145f), hair, 0.25f, 24.0f);
-	// 双耳
-	addEllipsoid(head, "左耳", glm::vec3(-0.112f, -0.004f, 0.012f), glm::vec3(0.032f, 0.058f, 0.048f), skin, 0.3f, 24.0f);
-	addEllipsoid(head, "右耳", glm::vec3(0.112f, -0.004f, 0.012f), glm::vec3(0.032f, 0.058f, 0.048f), skin, 0.3f, 24.0f);
+		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", woodL, 0.32f, 40.0f, 0);
+	// 头顶小木钮（像玩具木偶头上的圆木珠）
+	addEllipsoid(head, "头顶木钮", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.050f, 0.040f, 0.050f), woodK, 0.35f, 36.0f);
 
-	// ---- 脸：一块贴着头球面的圆片，贴图就是表情包 ----
-	// 半径比头大 1.5 毫米，避免和头共面闪烁；不投影（贴在头上，投影算多余）。
+	// ---- 脸：贴着木偶头球面的圆片，贴图仍是 8 张表情头像 ----
 	rig.face = addMeshNode("脸", head, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
 		newFaceCap(0.1165f, 0.083f, 40), "", glm::vec3(1.0f), 0.1f, 8.0f, 0);
 	rig.face->castShadow = 0;
 
-	// ---- 左臂（短袖 + 袖口 + 上臂 + 肘 + 前臂 + 手，自然下垂）----
+	// ---- 左臂：肩球 → 上臂 → 肘球 → 前臂 → 木手 ----
 	SceneNode* lArm = addNode("左肩", rig.root, glm::vec3(-0.215f, 0.76f, 0.0f),
 		glm::vec3(0.0f), glm::vec3(1.0f));
-	addEllipsoid(lArm, "左袖", glm::vec3(0.0f, -0.05f, 0.0f), glm::vec3(0.112f, 0.15f, 0.12f), shirtColor, 0.18f, 20.0f);
-	addEllipsoid(lArm, "左袖口", glm::vec3(0.0f, -0.12f, 0.0f), glm::vec3(0.106f, 0.028f, 0.114f), white, 0.15f, 16.0f);
-	addEllipsoid(lArm, "左上臂", glm::vec3(0.0f, -0.095f, 0.0f), glm::vec3(0.086f, 0.16f, 0.09f), skin, 0.3f, 24.0f);
+	addEllipsoid(lArm, "左肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
+	addEllipsoid(lArm, "左上臂", glm::vec3(0.0f, -0.092f, 0.0f), glm::vec3(0.098f, 0.175f, 0.102f), woodL, 0.30f, 36.0f);
 	SceneNode* lElbow = addNode("左肘", lArm, glm::vec3(0.0f, -0.16f, 0.0f),
 		glm::vec3(8.0f, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(lElbow, "左肘关节", glm::vec3(0.0f), glm::vec3(0.076f, 0.076f, 0.076f), skin, 0.3f, 24.0f);
-	addEllipsoid(lElbow, "左前臂", glm::vec3(0.0f, -0.075f, 0.0f), glm::vec3(0.076f, 0.15f, 0.08f), skin, 0.3f, 24.0f);
-	addEllipsoid(lElbow, "左手", glm::vec3(0.0f, -0.155f, 0.0f), glm::vec3(0.082f, 0.095f, 0.085f), skin, 0.3f, 24.0f);
+	addEllipsoid(lElbow, "左肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
+	addEllipsoid(lElbow, "左前臂", glm::vec3(0.0f, -0.080f, 0.0f), glm::vec3(0.084f, 0.16f, 0.088f), woodL, 0.30f, 36.0f);
+	addEllipsoid(lElbow, "左手", glm::vec3(0.0f, -0.170f, 0.0f), glm::vec3(0.090f, 0.105f, 0.090f), wood, 0.30f, 32.0f);
 
-	// ---- 持拍臂：肩 → 肘 → 腕 → 球拍，挥拍动画只改这三个关节 ----
+	// ---- 持拍臂：肩 → 肘 → 腕 → 球拍（关节位置一个都没动，挥拍 / IK 照旧）----
 	SceneNode* shoulder = addNode("右肩", rig.root, glm::vec3(0.215f, 0.76f, 0.0f),
 		glm::vec3(SHOULDER_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(shoulder, "右袖", glm::vec3(0.0f, -0.048f, 0.0f), glm::vec3(0.114f, 0.145f, 0.122f), shirtColor, 0.18f, 20.0f);
-	addEllipsoid(shoulder, "右袖口", glm::vec3(0.0f, -0.112f, 0.0f), glm::vec3(0.108f, 0.028f, 0.116f), white, 0.15f, 16.0f);
-	addEllipsoid(shoulder, "右上臂", glm::vec3(0.0f, -0.08f, 0.0f), glm::vec3(0.088f, 0.15f, 0.092f), skin, 0.3f, 24.0f);
+	addEllipsoid(shoulder, "右肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
+	addEllipsoid(shoulder, "右上臂", glm::vec3(0.0f, -0.082f, 0.0f), glm::vec3(0.098f, 0.165f, 0.102f), woodL, 0.30f, 36.0f);
 
 	SceneNode* elbow = addNode("右肘", shoulder, glm::vec3(0.0f, -0.14f, 0.0f),
 		glm::vec3(ELBOW_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(elbow, "右肘关节", glm::vec3(0.0f), glm::vec3(0.078f, 0.078f, 0.078f), skin, 0.3f, 24.0f);
-	addEllipsoid(elbow, "右前臂", glm::vec3(0.0f, -0.065f, 0.0f), glm::vec3(0.078f, 0.14f, 0.082f), skin, 0.3f, 24.0f);
+	addEllipsoid(elbow, "右肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
+	addEllipsoid(elbow, "右前臂", glm::vec3(0.0f, -0.072f, 0.0f), glm::vec3(0.084f, 0.15f, 0.088f), woodL, 0.30f, 36.0f);
 
-	// 手腕：挥拍时靠它「抖腕」，三种球的手腕动作各不相同
 	SceneNode* wrist = addNode("右手腕", elbow, glm::vec3(0.0f, -0.13f, 0.0f),
 		glm::vec3(WRIST_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(wrist, "护腕", glm::vec3(0.0f, 0.012f, 0.0f), glm::vec3(0.086f, 0.036f, 0.09f), white, 0.15f, 16.0f);
-	addEllipsoid(wrist, "右手", glm::vec3(0.0f, -0.006f, 0.0f), glm::vec3(0.086f, 0.095f, 0.09f), skin, 0.3f, 24.0f);
+	addEllipsoid(wrist, "右腕关节", glm::vec3(0.0f), glm::vec3(0.082f, 0.082f, 0.082f), woodD, 0.35f, 36.0f);
+	addEllipsoid(wrist, "右手", glm::vec3(0.0f, -0.012f, 0.0f), glm::vec3(0.090f, 0.100f, 0.092f), wood, 0.30f, 32.0f);
 
 	// 球拍：拍柄插在手里，拍面是压扁的椭球（圆拍面），圆心在球拍节点 (0,-0.07,0)
-	// —— 这个圆心是 paddleFaceWorldPos 的取值点，绝对不能动
+	// —— 这个圆心是 paddleFaceWorldPos 的取值点，位置 / 大小都保持原样
 	SceneNode* paddle = addNode("球拍", wrist, glm::vec3(0.0f, -0.03f, -0.02f),
 		glm::vec3(0.0f), glm::vec3(1.0f));
-	addEllipsoid(paddle, "拍柄", glm::vec3(0.0f, 0.055f, 0.0f), glm::vec3(0.048f, 0.115f, 0.04f), wood, 0.2f, 24.0f);
+	addEllipsoid(paddle, "拍柄", glm::vec3(0.0f, 0.055f, 0.0f), glm::vec3(0.048f, 0.115f, 0.04f), woodHandle, 0.25f, 28.0f);
 	addEllipsoid(paddle, "拍面", glm::vec3(0.0f, -0.07f, 0.0f), glm::vec3(0.168f, 0.185f, 0.020f), rubber, 0.35f, 48.0f);
 	addEllipsoid(paddle, "拍背", glm::vec3(0.0f, -0.07f, 0.011f), glm::vec3(0.158f, 0.174f, 0.012f), sponge, 0.15f, 24.0f);
 
