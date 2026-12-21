@@ -331,6 +331,9 @@ foreach ($lv in $aiLevels) {
     $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g2.DrawImage($big, 0, 0, 256, 256)
     $g2.Dispose()
+    # 球面贴片（Meshes::newFaceCap）的 UV 从正面看是左右镜像的：
+    # 表情包左右对称看不出来，文字会变成反字，所以这里先把图水平翻转再存
+    $small.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
     $small.Save("$outDir\$($lv.file)", [System.Drawing.Imaging.ImageFormat]::Png)
     $small.Dispose()
     $big.Dispose()
