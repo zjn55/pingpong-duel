@@ -209,12 +209,12 @@ void buildHall(SceneNode* parent)
 	const float HX = HALL_HX, HZ = HALL_HZ, H = HALL_H;
 	const float WX = HX * 2.0f, WZ = HZ * 2.0f;
 
-	// ======================= 地面（紫色反光地胶）=======================
+	// ======================= 地面（红色地毯，哑光、不反光）=======================
 	SceneNode* floor = addMeshNode("球馆地面", hallRoot, glm::vec3(0.0f, 0.0f, 0.0f),
 		glm::vec3(90.0f, 0.0f, 0.0f), glm::vec3(WX, WZ, 1.0f),
-		newSquare(), "./assets/hall_floor.png", glm::vec3(1.0f), 0.42f, 64.0f, 0);
+		newSquare(), "./assets/hall_floor.png", glm::vec3(1.0f), 0.03f, 6.0f, 0);
 	floor->castShadow = 0;
-	floor->reflective = 1;				// 采样倒影（镜像场景）
+	floor->reflective = 0;				// 红地毯是哑光布料：取消镜面倒影
 
 	// ======================= 墙与天花板 =======================
 	addMeshNode("球馆后墙", hallRoot, glm::vec3(0.0f, H * 0.5f, -HZ), glm::vec3(0.0f),

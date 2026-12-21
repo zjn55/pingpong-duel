@@ -47,33 +47,34 @@ def szu_seal_white(size):
 
 
 # ---------------------------------------------------------------------------
-# 1. 紫色地胶（乒乓球馆标志性的紫色 PVC 地面）
+# 1. 红色地毯（哑光绒面：深红底 + 细密绒毛颗粒 + 淡织纹 + 大块踩压深浅）
 # ---------------------------------------------------------------------------
 def gen_floor():
     W = H = 1024
-    img = Image.new("RGB", (W, H), (147, 121, 187))  # 淡紫
-    img = add_noise(img, 16, 0.10)
+    img = Image.new("RGB", (W, H), (138, 20, 28))  # 深红
+    img = add_noise(img, 20, 0.16)                  # 细绒面颗粒（地毯不是光滑平面）
     d = ImageDraw.Draw(img, "RGBA")
-    # 大块深浅斑驳（PVC 卷材的哑光不均）
-    for _ in range(70):
-        x = random.randint(-150, W)
-        y = random.randint(-150, H)
-        r = random.randint(80, 260)
-        c = random.choice([(120, 96, 160), (170, 146, 206), (135, 108, 172)])
-        d.ellipse((x, y, x + r, y + r * 0.7), fill=(*c, 18))
-    # 卷材接缝：每 256 像素一道很淡的暗线（真实球馆地胶的焊缝）
-    for i in range(1, 4):
-        x = i * 256
-        d.line((x, 0, x, H), fill=(95, 74, 130, 70), width=2)
-    d.line((0, 512, W, 512), fill=(95, 74, 130, 55), width=2)
-    # 轻微磨痕
-    for _ in range(160):
+    # 大块深浅斑驳（绒毛倒伏方向不同 / 日常踩压吸尘的深浅）
+    for _ in range(90):
+        x = random.randint(-160, W)
+        y = random.randint(-160, H)
+        r = random.randint(90, 280)
+        c = random.choice([(108, 14, 22), (162, 30, 36), (124, 16, 24), (150, 26, 32)])
+        d.ellipse((x, y, x + r, y + r * 0.7), fill=(*c, 22))
+    # 淡织纹：细小的经纬格（簇绒地毯的方格感，压得很淡）
+    for i in range(0, W, 16):
+        d.line((i, 0, i, H), fill=(90, 10, 16, 20), width=1)
+    for j in range(0, H, 16):
+        d.line((0, j, W, j), fill=(90, 10, 16, 14), width=1)
+    # 绒毛短丝：细碎、方向随机的小线段
+    for _ in range(900):
         x = random.randint(0, W)
         y = random.randint(0, H)
-        ln = random.randint(20, 90)
+        ln = random.randint(4, 12)
         a = random.uniform(0, math.pi)
-        d.line((x, y, x + math.cos(a) * ln, y + math.sin(a) * ln), fill=(205, 190, 230, 16), width=1)
-    img = img.filter(ImageFilter.GaussianBlur(0.6))
+        c = random.choice([(172, 40, 44), (98, 12, 20), (156, 28, 34)])
+        d.line((x, y, x + math.cos(a) * ln, y + math.sin(a) * ln), fill=(*c, 36), width=1)
+    img = img.filter(ImageFilter.GaussianBlur(0.5))
     img.save(os.path.join(ASSETS, "hall_floor.png"))
     print("hall_floor.png", img.size)
 

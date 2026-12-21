@@ -326,43 +326,11 @@ void display()
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	}
 
-	// ======================= 通道 2：地面倒影（镜像场景）=======================
-	// 把整个世界关于 y = 0 平面镜像后画进一张 FBO：
-	// 相机在 (x, y, z)，镜像相机就是 (x, -y, z)；观察矩阵左乘一个 y 取反的镜像矩阵。
-	// 镜像后三角形绕序翻转，所以这趟临时把正面定义改成 CW，画完改回 CCW。
-	//
-	// 性能：倒影 FBO 只建「1/4 分辨率」（窗口宽高的四分之一，1080p 下是 480×270），
-	// 并且这一趟关掉阴影采样。倒影在地胶上本来就要经过水波扰动 + 模糊混合，
-	// 再降到 1/4 分辨率肉眼几乎看不出差别，但片元数只剩 1/16，倒影通道的开销快可以忽略。
-	// （半分辨率版本 1080p 实测 12.1ms，1/4 分辨率 10.9ms 左右；纹理是线性过滤，采样时自动放大回全屏。）
-	int reflW2 = (WIDTH + 3) / 4;
-	int reflH2 = (HEIGHT + 3) / 4;
-	ensureReflectionFBO(reflW2, reflH2);
-	bool reflOk = (reflFBO != 0);
-	if (reflOk) {
-		glBindFramebuffer(GL_FRAMEBUFFER, reflFBO);
-		glViewport(0, 0, reflW2, reflH2);
-		glClearColor(gFogColor.r, gFogColor.g, gFogColor.b, 1.0f);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		glUseProgram(program);
-		glm::mat4 mirror(1.0f);
-		mirror[1][1] = -1.0f;
-		glm::mat4 reflView = camera->viewMatrix * mirror;
-		glm::vec3 eyeMirror(eye3.x, -eye3.y, eye3.z);
-		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false, false);
-
-		// 视锥剔除换成倒影相机的视锥（镜像观察矩阵 × 投影），视野外的物体同样跳过
-		setCullFrustum(camera->projMatrix * reflView);
-		setCullEnabled(true);
-
-		glFrontFace(GL_CW);
-		reflectingPass = true;			// drawNode 会跳过 reflective 物体（地胶本身）
-		drawNode(rootNode, identity);
-		reflectingPass = false;
-		glFrontFace(GL_CCW);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	}
+	// ======================= 通道 2：地面倒影 —— 已取消 =======================
+	// 地板换成红色哑光地毯后不再需要镜面反射：
+	// 这一趟镜像场景渲染（FBO + 第二遍整场景绘制）整个去掉，省一笔帧时间；
+	// 主画面里 reflective 恒为 0，片元着色器不再采样 reflectionTex。
+	bool reflOk = false;
 
 	// ======================= 通道 3：主画面 =======================
 	glViewport(0, 0, WIDTH, HEIGHT);
