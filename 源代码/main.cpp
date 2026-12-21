@@ -314,6 +314,27 @@ static void drawHallHud()
 }
 
 // ---------------------------------------------------------------------------
+// 取当前鼠标位置并换算成帧缓冲像素坐标（和 cursorToFramebuffer 同一套换算）
+// 参数：mx / my —— double&，写回换算后的帧缓冲坐标
+// ---------------------------------------------------------------------------
+static void getMouseFramebuffer(double& mx, double& my)
+{
+	mx = 0.0;
+	my = 0.0;
+	if (gWindow == NULL) return;
+	double rx = 0.0, ry = 0.0;
+	glfwGetCursorPos(gWindow, &rx, &ry);
+	int ww = 0, wh = 0;
+	glfwGetWindowSize(gWindow, &ww, &wh);
+	mx = rx;
+	my = ry;
+	if (ww > 0 && wh > 0) {
+		mx *= (double)WIDTH / (double)ww;
+		my *= (double)HEIGHT / (double)wh;
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 每帧绘制
 // ---------------------------------------------------------------------------
 void display()
@@ -463,6 +484,14 @@ void display()
 	else if (gameState == GS_HALL && menuPageOpen()) {
 		menuDraw();
 	}
+
+	// ---- 单机对局暂停：右上角「暂停」按钮 / 暂停浮层（盖在所有画面最上面）----
+	if (gameState == GS_PLAYING && !netInMatch() && !tutorialActive()) {
+		double pmx = 0.0, pmy = 0.0;
+		getMouseFramebuffer(pmx, pmy);
+		if (pauseActive()) pauseDrawOverlay(pmx, pmy);
+		else pauseDrawButton(pmx, pmy);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -481,9 +510,11 @@ void printHelp()
 	std::cout << "【自由浏览】鼠标左/右键拖动 → 旋转视角；滚轮 → 缩放" << std::endl;
 	std::cout << "            u/U 左右环绕，i/I 抬高降低，o/O 拉近拉远" << std::endl;
 	std::cout << "            空格 复位视角，F12 保存截图，Esc 退出（比赛中 Esc 只回主菜单）" << std::endl;
-	std::cout << "【比赛】    Tab 回主菜单（比赛中随时可回）" << std::endl;
+	std::cout << "【比赛】    Tab 返回球馆；单机对局点右上角「暂停」可继续 / 结束对局回球馆 / 返回菜单" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
 	std::cout << "            J / K / L = 击球：打向左侧 / 中间 / 右侧（轮到自己发球时也是这三个键发球）" << std::endl;
+	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
+	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏" << std::endl;
 	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
@@ -533,6 +564,22 @@ static void printCamOffset(const char* tag)
 static void clearKeyStates()
 {
 	for (int i = 0; i < 512; ++i) keyDown[i] = false;
+}
+
+// ---------------------------------------------------------------------------
+// 单机对局中 / 结算时退出对局：直接回球馆继续走动（不是回主菜单）
+// 参数：无
+// 说明：暂停浮层的「结束对局」、对局中的 Tab / Esc 都走这里：
+//       解除暂停 → 清掉按住型按键 → 停脚步循环 → hallWalkEnter()（藏比赛场地、
+//       放回馆内角色、切回 GS_HALL）；下一场开局时 matchStart() 会重新重置比赛状态。
+// ---------------------------------------------------------------------------
+static void singleMatchReturnToHall()
+{
+	pauseResume();
+	clearKeyStates();
+	audioLoop("step", 0.0f);
+	hallWalkEnter();
+	std::cout << "[提示] 已结束对局，返回球馆" << std::endl;
 }
 
 // 窗口焦点变化：失去焦点时清空按键，免得按键卡在「按下」状态
@@ -599,6 +646,12 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// ---- 新手教程：Esc 退出 / Enter 继续或跳过，其它键照常交给比赛 ----
 	if (tutorialActive() && tutorialKey(key)) {
+		return;
+	}
+
+	// ---- 单机对局暂停浮层：只认 Esc / Tab（都 = 结束对局回球馆），其它按键一律吃掉 ----
+	if (pauseActive()) {
+		if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_TAB) singleMatchReturnToHall();
 		return;
 	}
 
@@ -744,10 +797,14 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		matchStart();								// 单机：重开一局
 		break;
 
-	case GLFW_KEY_TAB:								// 回主菜单（比赛不销毁，停下来而已）
+	case GLFW_KEY_TAB:								// 对局中：返回球馆
 		if (lanLobbyActive()) {						// 联机大厅里：Tab = 回球馆大厅（AI 练球 / 联机对局都回得去，大厅不掉线）
 			lanLobbyReturnToHall();
 			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
+			break;
+		}
+		if (!netInMatch()) {						// 单机对局：直接结束对局回球馆
+			singleMatchReturnToHall();
 			break;
 		}
 		menuOpen();
@@ -766,9 +823,12 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
 			break;
 		}
-		// ★比赛里 Esc 只回主菜单，不直接关程序：
-		//   以前这里会落到 Q 分支直接退出，比赛里手滑按到 Q / Esc 就整个闪退。
-		//   真要退出：回到主菜单后再按一次 Esc。
+		// 单机对局：Esc = 通用退出键的一级，直接结束对局回球馆（球馆里再按 = 回主菜单，主菜单再按 = 退出游戏）
+		if (!netInMatch()) {
+			singleMatchReturnToHall();
+			break;
+		}
+		// 旧版联机（非大厅）：Esc 回主菜单，不直接关程序
 		menuOpen();
 		std::cout << "[提示] 已回到主菜单（要退出请再按一次 Esc）" << std::endl;
 		break;
@@ -901,9 +961,45 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		return;
 	}
 
-	// ---- 比赛（单机 / 联机）：鼠标不再参与击球（击球改成 J / K / L，见 keyboardHitNow）----
-	// 只有观战（多人房里坐在椅子上）还能按住拖动绕球桌看；其余按键在比赛里一律忽略。
+	// ---- 单机 / 联机对局（GS_PLAYING / GS_OVER）----
+	// 单机对局：鼠标只用来点右上角「暂停」按钮和暂停浮层上的三个按钮，不参与击球；
+	// 联机对局：没有暂停，只有观战（多人房里坐在椅子上）还能按住拖动绕球桌看。
 	if (gameState == GS_PLAYING || gameState == GS_OVER) {
+		double rx = 0.0, ry = 0.0;
+		glfwGetCursorPos(window, &rx, &ry);
+		double mx = rx, my = ry;
+		cursorToFramebuffer(window, mx, my);
+
+		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && !netInMatch() && !tutorialActive()) {
+			if (pauseActive()) {
+				int r = pauseClick(mx, my);
+				if (r == 1) {				// 继续游戏
+					pauseResume();
+					clearKeyStates();
+					audioPlay("bounce", 0.45f);
+					std::cout << "[提示] 继续比赛" << std::endl;
+				}
+				else if (r == 2) {			// 结束对局：回球馆
+					pauseResume();
+					singleMatchReturnToHall();
+				}
+				else if (r == 3) {			// 返回菜单：回主菜单
+					pauseResume();
+					menuOpen();
+					std::cout << "[提示] 已返回主菜单" << std::endl;
+				}
+				return;
+			}
+			if (gameState == GS_PLAYING && pauseButtonHit(mx, my)) {
+				pauseEnter();
+				clearKeyStates();			// 清掉按住型按键，免得暂停时按着的 WASD 松在别处
+				audioPlay("bounce", 0.45f);
+				std::cout << "[提示] 已暂停" << std::endl;
+				return;
+			}
+		}
+		if (pauseActive()) return;
+
 		if (netInMatch() && !netAmPlaying()) {
 			if (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT) {
 				dragging = (action == GLFW_PRESS);
@@ -1478,10 +1574,10 @@ int main(int argc, char** argv)
 			}
 		}
 
-		// ---- 比赛里藏起系统箭头，只留自绘准星（菜单 / 球馆 / 观战 / 猜球 / 选道具时照常显示箭头）----
+		// ---- 比赛里藏起系统箭头（只留自绘准星）；单机对局要露出箭头去点右上角「暂停」按钮 ----
 		{
 			bool hide = (gameState == GS_PLAYING)
-				&& !(netInMatch() && !netAmPlaying())
+				&& netInMatch() && netAmPlaying()
 				&& match.coinPhase == 0 && match.pickPhase == 0;
 			static bool cursorHidden = false;
 			if (hide != cursorHidden) {
@@ -1548,21 +1644,21 @@ int main(int argc, char** argv)
 		// ---- 球馆内的第三人称走动 + 悬停选台 + 联机大厅队友角色 ----
 		if (gameState == GS_HALL) {
 			hallWalkUpdate(dt);
-			glm::vec3 peerPos(0.0f);
+			glm::vec3 peerPos(0.0f), peerBody(0.0f);
 			float peerYaw = 0.0f;
-			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw);
-			hallWalkPeerSync(peerOn, peerPos, peerYaw, dt);		// 队友在线就画出来并跟着他的广播位置走
+			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw) && lanLobbyPeerBody(peerBody);
+			hallWalkPeerSync(peerOn, peerPos, peerYaw, peerBody, dt);	// 队友在线就画出来并跟着他的广播位置走
 		}
 		else {
 			// 不在球馆里（比赛 / 菜单）：队友角色藏起来（对局场地里用不上）
-			hallWalkPeerSync(false, hallWalkPos, 0.0f, dt);
+			hallWalkPeerSync(false, hallWalkPos, 0.0f, glm::vec3(0.0f), dt);
 		}
 
 		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----
 			// （matchUpdate 内部也会检查状态，这里显式跳过更清楚）
 
 		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
-		if (autoGame && gameState == GS_PLAYING) {
+		if (autoGame && gameState == GS_PLAYING && !pauseActive()) {
 			// 自检：手上有道具就立刻放掉，用来验证「效果管 2 个得分回合」
 			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
@@ -1691,12 +1787,12 @@ int main(int argc, char** argv)
 		if (netInMatch()) {
 			netStep(dt);			// 联机：主机推进物理并发快照 / 客机发按键收快照
 		}
-		else if (posePreview < 0 && !walkPreview) {
-			matchUpdate(dt);
+		else if (posePreview < 0 && !walkPreview && !pauseActive()) {
+			matchUpdate(dt);		// 单机暂停时整局冻结：球、AI、倒计时、挥拍全都不推进
 		}
 
-		// 新手教程：只判断「这一步做到了没有」，不参与玩法
-		tutorialUpdate(dt);
+		// 新手教程：只判断「这一步做到了没有」，不参与玩法（暂停时同样冻结）
+		if (!pauseActive()) tutorialUpdate(dt);
 
 		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
 		if (debugRally >= 0) match.rally = debugRally;

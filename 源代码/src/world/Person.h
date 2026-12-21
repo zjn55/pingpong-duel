@@ -19,6 +19,15 @@
 #include <glm/glm.hpp>
 #include "../core/SceneGraph.h"				// core 目录已在 CMake 的 include 路径里
 #include <string>
+#include <vector>
+
+// 木偶人身上会跟着「身体颜色」变色的部件：
+//   node  —— 部件网格节点（椭球 / 头）
+//   shade —— 相对身体主色的明暗系数（1 = 主体色，<1 = 关节、手脚等压暗）
+struct PersonBodyPart {
+	SceneNode* node;
+	float      shade;
+};
 
 // 一个可动的骨架：所有关节指针 + 步态状态
 struct PersonRig {
@@ -47,6 +56,7 @@ struct PersonRig {
 	float bodyDrop;			// 重心下沉（正 = 往下沉，单位米）
 	float idlePhase;		// 站定时的呼吸计时（秒）
 	float lShX, lShZ, lElX;	// 左臂当前角度（肩抬头 / 肩侧摆 / 肘弯）
+	std::vector<PersonBodyPart> bodyParts;	// 会被 setBodyColor 改色的身体部件
 
 	PersonRig() : root(NULL), thighL(NULL), shinL(NULL), footL(NULL),
 		thighR(NULL), shinR(NULL), footR(NULL),
@@ -112,6 +122,22 @@ glm::vec3 paddleWorldPos(PersonRig& rig);
 // 说明：贴图只在第一次用到时加载，之后走缓存，菜单里反复点左右不会漏纹理。
 // ---------------------------------------------------------------------------
 void setFaceAvatar(PersonRig& rig, int idx);
+
+// ---------------------------------------------------------------------------
+// AI 难度头像：把第 level 档难度的文字头像贴到小人脸上（assets/avatars/ai0..4.png）
+//   rig   —— PersonRig&，要换脸的小人（单机里是 AI 小人）
+//   level —— int，AI 难度 0..4（入门 / 简单 / 普通 / 困难 / 大师，越界自动钳到范围内）
+// 说明：贴图第一次用到时加载并缓存，之后换难度只是换指针。
+// ---------------------------------------------------------------------------
+void setFaceAiLevel(PersonRig& rig, int level);
+
+// ---------------------------------------------------------------------------
+// 换身体颜色：木偶人全身（头、躯干、四肢）按 bodyColor 重新上色，关节和手脚按固定明暗压暗
+//   rig       —— PersonRig&，要换色的小人（buildPerson 时会登记好可换色部件）
+//   bodyColor —— const glm::vec3&，身体主色（RGB 0~1），默认原木色
+// 说明：只改部件网格的 baseColor，不碰骨架节点位置 / 关节角，判定和动画完全不受影响。
+// ---------------------------------------------------------------------------
+void setBodyColor(PersonRig& rig, const glm::vec3& bodyColor);
 
 // ---------------------------------------------------------------------------
 // 坐姿：局间休息时把小人摆到椅子上坐着

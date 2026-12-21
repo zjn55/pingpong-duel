@@ -265,3 +265,77 @@ $gs.Dispose()
 $sheet.Save("$outDir\_预览.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $sheet.Dispose()
 Write-Output "预览图：assets\avatars\_预览.png"
+
+# ---------------------------------------------------------------------------
+# AI 难度头像：ai0..ai4.png（圆牌 + 对应难度的文字：入门 / 简单 / 普通 / 困难 / 大师）
+# 单机对局里贴到 AI 木偶人脸上，替换原来的表情包；和玩家可选的表情头像是同一套圆片规格
+# （256x256 透明底、脸心 256、半径 250），球面贴片采样时边缘不会出现黑边。
+# ---------------------------------------------------------------------------
+$aiLevels = @(
+    @{ file = "ai0.png"; text = "入门"; c0 = @(150, 232, 166); c1 = @(46, 152, 84);  ring = @(28, 112, 60) },
+    @{ file = "ai1.png"; text = "简单"; c0 = @(148, 226, 238); c1 = @(38, 142, 176); ring = @(24, 102, 132) },
+    @{ file = "ai2.png"; text = "普通"; c0 = @(150, 190, 255); c1 = @(46, 98, 214);  ring = @(30, 68, 160) },
+    @{ file = "ai3.png"; text = "困难"; c0 = @(255, 204, 132); c1 = @(226, 118, 28);  ring = @(164, 78, 14) },
+    @{ file = "ai4.png"; text = "大师"; c0 = @(224, 168, 255); c1 = @(138, 54, 196); ring = @(92, 32, 138) }
+)
+
+foreach ($lv in $aiLevels) {
+    $big = New-Object System.Drawing.Bitmap($S, $S, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($big)
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
+
+    # 圆牌底：径向渐变（左上偏亮）+ 左上高光 + 描边
+    $path = New-FacePath
+    $brush = New-Object System.Drawing.Drawing2D.PathGradientBrush($path)
+    $brush.CenterPoint = New-Object System.Drawing.PointF(196, 184)
+    $brush.CenterColor = [System.Drawing.Color]::FromArgb(255, $lv.c0[0], $lv.c0[1], $lv.c0[2])
+    $brush.SurroundColors = @([System.Drawing.Color]::FromArgb(255, $lv.c1[0], $lv.c1[1], $lv.c1[2]))
+    $g.FillPath($brush, $path)
+    $brush.Dispose()
+
+    $hb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(46, 255, 255, 255))
+    $g.FillEllipse($hb, 116, 84, 156, 96)
+    $hb.Dispose()
+
+    $ringPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, $lv.ring[0], $lv.ring[1], $lv.ring[2]), 10)
+    $g.DrawEllipse($ringPen, $C - $R + 5, $C - $R + 5, 2 * $R - 10, 2 * $R - 10)
+    $ringPen.Dispose()
+
+    # 难度文字：深色描边 + 白色粗体，居中铺满圆牌中间（贴到球面脸上也清楚）
+    $font = New-Object System.Drawing.Font("Microsoft YaHei", 172, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $rect = New-Object System.Drawing.RectangleF(26, 20, 460, 460)
+    $outline = [System.Drawing.Color]::FromArgb(210, 22, 26, 36)
+    foreach ($off in @(@(-7,0), @(7,0), @(0,-7), @(0,7), @(-5,-5), @(5,5), @(-5,5), @(5,-5))) {
+        $ob = New-Object System.Drawing.SolidBrush($outline)
+        $r2 = New-Object System.Drawing.RectangleF((26 + $off[0]), (20 + $off[1]), 460, 460)
+        $g.DrawString($lv.text, $font, $ob, $r2, $sf)
+        $ob.Dispose()
+        $r2 = $null
+    }
+    $wb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $g.DrawString($lv.text, $font, $wb, $rect, $sf)
+    $wb.Dispose()
+    $font.Dispose()
+    $sf.Dispose()
+    $path.Dispose()
+    $g.Dispose()
+
+    $small = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g2 = [System.Drawing.Graphics]::FromImage($small)
+    $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g2.DrawImage($big, 0, 0, 256, 256)
+    $g2.Dispose()
+    # 球面贴片（Meshes::newFaceCap）的 UV 从正面看是左右镜像的：
+    # 表情包左右对称看不出来，文字会变成反字，所以这里先把图水平翻转再存
+    $small.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
+    $small.Save("$outDir\$($lv.file)", [System.Drawing.Imaging.ImageFormat]::Png)
+    $small.Dispose()
+    $big.Dispose()
+    Write-Output ("{0} -> {1}" -f $lv.file, $lv.text)
+}

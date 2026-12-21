@@ -10,6 +10,7 @@
 #include "Appearance.h"
 #include "Ball.h"
 #include "Match.h"
+#include "HallWalk.h"
 #include "../core/Globals.h"
 #include "../world/Person.h"
 #include "../net/NetGame.h"
@@ -20,6 +21,16 @@ Look lookLocal;
 Look lookRemote;
 
 const int LOOK_SWATCH_COUNT = 6;
+
+// 身体颜色：原木 / 红 / 蓝 / 绿 / 黄 / 紫
+const glm::vec3 BODY_SWATCH[6] = {
+	glm::vec3(0.84f, 0.66f, 0.43f),
+	glm::vec3(0.86f, 0.24f, 0.22f),
+	glm::vec3(0.20f, 0.46f, 0.86f),
+	glm::vec3(0.24f, 0.66f, 0.36f),
+	glm::vec3(0.92f, 0.76f, 0.22f),
+	glm::vec3(0.58f, 0.36f, 0.82f)
+};
 
 // 球色：白 / 橙 / 青 / 粉 / 绿 / 紫
 const glm::vec3 BALL_SWATCH[6] = {
@@ -55,11 +66,13 @@ const char* avatarPath(int idx)
 void lookInit()
 {
 	lookLocal.avatar = 0;
+	lookLocal.body = BODY_SWATCH[0];
 	lookLocal.ball = BALL_SWATCH[0];
 	lookLocal.trail = TRAIL_SWATCH[0];
 
 	// 对面的默认外观：笑得更夸张的那个，颜色跟本机错开，联机时一眼能分出来
 	lookRemote.avatar = 1;
+	lookRemote.body = BODY_SWATCH[0];
 	lookRemote.ball = BALL_SWATCH[1];
 	lookRemote.trail = TRAIL_SWATCH[1];
 }
@@ -100,7 +113,25 @@ void lookApplyFaces()
 	PersonRig& oth = (ls == 0) ? aiRig : playerRig;
 
 	setFaceAvatar(own, lookLocal.avatar);
-	setFaceAvatar(oth, lookRemote.avatar);
+	if (matchIsNetMode()) {
+		setFaceAvatar(oth, lookRemote.avatar);		// 联机：对面真人上传的头像
+	}
+	else {
+		setFaceAiLevel(oth, aiLevel);				// 单机：AI 难度对应的文字头像
+	}
+}
+
+void lookApplyBodies()
+{
+	int ls = lookLocalSide();
+	PersonRig& own = (ls == 0) ? playerRig : aiRig;
+	PersonRig& oth = (ls == 0) ? aiRig : playerRig;
+
+	setBodyColor(own, lookLocal.body);
+	// 单机对面是 AI：固定原木色；联机对面是真人：用对面的身体颜色
+	setBodyColor(oth, matchIsNetMode() ? lookRemote.body : BODY_SWATCH[0]);
+
+	hallWalkApplyLook();		// 球馆里操控的角色也跟着换色（没进过馆时什么都不做）
 }
 
 // ---------------------------------------------------------------------------
