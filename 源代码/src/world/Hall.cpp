@@ -293,7 +293,9 @@ void buildHall(SceneNode* parent)
 			// 点光源：暖白，12 盏一起把球馆照亮
 			PointLight pl;
 			pl.pos = lp + glm::vec3(0.0f, -0.1f, 0.0f);
-			pl.color = glm::vec3(0.55f, 0.50f, 0.42f);
+			// 现在片元着色器只算离相机最近的 2 盏灯（为了帧率），单盏的亮度要往上补，
+			// 否则画面只剩 2 盏灯的光、整体偏暗：这里从 0.55 提到 0.95（暖白略偏亮）
+			pl.color = glm::vec3(0.95f, 0.87f, 0.74f);
 			gPointLights.push_back(pl);
 			lampIdx++;
 		}
@@ -358,10 +360,10 @@ void buildHall(SceneNode* parent)
 	// 主光源放在馆顶正中偏前，主要任务是「产生阴影 + 给一点基础亮度」，
 	// 真正把馆内照亮的是上面 12 盏吊灯点光源
 	lightPos = glm::vec3(2.0f, 8.5f, 2.5f);
-	lightColor = glm::vec3(0.42f, 0.40f, 0.38f);
-	ambientColor = glm::vec3(0.30f, 0.28f, 0.34f);
-	gFogColor = glm::vec3(0.10f, 0.09f, 0.14f);
-	gFogDensity = 0.012f;
+	lightColor = glm::vec3(0.56f, 0.53f, 0.49f);
+	ambientColor = glm::vec3(0.44f, 0.41f, 0.47f);
+	gFogColor = glm::vec3(0.12f, 0.11f, 0.16f);
+	gFogDensity = 0.010f;
 }
 
 // ---------------------------------------------------------------------------
