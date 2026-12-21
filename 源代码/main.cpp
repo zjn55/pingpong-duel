@@ -485,7 +485,7 @@ void display()
 		menuDraw();
 	}
 
-	// ---- 单机对局暂停：左上角「暂停」按钮 / 暂停浮层（盖在所有画面最上面）----
+	// ---- 单机对局暂停：右上角「暂停」按钮 / 暂停浮层（盖在所有画面最上面）----
 	if (gameState == GS_PLAYING && !netInMatch() && !tutorialActive()) {
 		double pmx = 0.0, pmy = 0.0;
 		getMouseFramebuffer(pmx, pmy);
@@ -510,10 +510,10 @@ void printHelp()
 	std::cout << "【自由浏览】鼠标左/右键拖动 → 旋转视角；滚轮 → 缩放" << std::endl;
 	std::cout << "            u/U 左右环绕，i/I 抬高降低，o/O 拉近拉远" << std::endl;
 	std::cout << "            空格 复位视角，F12 保存截图，Esc 退出（比赛中 Esc 只回主菜单）" << std::endl;
-	std::cout << "【比赛】    Tab 返回球馆；单机对局点左上角「暂停」可继续 / 结束对局回球馆 / 返回菜单" << std::endl;
+	std::cout << "【比赛】    Tab 返回球馆；单机对局点右上角「暂停」可继续 / 结束对局回球馆 / 返回菜单" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
 	std::cout << "            J / K / L = 击球：打向左侧 / 中间 / 右侧（轮到自己发球时也是这三个键发球）" << std::endl;
-	std::cout << "            单机对局中左上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
+	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏" << std::endl;
 	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
@@ -962,7 +962,7 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 	}
 
 	// ---- 单机 / 联机对局（GS_PLAYING / GS_OVER）----
-	// 单机对局：鼠标只用来点左上角「暂停」按钮和暂停浮层上的三个按钮，不参与击球；
+	// 单机对局：鼠标只用来点右上角「暂停」按钮和暂停浮层上的三个按钮，不参与击球；
 	// 联机对局：没有暂停，只有观战（多人房里坐在椅子上）还能按住拖动绕球桌看。
 	if (gameState == GS_PLAYING || gameState == GS_OVER) {
 		double rx = 0.0, ry = 0.0;
@@ -1574,7 +1574,7 @@ int main(int argc, char** argv)
 			}
 		}
 
-		// ---- 比赛里藏起系统箭头（只留自绘准星）；单机对局要露出箭头去点左上角「暂停」按钮 ----
+		// ---- 比赛里藏起系统箭头（只留自绘准星）；单机对局要露出箭头去点右上角「暂停」按钮 ----
 		{
 			bool hide = (gameState == GS_PLAYING)
 				&& netInMatch() && netAmPlaying()

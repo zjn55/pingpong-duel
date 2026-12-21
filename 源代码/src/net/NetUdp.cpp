@@ -130,6 +130,7 @@ void NetUdp::update()
 	if (status == 0 || status == 3) return;
 
 	recvAll();
+	pruneBuffers();
 
 	if (status == 1 && !isHost) {
 		// 客机：每 0.25 秒喊一次 HELLO，直到对面回 WELCOME
@@ -418,6 +419,36 @@ void NetUdp::close()
 	inBuf.clear();
 	rematchCount = 0;
 	status = 0;
+}
+
+// ---------------------------------------------------------------------------
+// 重开一局前把「上一局留下的东西」一次清干净
+// 清的不只是 tick 表：上一局最后一张快照、还没处理的「再来一局」商量消息、
+// 开局通知，以及已经躺在 socket 接收队列里、还没被 recvAll 取走的旧包（旧输入 /
+// 旧快照 / 连发三份的旧 REMATCH）都要扔掉 —— 不清的话新一局第一帧就会拿旧数据。
+// ---------------------------------------------------------------------------
+void NetUdp::resetStream()
+{
+	outBuf.clear();
+	inBuf.clear();
+	hashTick = 0;
+	hashValue = 0;
+	beginFlag = false;
+	snapNew = false;
+	memset(&snapBuf, 0, sizeof(snapBuf));
+	rematchCount = 0;
+	memset(rematchRx, 0, sizeof(rematchRx));
+
+	// socket 是非阻塞的：把内核接收队列里已经排着的旧包全部读走丢掉
+	if (sock != INVALID_SOCKET) {
+		char junk[1024];
+		for (int guard = 0; guard < 512; guard++) {
+			sockaddr_in from;
+			int fromLen = (int)sizeof(from);
+			int n = recvfrom(sock, junk, (int)sizeof(junk), 0, (sockaddr*)&from, &fromLen);
+			if (n <= 0) break;
+		}
+	}
 }
 
 void NetUdp::pruneBuffers()

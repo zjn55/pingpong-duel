@@ -38,7 +38,7 @@ public:
 	int peerTable() const { return m_peerTable; }
 
 	// 重开一局前清空收发缓冲（旧 tick 不清会被下一局当成有效输入）
-	void resetStream() override { outBuf.clear(); inBuf.clear(); }
+	void resetStream() override;
 
 	// 作为客机加入：向 ip:NET_PORT 喊 HELLO
 	// 参数：ip —— const char*，对方 IP（点分十进制，例如 "192.168.1.5"）

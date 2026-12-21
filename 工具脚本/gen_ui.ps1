@@ -1,4 +1,4 @@
-﻿Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing
 
 $outDir = "D:\Projects\AI\乒乓对决\源代码\assets\ui"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -175,7 +175,7 @@ New-UiText "WASD 移动 ・ J / K / L 击球：打向左侧 / 中间 / 右侧" "
 New-UiText "击球方式自动选：球低挑高球 ・ 球高扣杀 ・ 不高不低正常打" "m_hkF.png" 24
 New-UiText "J / K / L 也用来发球 ・ 猜球：J 猜正 L 猜反 ・ 空格 释放道具" "m_hkG.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab / Esc 返回球馆" "m_hkH.png" 24
-New-UiText "Enter 开局 ・ 空格 道具 / 选台 ・ 左上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24
+New-UiText "Enter 开局 ・ 空格 道具 / 选台 ・ 右上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24
 New-UiText "↑" "m_k_up.png" 28
 New-UiText "↓" "m_k_down.png" 28
 New-UiText "←" "m_k_left.png" 28
@@ -325,7 +325,7 @@ New-UiText "正在连接对手，准备开局…" "m_lan_conn.png" 28 4 -Alpha
 New-UiText "WASD 走动 · 拖动转视角 · 走近球台按空格（邀请 / 接受 / 和 AI 练球）· Esc 离开大厅" "m_lan_hint.png" 20 4 -Alpha
 New-UiText "和 AI 练球中 · 按 Esc 回到联机大厅" "m_lan_ai_hint.png" 24 4 -Alpha
 
-# ---- 单机对局暂停（左上角「暂停」按钮 + 暂停浮层）----
+# ---- 单机对局暂停（右上角「暂停」按钮 + 暂停浮层）----
 New-UiText "暂停" "m_pause_btn.png" 24
 New-UiText "已暂停" "m_pause_title.png" 44
 New-UiText "继续游戏" "m_pause_continue.png" 26

@@ -1,4 +1,4 @@
-﻿// ===========================================================================
+// ===========================================================================
 // ui/Menu.cpp —— 主菜单（单机 / 联机 / 设置）
 //
 // 画法：全部用 ui/Hud.cpp 提供的 2D 原语
@@ -96,7 +96,7 @@ static bool helpOpen = false;
 
 // ---- 单机对局暂停浮层 ----
 static bool pauseOn = false;			// true = 对局已暂停（暂停浮层显示中）
-static Rect pauseFrameBtn;				// 对局中左上角「暂停」按钮
+static Rect pauseFrameBtn;				// 对局中右上角「暂停」按钮
 static Rect pauseBtn[3];				// 暂停浮层：继续游戏 / 结束对局 / 返回菜单
 static Rect pausePanel;					// 暂停浮层面板
 static void pauseLayout();				// 算按钮矩形（画和点共用同一份）
@@ -813,8 +813,8 @@ static void pauseLayout()
 	float H = MENU_VH;
 	float cx = W * 0.5f;
 
-	// 对局中左上角「暂停」按钮
-	pauseFrameBtn.x = 18.0f;
+	// 对局中右上角「暂停」按钮
+	pauseFrameBtn.x = W - 18.0f - 96.0f;
 	pauseFrameBtn.y = 16.0f;
 	pauseFrameBtn.w = 96.0f;
 	pauseFrameBtn.h = 40.0f;
