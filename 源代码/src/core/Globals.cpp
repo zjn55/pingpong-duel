@@ -44,15 +44,14 @@ bool keyDown[512] = { false };
 
 // ---- 玩家视角：略向下看一点，站在后脑勺后面
 // （第 40 轮：按用户要求整体上抬 5°，35.6 → 30.6，看球更平、天花板少一点）
-// 现在比赛中鼠标专门用来瞄准击球，这两个值固定不再被鼠标改（Shift+方向键调试仍可改）
+// 现在比赛中鼠标专门用来点鼠标键击球，这两个值固定不再被鼠标改（Shift+方向键调试仍可改）
 float playYaw = -0.6f;
 float playPitch = 30.6f;
 
-// ---- 比赛中鼠标瞄准 ----
-float mouseFBX = 500.0f;		// 初始放在屏幕中心，等于默认瞄准中路
+// ---- 比赛中的鼠标准星 / 落点选择 ----
+float mouseFBX = 500.0f;		// 初始放在屏幕中心
 float mouseFBY = 320.0f;
-int aimZone = 1;
-bool aimOnTable = false;
+int shotZone = 1;				// 默认落点：中路（R 左 / F 中 / V 右 切换）
 
 // ---- 观战（坐在椅子上）的环绕轨道相机 ----
 // specYaw 绕 Y 转、specPitch 抬降、specDist 离球桌中心的距离；鼠标拖动改前两个

@@ -4,7 +4,7 @@
 // 片元着色器（球馆升级版）
 //
 // 在原来「Phong 点光源 + 纹理」的基础上加了四样东西：
-//   1) 阴影贴图（PCF 5×5 软阴影）：主光源的漫反射 / 高光按阴影因子衰减
+//   1) 阴影贴图（PCF 3×3 软阴影）：主光源的漫反射 / 高光按阴影因子衰减
 //   2) 多光源：球馆吊顶上一排排的灯，最多 16 盏点光源一起照亮场景
 //   3) 地面平面反射：reflective == 1 的物体（紫色地胶）采样镜像场景，做出亮面地板的倒影
 //   4) 距离雾：让远处一点点发灰，空间更有纵深
@@ -56,10 +56,12 @@ uniform float fogDensity;		// 雾的浓度（0 = 不要雾）
 out vec4 fColor;
 
 // ---------------------------------------------------------------------------
-// 阴影贴图采样：5×5 PCF（Percentage Closer Filtering）
+// 阴影贴图采样：3×3 PCF（Percentage Closer Filtering）
 //   lp  —— 片元在光源裁剪空间的坐标（vshader 里算好传过来）
 //   ndl —— N·L，用来按入射角做斜率偏移，避免自阴影条纹
 // 返回 0~1 的受光比例：1 = 完全被照亮，0 = 在阴影里
+// 说明：以前是 5×5（每像素 25 次采样），这片元在 1080p 全屏上是最大开销之一；
+//       改成 3×3 并把采样间距放宽到 1.6 个纹素，软边范围和原来差不多，采样数降到 9 次。
 // ---------------------------------------------------------------------------
 float calcShadow(vec4 lp, float ndl)
 {
@@ -71,14 +73,15 @@ float calcShadow(vec4 lp, float ndl)
 		return 1.0;							// 不在阴影贴图范围内：当作没阴影
 
 	float bias = max(0.0015 * (1.0 - ndl), 0.0004);
+	float step = shadowTexel * 1.6;
 	float sum = 0.0;
-	for (int x = -2; x <= 2; x++) {
-		for (int y = -2; y <= 2; y++) {
-			float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * shadowTexel).r;
+	for (int x = -1; x <= 1; x++) {
+		for (int y = -1; y <= 1; y++) {
+			float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * step).r;
 			sum += (proj.z - bias > d) ? 0.0 : 1.0;
 		}
 	}
-	return sum / 25.0;
+	return sum / 9.0;
 }
 
 void main()
@@ -150,11 +153,9 @@ void main()
 		// 一点水波似的扰动，让倒影不像是贴上去的镜面，更像打了蜡的 PVC 地胶
 		vec2 wob = vec2(sin(worldPos.x * 2.1 + worldPos.z * 1.7),
 			cos(worldPos.z * 2.7 - worldPos.x * 1.3)) * 0.0016;
-		vec3 refl = texture(reflectionTex, uv + wob).rgb * 0.4;
-		refl += texture(reflectionTex, uv + wob + vec2(0.0016, 0.0)).rgb * 0.15;
-		refl += texture(reflectionTex, uv + wob - vec2(0.0016, 0.0)).rgb * 0.15;
-		refl += texture(reflectionTex, uv + wob + vec2(0.0, 0.0016)).rgb * 0.15;
-		refl += texture(reflectionTex, uv + wob - vec2(0.0, 0.0016)).rgb * 0.15;
+		vec3 refl = texture(reflectionTex, uv + wob).rgb * 0.5;
+		refl += texture(reflectionTex, uv + wob + vec2(0.0014, 0.0008)).rgb * 0.25;
+		refl += texture(reflectionTex, uv + wob - vec2(0.0014, 0.0008)).rgb * 0.25;
 
 		float fres = 0.22 + 0.52 * pow(1.0 - clamp(ndv, 0.0, 1.0), 3.0);
 		color = mix(color, refl, clamp(fres, 0.0, 0.80));

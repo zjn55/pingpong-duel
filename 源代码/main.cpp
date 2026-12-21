@@ -10,6 +10,7 @@
 // ===========================================================================
 #ifdef _WIN32
 #include <windows.h>
+#include <timeapi.h>			// timeBeginPeriod：让帧率限制器的 Sleep 精确到 1ms
 #endif
 #include "Angel.h"
 #include <glm/glm.hpp>
@@ -172,7 +173,7 @@ static void clampCameraInRoom(glm::vec3& eye)
 //                    false = 正在画倒影本身，2 号单元改绑阴影贴图占位，避免「自己采自己」
 //   shadowEnabled —— bool，本趟要不要采样阴影贴图：主画面 true；倒影通道传 false
 //                    （倒影本来就带水波扰动、叠在亮面地胶上只占 40% 左右，影子在里面根本看不出来，
-//                      但 5×5 PCF 的 25 次采样是片元着色器里最贵的一块，倒影通道直接跳过省很多）
+//                      但 3×3 PCF 的 9 次采样是片元着色器里最贵的一块，倒影通道直接跳过省很多）
 // ---------------------------------------------------------------------------
 static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 	const glm::vec3& eyePos, bool useReflTex, bool shadowEnabled = true)
@@ -189,7 +190,7 @@ static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 	glUniform1f(uni.lightLinear, 0.035f);
 	glUniform1f(uni.lightQuadratic, 0.012f);
 
-	// 阴影贴图（shadowOn=0 时片元着色器直接跳过 5×5 PCF）
+	// 阴影贴图（shadowOn=0 时片元着色器直接跳过 3×3 PCF）
 	glUniformMatrix4fv(uni.lightSpaceMatrix, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
 	glUniform1i(uni.shadowOn, shadowEnabled ? 1 : 0);
 	glUniform1f(uni.shadowTexel, 1.0f / (float)SHADOW_SIZE);
@@ -208,14 +209,40 @@ static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 			ptColorLoc[i] = glGetUniformLocation(program, nm);
 		}
 	}
+	// 多光源（吊灯）：只传离相机最近的 4 盏。
+	// 片元着色器里点光源循环是每像素最大开销（实测 1080p 每多一盏约 +1.4 ms）：
+	// 12 盏全算 1080p 只有 ~37 帧，只算最近的 4 盏能上 60 帧。
+	// 离得远的灯有 1/d² 衰减 + 14 米窗口收尾，贡献本来就弱，对比截图几乎看不出差别。
 	int n = (int)gPointLights.size();
 	if (n > 16) n = 16;
-	glUniform1i(uni.ptCount, n);
-	for (int i = 0; i < n; i++) {
-		// 球馆开局时会整座平移，灯具的世界坐标要跟着加 hallOrigin()
-		glm::vec3 lp = gPointLights[i].pos + hallOrigin();
-		glUniform3fv(ptPosLoc[i], 1, &lp[0]);
-		glUniform3fv(ptColorLoc[i], 1, &gPointLights[i].color[0]);
+	{
+		const int MAX_ACTIVE = 4;
+		struct PickLight { float d2; glm::vec3 pos; glm::vec3 col; };
+		PickLight best[MAX_ACTIVE];
+		int cnt = 0;
+		for (int i = 0; i < n; i++) {
+			glm::vec3 lp = gPointLights[i].pos + hallOrigin();	// 灯具世界坐标（球馆会整体平移）
+			glm::vec3 dv = lp - eyePos;
+			PickLight cur;
+			cur.d2 = glm::dot(dv, dv);
+			cur.pos = lp;
+			cur.col = gPointLights[i].color;
+			if (cnt < MAX_ACTIVE) {
+				int j = cnt++;
+				while (j > 0 && best[j - 1].d2 > cur.d2) { best[j] = best[j - 1]; j--; }
+				best[j] = cur;
+			}
+			else if (cur.d2 < best[MAX_ACTIVE - 1].d2) {
+				int j = MAX_ACTIVE - 1;
+				while (j > 0 && best[j - 1].d2 > cur.d2) { best[j] = best[j - 1]; j--; }
+				best[j] = cur;
+			}
+		}
+		glUniform1i(uni.ptCount, cnt);
+		for (int i = 0; i < cnt; i++) {
+			glUniform3fv(ptPosLoc[i], 1, &best[i].pos[0]);
+			glUniform3fv(ptColorLoc[i], 1, &best[i].col[0]);
+		}
 	}
 
 	// 距离雾
@@ -254,15 +281,11 @@ static void drawHallHud()
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标瞄准 → 对面半场的落点区（定义在下面鼠标回调那一节，display() 里每帧先调它）
-// ---------------------------------------------------------------------------
-static void updateMouseAim();
-
-// ---------------------------------------------------------------------------
 // 比赛准星（鼠标就是球拍）：画在鼠标位置上的十字 + 四角方框
-// 参数：无（读全局 mouseFBX / mouseFBY / aimZone / aimOnTable）
-// 说明：准星压在对面台面上时亮起，3 个落点区各用一种颜色（左青 / 中金 / 右橙），
-//       旁边再标一个「左 / 中 / 右」；离开台面变暗灰，但点下去仍按左右远近估算落点区。
+// 参数：无（读全局 mouseFBX / mouseFBY / shotZone）
+// 说明：鼠标只管「什么时候挥拍、怎么挥」（左键正常 / 右键扣杀 / 中键高球），
+//       不再负责选落点。落点由 R / F / V 选定（存在 shotZone 里），准星颜色和
+//       旁边的「左 / 中 / 右」就是当前落点的反馈：左青 / 中金 / 右橙。
 // ---------------------------------------------------------------------------
 static void drawAimReticle()
 {
@@ -275,13 +298,9 @@ static void drawAimReticle()
 	float x = mouseFBX;
 	float y = mouseFBY;
 
-	float r = 0.90f, g = 0.92f, b = 0.96f, a = 0.55f;
-	if (aimOnTable) {
-		if (aimZone == 0)      { r = 0.35f; g = 0.88f; b = 1.00f; }	// 左：青
-		else if (aimZone == 2) { r = 1.00f; g = 0.62f; b = 0.30f; }	// 右：橙
-		else                   { r = 1.00f; g = 0.94f; b = 0.62f; }	// 中：金
-		a = 1.0f;
-	}
+	float r = 1.00f, g = 0.94f, b = 0.62f, a = 1.0f;		// 中：金
+	if (shotZone == 0)      { r = 0.35f; g = 0.88f; b = 1.00f; }	// 左：青
+	else if (shotZone == 2) { r = 1.00f; g = 0.62f; b = 0.30f; }	// 右：橙
 
 	float gap = 6.0f * hs;
 	float arm = 10.0f * hs;
@@ -309,9 +328,9 @@ static void drawAimReticle()
 	hudDrawRect(x + hb - bl, y + hb - th, bl, th, r, g, b, a);
 	hudDrawRect(x + hb - th, y + hb - bl, th, bl, r, g, b, a);
 
-	// 落点区文字：准星右下方标「左 / 中 / 右」
-	if (aimOnTable) {
-		const char* lab = (aimZone == 0) ? "m_aim_l" : ((aimZone == 2) ? "m_aim_r" : "m_aim_m");
+	// 落点文字：准星右下方标「左 / 中 / 右」（按 R / F / V 切换落点时跟着变）
+	{
+		const char* lab = (shotZone == 0) ? "m_aim_l" : ((shotZone == 2) ? "m_aim_r" : "m_aim_m");
 		drawHudImageColored(lab, x + 18.0f * hs, y + 8.0f * hs, 22.0f * hs, r, g, b);
 	}
 
@@ -346,9 +365,6 @@ void display()
 	camera->viewMatrix = glm::lookAt(eye3, at3, glm::vec3(0.0f, 1.0f, 0.0f));
 	camera->projMatrix = glm::perspective(glm::radians(camera->fov), camera->aspect,
 		camera->near, camera->far);
-
-	// 相机矩阵一更新就重算鼠标准星（鼠标点击在事件循环里读 aimZone）
-	updateMouseAim();
 
 	glm::mat4 identity(1.0f);
 
@@ -507,7 +523,7 @@ void printHelp()
 	std::cout << "            空格 复位视角，F12 保存截图，q/ESC 退出" << std::endl;
 	std::cout << "【比赛】    Tab 回主菜单（比赛中随时可回）" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
-	std::cout << "            鼠标移动 = 瞄准：准星压在对面台面左 / 中 / 右哪一块，这一拍就回哪儿" << std::endl;
+	std::cout << "            R / F / V = 选落点：左 / 中 / 右（选中后一直保持，屏幕准星跟着变色）" << std::endl;
 	std::cout << "            鼠标左键 = 正常击球（轮到自己发球时也是左键发球）" << std::endl;
 	std::cout << "            鼠标右键 = 扣杀    鼠标中键 / 滚轮向上 = 放高球" << std::endl;
 	std::cout << "            猜球定发球：左键猜正面 / 右键猜反面（道具赛开局）" << std::endl;
@@ -669,8 +685,21 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		}
 	}
 
+	// ---- 落点选择：R / F / V = 左 / 中 / 右（比赛进行中有效，选中后一直保持）----
+	// 鼠标只管挥拍类型（左键正常 / 右键扣杀 / 中键高球），打哪一块由这里定。
+	// 观战时不响应；猜球 / 选道具浮层开着时也不改，免得误触。
+	if (gameState == GS_PLAYING
+		&& (key == GLFW_KEY_R || key == GLFW_KEY_F || key == GLFW_KEY_V)) {
+		if (netInMatch() && netLocalPlaySide() < 0) return;
+		if (match.coinPhase > 0 || match.pickPhase > 0) return;
+		shotZone = (key == GLFW_KEY_R) ? 0 : ((key == GLFW_KEY_V) ? 2 : 1);
+		std::cout << "[落点] " << (shotZone == 0 ? "左" : (shotZone == 2 ? "右" : "中"))
+			<< "（R/F/V 切换）" << std::endl;
+		return;
+	}
+
 	// 击球 / 发球全部交给鼠标（见 mouse_button_callback → mouseSwingNow），
-	// 键盘这边只留 WASD 走位与 Enter / Tab / F1 / F2 / F12 这些功能键
+	// 键盘这边只留 WASD 走位、R/F/V 选落点，以及 Enter / Tab / F1 / F2 / F12 这些功能键
 
 	// ---- 联机赛末：对面在问「要不要再来一局」，Y 同意 / N 拒绝 ----
 	// 这两个键只在被问的时候才吃掉，平时还是走相机/其它逻辑
@@ -743,7 +772,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标：比赛里 = 球拍（瞄落点 + 点击挥拍）；球馆 / 菜单 / 观战 = 拖动看视角
+// 鼠标：比赛里 = 球拍（点击挥拍，落点由 R / F / V 选）；球馆 / 菜单 / 观战 = 拖动看视角
 // ---------------------------------------------------------------------------
 // 鼠标像素坐标 → 帧缓冲像素坐标
 // 为什么要换：HUD 与菜单是按帧缓冲尺寸（WIDTH/HEIGHT）画的，
@@ -761,58 +790,11 @@ static void cursorToFramebuffer(GLFWwindow* window, double& x, double& y)
 }
 
 // ---------------------------------------------------------------------------
-// 鼠标瞄准 → 对面半场的落点区（写进全局 aimZone / aimOnTable）
-// 参数：无（读 mouseFBX / mouseFBY、当前相机矩阵、本地玩家在哪一侧）
-// 返回值：无；结果放在 aimZone（0 左 / 1 中 / 2 右）和 aimOnTable（准星是否压在对面台面上）
-// 做法：把鼠标像素经「投影 × 观察」的逆矩阵反投影回世界，得到从眼睛出发的一条射线；
-//       和台面平面 y = TABLE_HEIGHT 求交点——交点在对面半场的左 / 中 / 右哪一块，
-//       这一拍就回哪儿（分段与 Ball.cpp 的 shotTarget 对齐：左 -0.60~-0.28、
-//       中 -0.24~0.24、右 0.28~0.60，所以分界取 ±0.26 米）。
-//       远端玩家（联机 1 号位）面向 +Z，左右要镜像。
-// ---------------------------------------------------------------------------
-static void updateMouseAim()
-{
-	aimZone = 1;
-	aimOnTable = false;
-
-	if (!(gameState == GS_PLAYING || gameState == GS_OVER)) return;
-	int side = netInMatch() ? netLocalPlaySide() : 0;
-	if (side < 0) return;							// 观战：不瞄准
-
-	// 帧缓冲像素 → NDC（-1~1，y 向上）
-	float nx = mouseFBX / (float)WIDTH * 2.0f - 1.0f;
-	float ny = 1.0f - mouseFBY / (float)HEIGHT * 2.0f;
-
-	glm::mat4 inv = glm::inverse(camera->projMatrix * camera->viewMatrix);
-	glm::vec4 pf = inv * glm::vec4(nx, ny, 1.0f, 1.0f);
-	if (fabsf(pf.w) < 1e-6f) return;
-	glm::vec3 farP = glm::vec3(pf) / pf.w;
-	glm::vec3 o(camera->eye.x, camera->eye.y, camera->eye.z);
-	glm::vec3 d = farP - o;
-	if (fabsf(d.y) < 1e-6f) return;
-
-	float t = (TABLE_HEIGHT - o.y) / d.y;
-	if (t <= 0.0f) return;							// 鼠标指到地平线以上：够不着台面，按默认中路算
-	glm::vec3 hit = o + d * t;
-
-	// 对面半场范围：0 号位（近端）打 z < 0；1 号位（远端）打 z > 0
-	float fh = TABLE_LENGTH * 0.5f;
-	float wh = TABLE_WIDTH * 0.5f;
-	bool inZ = (side == 0) ? (hit.z >= -fh && hit.z <= 0.0f) : (hit.z >= 0.0f && hit.z <= fh);
-	bool inX = fabsf(hit.x) <= wh;
-	aimOnTable = inZ && inX;
-
-	float ax = (side == 1) ? -hit.x : hit.x;		// 换成本地玩家视角的横向：左负右正
-	if (ax < -0.26f) aimZone = 0;
-	else if (ax > 0.26f) aimZone = 2;
-	else aimZone = 1;
-}
-
-// ---------------------------------------------------------------------------
 // 鼠标击球 / 发球（左键正常、右键扣杀、中键或滚轮高球都走这里）
 // 参数：action —— int，0 高球 / 1 正常 / 2 扣杀
 // 返回值：无
-// 说明：落点区直接取当前准星 aimZone；轮到本地发球时这一下就是发球，否则是挥拍。
+// 说明：落点不再由鼠标位置决定——取全局 shotZone（R / F / V 选的左 / 中 / 右）。
+//       轮到本地发球时这一下就是发球，否则是挥拍。
 //       单机：永远是近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来键盘时代一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
 // ---------------------------------------------------------------------------
@@ -824,20 +806,21 @@ static void mouseSwingNow(int action)
 	if (match.pointPause > 0.0f || match.coinPhase > 0 || match.pickPhase > 0) return;
 
 	bool guest = netInMatch() && !netIsHost();
+	int zone = shotZone;
 
-	// 轮到自己发球：球在手里，这一下是发球（落点 = 准星指的那一块）
+	// 轮到自己发球：球在手里，这一下是发球（落点 = R / F / V 当前选的那一块）
 	if (match.serveSide == ls && ball.held && !ball.active) {
-		tutorialMouseServe(aimZone);				// 教程第 2 / 3 步：记下这一发瞄的是哪块
-		if (guest) netPushServe(aimZone);
-		sideServe(ls, aimZone);
+		tutorialMouseServe(zone);					// 教程第 2 / 3 步：记下这一发选的是哪块
+		if (guest) netPushServe(zone);
+		sideServe(ls, zone);
 		return;
 	}
 
 	// 教程第 4 步：球停着等击球；还没走到球跟前时这一下被教程吃掉，不空挥
 	if (tutorialMouseHit(action)) return;
 
-	if (guest) netPushSwing(action * 3 + aimZone + 1);	// 编号 1..9 = 动作*3 + 落点区 + 1
-	sideSwing(ls, action, aimZone);
+	if (guest) netPushSwing(action * 3 + zone + 1);	// 编号 1..9 = 动作*3 + 落点区 + 1
+	sideSwing(ls, action, zone);
 }
 
 void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
@@ -936,13 +919,12 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		else if (button == GLFW_MOUSE_BUTTON_MIDDLE) act = 0;	// 中键：高球
 		if (act < 0) return;
 
-		// 以点下去这一刻的鼠标位置为准重算准星（不依赖上一帧）
+		// 记下点下去这一刻的鼠标位置（准星就画在这儿，不依赖上一帧）
 		double rx = 0.0, ry = 0.0;
 		glfwGetCursorPos(window, &rx, &ry);
 		cursorToFramebuffer(window, rx, ry);
 		mouseFBX = (float)rx;
 		mouseFBY = (float)ry;
-		updateMouseAim();
 
 		mouseSwingNow(act);
 		return;
@@ -1025,7 +1007,6 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 			cursorToFramebuffer(window, rx, ry);
 			mouseFBX = (float)rx;
 			mouseFBY = (float)ry;
-			updateMouseAim();
 			mouseSwingNow(0);
 		}
 		return;
@@ -1048,6 +1029,9 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 // ---------------------------------------------------------------------------
 void cleanData()
 {
+#ifdef _WIN32
+	timeEndPeriod(1);					// 还原系统定时器精度（和启动时的 timeBeginPeriod(1) 配对）
+#endif
 	audioShutdown();					// 先停混音线程，再拆显卡资源
 
 	for (size_t i = 0; i < allNodes.size(); i++) {
@@ -1342,6 +1326,11 @@ int main(int argc, char** argv)
 	}
 	glfwMakeContextCurrent(window);
 	gWindow = window;
+#ifdef _WIN32
+	// 把系统定时器精度调到 1ms：设置里选了 60 / 120 / 144 帧上限时，帧率限制器靠 Sleep 掐时间，
+	// Windows 默认 15.6ms 一格的 Sleep 会把 144 帧（6.9ms/帧）睡成一格 15.6ms，帧间隔忽长忽短
+	timeBeginPeriod(1);
+#endif
 
 	// ---- 垂直同步（帧率节拍）----
 	// 原来没开垂直同步，实测 300~400 帧/秒还在往上冲：画面会被撕裂成几条，
@@ -1577,11 +1566,10 @@ int main(int argc, char** argv)
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) {
-					// 教程第 2 步要求三个落点各发一球：自检把准星依次摆到左 / 中 / 右，
+					// 教程第 2 步要求三个落点各发一球：自检把落点依次切到左 / 中 / 右（等同按 R / F / V），
 					// 再走和真人点击完全相同的 mouseSwingNow（教程才能记下这一球是哪个落点）
 					static int autoServeZone = 0;
-					aimZone = autoServeZone % 3;
-					aimOnTable = true;
+					shotZone = autoServeZone % 3;
 					mouseSwingNow(1);
 					autoServeZone++;
 					autoServeDelay = 0.6f;
@@ -1597,8 +1585,7 @@ int main(int argc, char** argv)
 				int act = tutActs[tutKeySeq % 3];
 				if (playerState.swing <= 0.0f && frameCount > 0 && (frameCount % 10) == 0
 					&& ballInReach(0, ball.pos, act, 1.0f)) {
-					aimZone = 1;
-					aimOnTable = true;
+					shotZone = 1;
 					mouseSwingNow(act);
 					tutKeySeq++;
 				}

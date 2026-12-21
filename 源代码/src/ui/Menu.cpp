@@ -518,9 +518,10 @@ static bool keyIsHot(const char* tex)
 	if (tex == NULL) return false;
 
 	// 一个一个比对，别用 strstr —— "m_k_l" 会误命中 "m_k_lb"
-	// 击球已经改成鼠标（准星 + 左右中键），键盘上只剩走位和功能键要亮
+	// 击球已经改成鼠标（左 / 右 / 中键），落点用 R / F / V 选，键盘上这些加上走位和功能键要亮
 	static const char* hot[] = {
 		"m_k_w", "m_k_a", "m_k_s", "m_k_d",						// 移动
+		"m_k_r", "m_k_f", "m_k_v",								// 选落点：左 / 中 / 右
 		"m_k_enter", "m_k_esc", "m_k_tab",						// 开局 / 退出 / 回菜单
 		"m_k_f1", "m_k_f2", "m_k_f12"							// 判定框 / 帧率 / 截图
 	};

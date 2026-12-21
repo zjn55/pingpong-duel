@@ -4,10 +4,10 @@
 // 走法（按用户定的流程，击球已改为鼠标）：
 //   进游戏先停在主菜单 → 弹一个小对话 →「开始教程」→ 强制进教程，按顺序走：
 //     1. 走位：W A S D 四个键都按过才通过
-//     2. 发球：鼠标瞄准左 / 中 / 右落点，各按一次左键发球才通过
-//     3. 移动后发球：先走一步再瞄准左键发球（这一段没有 AI 对手）
+//     2. 发球：按 R / F / V 选左 / 中 / 右落点，各按一次左键发球才通过
+//     3. 移动后发球：先走一步，再按 R / F / V 选落点、左键发球（这一段没有 AI 对手）
 //     4. 接球：球飞到你面前停住，用 左键（正常）/ 右键（扣杀）/ 中键（高球）各打回去一次
-//     5. 认识鼠标击球：准星定落点、三个键分别是哪种球（Enter 继续）
+//     5. 认识操作：R / F / V 选落点、三个鼠标键分别是哪种球（Enter 继续）
 //     6. 实战：和入门 AI 打一局，不管输赢都算毕业
 //
 // 设计取舍：
@@ -48,8 +48,8 @@
 enum TutStep
 {
 	TS_MOVE = 0,		// W A S D 四个键都按过
-	TS_SERVE,			// 鼠标瞄准左 / 中 / 右三个落点各发一球
-	TS_MOVE_SERVE,		// 先走一步再瞄准左键发球（这一段没有 AI）
+	TS_SERVE,			// 按 R / F / V 选左 / 中 / 右三个落点各发一球
+	TS_MOVE_SERVE,		// 先走一步，再按 R / F / V 选落点、左键发球（这一段没有 AI）
 	TS_HIT,				// 球停住，用 左键 / 右键 / 中键 各打回去一次
 	TS_HIT_KEYS,		// 认识鼠标击球（Enter 继续）
 	TS_MATCH,			// 和入门 AI 打一局
@@ -1008,7 +1008,8 @@ void tutorialDraw()
 			drawKeyRow(cx, progY, k, keyDone, 4, 26.0f * hs, 12.0f * hs);
 		}
 		else if (step == TS_SERVE) {
-			static const char* const k[3] = { "m_aim_l", "m_aim_m", "m_aim_r" };
+			// 三个落点对应 R（左）/ F（中）/ V（右），发过哪块哪块键帽亮起来
+			static const char* const k[3] = { "m_key_r", "m_key_f", "m_key_v" };
 			drawKeyRow(cx, progY, k, serveDone, 3, 26.0f * hs, 12.0f * hs);
 		}
 		else if (step == TS_HIT) {
