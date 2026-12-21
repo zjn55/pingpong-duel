@@ -39,7 +39,7 @@ extern glm::mat4 shadowMatrix;
 
 // ---- 游戏阶段 ----
 // GS_MENU：停在主菜单（单机 / 联机 / 设置），相机还是自由环绕
-enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER };
+enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER, GS_HALL };
 extern GameState gameState;
 
 // ---- 菜单里的可调项 ----
@@ -63,6 +63,9 @@ extern float playPitch;				// 俯仰角（度，正数向下看）
 extern float specYaw;
 extern float specPitch;
 extern float specDist;
+
+// ---- 比赛操作：WASD 走位，J / K / L 击球（打左 / 中 / 右，击球方式按球高自动选）----
+// 鼠标在比赛里不再参与击球，原 mouseFBX / mouseFBY / shotZone 已随准星一起移除。
 
 // ---- 比赛相机相对玩家脚底的位置偏移（米，世界坐标）----
 // 按住 Shift + 方向键 / W S 可以现场调试，Backspace 复位

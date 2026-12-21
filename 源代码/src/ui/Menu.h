@@ -24,7 +24,13 @@ enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOO
 extern MenuPage menuPage;
 
 void menuOpen();								// 开菜单（主页面）
-void menuStartMatch();							// 按当前强度开局
+void menuStartMatch();							// 按当前强度开局（从球馆选台来时先对齐球馆）
+
+// ---- 球馆选台流程 ----
+bool menuPageOpen();							// 当前是否有菜单页盖在画面上（MP_NONE 以外）
+void menuOpenForTable(int table);				// 馆内点中第 table 张球台：弹出「对战设置」页
+bool menuFromHall();							// 当前对战设置页是不是从球馆选台弹出来的
+int  menuPendingTable();						// 球馆里选中的球台编号（-1 = 没有）
 void menuUpdate(float dt, double mx, double my);	// 每帧
 void menuDraw();								// 画
 bool menuClick(double x, double y);				// 鼠标左键

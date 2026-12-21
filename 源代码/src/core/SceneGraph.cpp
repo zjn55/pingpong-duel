@@ -74,6 +74,8 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 	glUniform1f(uni.shininess, node->shininess);
 	glUniform1i(uni.unlit, node->unlit);
 	glUniform1f(uni.alpha, node->alpha);
+	// 倒影通道里画镜像场景时不能把 reflective 物体自己也算进去（会自己采自己）
+	glUniform1i(uni.reflective, (node->reflective == 1 && !reflectingPass) ? 1 : 0);
 
 	int useTexture = (node->gpu->texture != 0) ? 1 : 0;
 	glUniform1i(uni.useTexture, useTexture);
@@ -84,9 +86,19 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 		glUniform1i(uni.texture0, 0);
 	}
 
+	// 封闭实心网格（木偶人的头/四肢/关节球…）：打开背面剔除，背对相机的那半边三角形不画
+	// 单面薄片（地胶、墙贴、脸贴片、光圈）cullBack = 0，保持两面都画，避免从背面看穿
+	bool cull = (node->cullBack == 1);
+	if (cull) {
+		glEnable(GL_CULL_FACE);
+		glCullFace(GL_BACK);
+	}
+
 	glBindVertexArray(node->gpu->vao);
 	glDrawArrays(GL_TRIANGLES, 0, node->gpu->vertexCount);
 	glBindVertexArray(0);
+
+	if (cull) glDisable(GL_CULL_FACE);
 }
 
 // ---------------------------------------------------------------------------
@@ -95,11 +107,26 @@ void drawMesh(const SceneNode* node, const glm::mat4& modelMatrix)
 void drawNode(const SceneNode* node, const glm::mat4& parentWorld)
 {
 	if (!node->visible) return;
+	if (reflectingPass && node->reflective == 1) return;	// 倒影通道跳过亮面地板本身
 
 	glm::mat4 world = parentWorld * localMatrix(node);
 
 	if (node->mesh != NULL) {
-		drawMesh(node, world);
+		// 视锥剔除：把网格的本地包围球乘到世界空间，完全落在相机视野外就跳过这一块
+		// （只跳过这个网格本身，子节点照常递归——子节点可能挂在父节点外面）
+		bool inView = true;
+		if (node->gpu != NULL && node->gpu->boundRadius > 0.0f) {
+			glm::vec3 wc = glm::vec3(world * glm::vec4(node->gpu->boundCenter, 1.0f));
+			// 缩放取三个轴向缩放里最大的那个，保证非等比缩放的椭球也不会被误剔
+			float sx = glm::length(glm::vec3(world[0]));
+			float sy = glm::length(glm::vec3(world[1]));
+			float sz = glm::length(glm::vec3(world[2]));
+			float s = sx;
+			if (sy > s) s = sy;
+			if (sz > s) s = sz;
+			inView = sphereInFrustum(wc, node->gpu->boundRadius * s);
+		}
+		if (inView) drawMesh(node, world);
 	}
 	for (size_t i = 0; i < node->children.size(); i++) {
 		drawNode(node->children[i], world);
