@@ -31,7 +31,7 @@ const float REACH_RADIUS = 0.50f;		// 玩家拍子能碰到的半径（贴着拍
 
 static const float SLIDE_MAX = 0.28f;		// 自动够球时身体最多侧移多少米（不许瞬移）
 static const float PLAYER_Z_MIN = 0.95f;
-static const float PLAYER_Z_MAX = 2.90f;
+static const float PLAYER_Z_MAX = 3.80f;		// 往后多退快 1 米：退台空间更大（相机退到 3.8+1.65 仍在馆墙内）
 static const float AI_Z = -2.10f;
 static const float AI_Z_MIN = -2.85f;		// AI 最后退到这里（再退就要撞到长椅了）
 static const float AI_Z_MAX = -1.68f;		// AI 最前只到球台端边外一点点（1.37 + 0.28 半径）
@@ -1835,11 +1835,32 @@ static void syncPerson(int side, float dt)
 		rig.root->position = ps.pos;
 	}
 	float maxPerFrame = (side == 0) ? PLAYER_SPEED * dt : aiSpeed() * dt;
-	updateWalk(rig, delta.x, delta.z, maxPerFrame > 0.001f ? maxPerFrame : 0.001f, dt);
 
-	// 局间休息：坐姿直接盖掉步态和手臂（不然腿还在迈步，人是「站着劈叉」）
 	if (ps.sit > 0.01f) {
+		// 局间休息：坐姿直接盖掉步态和手臂（不然腿还在迈步，人是「站着劈叉」）；
+		// 身体律动也一起归位，别让倾斜的姿势带到椅子上
 		poseSit(rig, ps.sit);
+		rig.walkAmount = 0.0f; rig.walkFwd = 0.0f; rig.walkLateral = 0.0f;
+		rig.bodyLeanFwd = 0.0f; rig.bodyLeanSide = 0.0f; rig.bodyDrop = 0.0f;
+		if (rig.root != NULL) { rig.root->rotation.x = 0.0f; rig.root->rotation.z = 0.0f; }
+		if (rig.lShoulder != NULL) { rig.lShoulder->rotation.x = 0.0f; rig.lShoulder->rotation.z = 0.0f; }
+		if (rig.lElbow != NULL) rig.lElbow->rotation.x = 8.0f;
+	}
+	else {
+		// 步态要「相对小人自己」的位移：1 号位面朝 +Z，世界 x / z 都要取反
+		float lx = (side == 0) ? delta.x : -delta.x;		// 正 = 往自己的右边
+		float lz = (side == 0) ? -delta.z : delta.z;		// 正 = 往自己的前边
+		updateWalk(rig, lx, lz, maxPerFrame > 0.001f ? maxPerFrame : 0.001f, dt);
+
+		// 身体律动：走位倾斜 / 每步一沉 + 挥拍发力（前压 / 下沉）+ 左臂反向摆动 / 配平
+		int swingType = -1;
+		float swingT = 0.0f;
+		if (ps.swing > 0.0f) {
+			swingType = ps.swingType;
+			swingT = 1.0f - ps.swing / SWING_TIME;
+		}
+		float bodyY = poseBody(rig, swingType, swingT, dt);
+		if (rig.root != NULL) rig.root->position.y = ps.pos.y + bodyY;
 	}
 
 	// 脚步音：只看玩家，走起来了就每隔 0.3 秒轻轻响一下（音量压得很低）

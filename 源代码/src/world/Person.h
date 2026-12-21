@@ -35,15 +35,41 @@ struct PersonRig {
 	SceneNode* paddle;		// 球拍
 	SceneNode* torso;		// 躯干（胸前贴校徽用）
 	SceneNode* face;		// 脸（贴在头上的球面贴片，贴图 = 玩家选的头像）
+	SceneNode* lShoulder;	// 左肩（不持拍那只手，走路摆臂 / 挥拍配平用）
+	SceneNode* lElbow;		// 左肘
+	// ---- 走位 / 发力时的身体律动（角度：度；位移：米；都是平滑后的当前值）----
 	float walkPhase;		// 走路相位（按走过的距离累加）
 	float walkAmount;		// 走的幅度 0~1（平滑过）
 	float walkLateral;		// 侧移比例 -1~+1（螃蟹步）
+	float walkFwd;			// 前后比例 -1~+1（+ 往前，- 倒退）
+	float bodyLeanFwd;		// 身体前倾（正 = 往前压）
+	float bodyLeanSide;		// 身体侧倾（正 = 往自己的右边压）
+	float bodyDrop;			// 重心下沉（正 = 往下沉，单位米）
+	float idlePhase;		// 站定时的呼吸计时（秒）
+	float lShX, lShZ, lElX;	// 左臂当前角度（肩抬头 / 肩侧摆 / 肘弯）
 
 	PersonRig() : root(NULL), thighL(NULL), shinL(NULL), footL(NULL),
 		thighR(NULL), shinR(NULL), footR(NULL),
 		shoulder(NULL), elbow(NULL), wrist(NULL), paddle(NULL), torso(NULL), face(NULL),
-		walkPhase(0.0f), walkAmount(0.0f), walkLateral(0.0f) {}
+		lShoulder(NULL), lElbow(NULL),
+		walkPhase(0.0f), walkAmount(0.0f), walkLateral(0.0f), walkFwd(0.0f),
+		bodyLeanFwd(0.0f), bodyLeanSide(0.0f), bodyDrop(0.0f), idlePhase(0.0f),
+		lShX(6.0f), lShZ(-8.0f), lElX(40.0f) {}
 };
+
+// ---------------------------------------------------------------------------
+// 身体律动：走位时的前倾 / 侧倾 / 每步一沉 + 左臂反向摆动；
+// 挥拍时的发力前压 / 下沉 / 左臂配平；站定时轻微呼吸起伏
+// 参数：
+//   rig       —— PersonRig&，要摆的小人（会改 root 的 rotation.x / z，以及左臂节点）
+//   swingType —— int，-1 = 这一帧没在挥拍；否则 0 放高球 / 1 正常 / 2 扣杀
+//   swingT    —— float，挥拍进度 0~1（只在 swingType >= 0 时看）
+//   dt        —— float，这一帧的时间（秒），用来做状态平滑，避免姿势瞬跳
+// 返回值：float，这一帧根节点该加的竖直偏移（米，负数 = 重心下沉；调用方加在 root->position.y 上）
+// 说明：只转根节点（脚底为轴）和左臂，不碰持拍臂关节和节点位置——
+//       所以手臂 IK、判定盒、球拍世界坐标完全不受影响。
+// ---------------------------------------------------------------------------
+float poseBody(PersonRig& rig, int swingType, float swingT, float dt);
 
 // 默认站姿（度）
 extern const float PERSON_SCALE;

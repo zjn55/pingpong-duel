@@ -331,6 +331,9 @@ void hallWalkUpdate(float dt)
 		float dxLocal = dxw * rgtX + dzw * rgtZ;
 		float dzLocal = dxw * fwdX + dzw * fwdZ;
 		updateWalk(avatar, dxLocal, dzLocal, 0.09f, dt);
+		// 身体律动跟比赛里同一套：走位前倾/侧倾、每步一沉、左臂反相摆 + 站定呼吸
+		float bodyY = poseBody(avatar, -1, 0.0f, dt);
+		avatar.root->position.y += bodyY;
 		lastPos = hallWalkPos;
 
 		// 悬停高亮：每 0.05 秒拾取一次（别每帧做矩阵求逆）

@@ -1559,7 +1559,7 @@ int main(int argc, char** argv)
 				if (dz < -step) dz = -step;
 				playerState.pos.z += dz;
 				if (playerState.pos.z < 0.95f) playerState.pos.z = 0.95f;	// 与 Match.cpp 的 PLAYER_Z_MIN 一致
-				if (playerState.pos.z > 2.90f) playerState.pos.z = 2.90f;	// 与 Match.cpp 的 PLAYER_Z_MAX 一致
+				if (playerState.pos.z > 3.80f) playerState.pos.z = 3.80f;	// 与 Match.cpp 的 PLAYER_Z_MAX 一致
 				// ★自检模式直接改坐标，必须自己补一次球桌碰撞，
 				//   否则球一靠近球网，这里就把人挪到球台里面去了
 				playerState.pos = resolveTableCollision(playerState.pos);
