@@ -28,6 +28,10 @@ struct GpuMesh
 	GLuint vbo = 0;				// 位置 + 法向 + 纹理坐标共用一个 VBO
 	GLuint texture = 0;			// 0 表示这个网格没有贴图
 	int vertexCount = 0;
+	// 网格在「本地坐标」里的包围球（上传时按顶点算一次）
+	// 视锥剔除用：每帧把球心乘上节点的世界矩阵，和相机视锥的 6 个面比较
+	glm::vec3 boundCenter = glm::vec3(0.0f);
+	float boundRadius = 0.0f;
 };
 
 // ---------------------------------------------------------------------------
@@ -52,6 +56,9 @@ struct SceneNode
 	int castShadow = 1;							// 1 = 参与阴影贴图（投影）
 	int reflective = 0;							// 1 = 采样倒影贴图（紫色地胶这类亮面地板）
 	int visible = 1;							// 0 = 整棵子树不画（场下观战的小人平时藏起来）
+	// 1 = 这个网格是封闭实心体（球、椭球、木偶人的身体部件）：
+	//     打开背面剔除，背对相机的那一半三角形直接不画；单面薄片（地胶、旗帜、脸贴片）必须留 0
+	int cullBack = 0;
 
 	SceneNode* parent = NULL;
 	std::vector<SceneNode*> children;

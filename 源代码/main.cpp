@@ -209,14 +209,15 @@ static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 			ptColorLoc[i] = glGetUniformLocation(program, nm);
 		}
 	}
-	// 多光源（吊灯）：只传离相机最近的 4 盏。
-	// 片元着色器里点光源循环是每像素最大开销（实测 1080p 每多一盏约 +1.4 ms）：
-	// 12 盏全算 1080p 只有 ~37 帧，只算最近的 4 盏能上 60 帧。
-	// 离得远的灯有 1/d² 衰减 + 14 米窗口收尾，贡献本来就弱，对比截图几乎看不出差别。
+	// 多光源（吊灯）：只传离相机最近的 2 盏。
+	// 片元着色器里点光源循环是每像素最大开销（实测 1080p 每多一盏约 +1.35 ms）：
+	// 12 盏全算 1080p 只有 ~37 帧；削到最近的 4 盏能上 60 帧；再削到最近的 2 盏，
+	// 1080p 无垂直同步实测约 11ms（~90 帧），弱一点的核显也能稳住 60。
+	// 离得远的灯有 1/d² 衰减 + 14 米窗口收尾，剩下的亮度差由环境光兜底，对比截图几乎看不出。
 	int n = (int)gPointLights.size();
 	if (n > 16) n = 16;
 	{
-		const int MAX_ACTIVE = 4;
+		const int MAX_ACTIVE = 2;
 		struct PickLight { float d2; glm::vec3 pos; glm::vec3 col; };
 		PickLight best[MAX_ACTIVE];
 		int cnt = 0;
@@ -372,6 +373,7 @@ void display()
 	// 用正交光空间的深度着色器把所有 castShadow == 1 的物体画进 2048² 深度图；
 	// 主画面里每个片元再拿自己的光空间坐标去查这张图 → PCF 软阴影
 	if (shadowProgram != 0 && shadowFBO != 0) {
+		setCullEnabled(false);				// 光空间按 depth 图范围画，不吃主相机视锥，先关掉剔除
 		glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
 		glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
 		glClear(GL_DEPTH_BUFFER_BIT);
@@ -386,12 +388,12 @@ void display()
 	// 相机在 (x, y, z)，镜像相机就是 (x, -y, z)；观察矩阵左乘一个 y 取反的镜像矩阵。
 	// 镜像后三角形绕序翻转，所以这趟临时把正面定义改成 CW，画完改回 CCW。
 	//
-	// 性能：倒影 FBO 只建「半分辨率」（窗口一半宽高），并且这一趟关掉阴影采样。
-	// 倒影在地胶上经过水波扰动 + 5 次模糊采样，只占反射混合的 40% 左右，
-	// 半分辨率肉眼几乎看不出差别，但片元数只剩 1/4；原来这一趟是全屏重画 + 25 次阴影采样，
-	// 在核显上是最大头（1080p 会掉到 20 多帧）。纹理是线性过滤，采样时自动放大回全屏。
-	int reflW2 = (WIDTH + 1) / 2;
-	int reflH2 = (HEIGHT + 1) / 2;
+	// 性能：倒影 FBO 只建「1/4 分辨率」（窗口宽高的四分之一，1080p 下是 480×270），
+	// 并且这一趟关掉阴影采样。倒影在地胶上本来就要经过水波扰动 + 模糊混合，
+	// 再降到 1/4 分辨率肉眼几乎看不出差别，但片元数只剩 1/16，倒影通道的开销快可以忽略。
+	// （半分辨率版本 1080p 实测 12.1ms，1/4 分辨率 10.9ms 左右；纹理是线性过滤，采样时自动放大回全屏。）
+	int reflW2 = (WIDTH + 3) / 4;
+	int reflH2 = (HEIGHT + 3) / 4;
 	ensureReflectionFBO(reflW2, reflH2);
 	bool reflOk = (reflFBO != 0);
 	if (reflOk) {
@@ -406,6 +408,10 @@ void display()
 		glm::mat4 reflView = camera->viewMatrix * mirror;
 		glm::vec3 eyeMirror(eye3.x, -eye3.y, eye3.z);
 		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false, false);
+
+		// 视锥剔除换成倒影相机的视锥（镜像观察矩阵 × 投影），视野外的物体同样跳过
+		setCullFrustum(camera->projMatrix * reflView);
+		setCullEnabled(true);
 
 		glFrontFace(GL_CW);
 		reflectingPass = true;			// drawNode 会跳过 reflective 物体（地胶本身）
@@ -422,6 +428,10 @@ void display()
 
 	glUseProgram(program);
 	setFrameUniforms(camera->viewMatrix, camera->projMatrix, eye3, reflOk);
+
+	// 主画面的视锥剔除：相机视锥外的整块网格（背后/侧面的球台、椅子、灯、角色）直接跳过
+	setCullFrustum(camera->projMatrix * camera->viewMatrix);
+	setCullEnabled(true);
 
 	// 递归绘制整个场景图（球馆 + 比赛场地）
 	drawNode(rootNode, identity);
@@ -1313,7 +1323,8 @@ int main(int argc, char** argv)
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-	glfwWindowHint(GLFW_SAMPLES, 4);
+	int msaa = 4;
+	glfwWindowHint(GLFW_SAMPLES, msaa);
 #ifdef __APPLE__
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif

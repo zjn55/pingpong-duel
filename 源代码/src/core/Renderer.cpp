@@ -42,6 +42,63 @@ int reflW = 0;
 int reflH = 0;
 
 // ---------------------------------------------------------------------------
+// 视锥剔除状态：相机视锥的 6 个平面（法线朝内） + 是否启用
+// 平面方程 a*x + b*y + c*z + d = 0；包围球球心代入后 < -r 就说明整个球在外面
+// ---------------------------------------------------------------------------
+static glm::vec4 gCullPlanes[6];		// 左 / 右 / 下 / 上 / 近 / 远
+static bool gCullOn = false;
+
+// ---------------------------------------------------------------------------
+// setCullFrustum —— 从「投影 × 观察」矩阵里提取视锥 6 个面（Gribb-Hartmann 方法）
+// 参数：viewProj —— const glm::mat4&，相机最终的 投影矩阵 × 观察矩阵
+// 返回值：无（写进模块内的 gCullPlanes，供 sphereInFrustum 用）
+// 说明：glm 是列主序，m[列][行]；矩阵的第 i 行 = (m[0][i], m[1][i], m[2][i], m[3][i])。
+//       裁剪空间里 -w ≤ x ≤ w 这类不等式展开后就是平面：左 = 第4行 + 第1行，右 = 第4行 - 第1行……
+// ---------------------------------------------------------------------------
+void setCullFrustum(const glm::mat4& viewProj)
+{
+	const glm::mat4& m = viewProj;
+	glm::vec4 row0(m[0][0], m[1][0], m[2][0], m[3][0]);
+	glm::vec4 row1(m[0][1], m[1][1], m[2][1], m[3][1]);
+	glm::vec4 row2(m[0][2], m[1][2], m[2][2], m[3][2]);
+	glm::vec4 row3(m[0][3], m[1][3], m[2][3], m[3][3]);
+
+	gCullPlanes[0] = row3 + row0;		// 左： x ≥ -w
+	gCullPlanes[1] = row3 - row0;		// 右： x ≤  w
+	gCullPlanes[2] = row3 + row1;		// 下： y ≥ -w
+	gCullPlanes[3] = row3 - row1;		// 上： y ≤  w
+	gCullPlanes[4] = row3 + row2;		// 近： z ≥ -w（OpenGL 裁剪空间 z 是 -w~w）
+	gCullPlanes[5] = row3 - row2;		// 远： z ≤  w
+
+	for (int i = 0; i < 6; i++) {
+		float len = glm::length(glm::vec3(gCullPlanes[i]));
+		if (len > 1e-8f) gCullPlanes[i] /= len;		// 归一化，球半径才能直接和距离比
+	}
+}
+
+// setCullEnabled —— 开关视锥剔除
+// 参数：on —— bool，true = 按最近一次 setCullFrustum 设的视锥剔除；false = 全画
+void setCullEnabled(bool on)
+{
+	gCullOn = on;
+}
+
+// sphereInFrustum —— 判断世界空间里的一个包围球是否可能出现在画面里
+// 参数：center —— const glm::vec3&，球心世界坐标
+//       radius —— float，球的半径（世界单位，已乘过节点缩放）
+// 返回值：true = 至少没被 6 个面全部挡在外面（要画）；false = 整颗球在视锥外（不画）
+bool sphereInFrustum(const glm::vec3& center, float radius)
+{
+	if (!gCullOn) return true;
+	for (int i = 0; i < 6; i++) {
+		const glm::vec4& p = gCullPlanes[i];
+		float dist = p.x * center.x + p.y * center.y + p.z * center.z + p.w;
+		if (dist < -radius) return false;			// 整个球都在这个面的外侧
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
 // 读一个着色器文件成字符串，编译并挂到程序上（失败打印编译日志）
 // ---------------------------------------------------------------------------
 static GLuint compileStage(const char* path, GLenum type)
@@ -168,9 +225,13 @@ void drawShadowCaster(const SceneNode* node, const glm::mat4& parentWorld)
 	glm::mat4 world = parentWorld * localMatrix(node);
 
 	if (node->mesh != NULL && node->castShadow == 1 && node->gpu != NULL) {
+		// 封闭实心网格投影时同样只画朝外那半边（背对光的那半边压到地面上也被前面挡住）
+		bool cull = (node->cullBack == 1);
+		if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
 		glUniformMatrix4fv(shadowUniModel, 1, GL_FALSE, &world[0][0]);
 		glBindVertexArray(node->gpu->vao);
 		glDrawArrays(GL_TRIANGLES, 0, node->gpu->vertexCount);
+		if (cull) glDisable(GL_CULL_FACE);
 	}
 	for (size_t i = 0; i < node->children.size(); i++) {
 		drawShadowCaster(node->children[i], world);
@@ -298,6 +359,23 @@ GpuMesh* uploadMesh(TriMesh* mesh, const std::string& texturePath)
 	GpuMesh* gpu = new GpuMesh();
 	gpu->texture = loadTexture(texturePath);
 	gpu->vertexCount = (int)points.size();
+
+	// 算网格的本地包围球（轴对齐包围盒的中心 + 最远顶点到中心的距离），视锥剔除用
+	if (!points.empty()) {
+		glm::vec3 lo = points[0], hi = points[0];
+		for (size_t i = 1; i < points.size(); i++) {
+			lo = glm::min(lo, points[i]);
+			hi = glm::max(hi, points[i]);
+		}
+		gpu->boundCenter = (lo + hi) * 0.5f;
+		float r2 = 0.0f;
+		for (size_t i = 0; i < points.size(); i++) {
+			glm::vec3 d = points[i] - gpu->boundCenter;
+			float d2 = glm::dot(d, d);
+			if (d2 > r2) r2 = d2;
+		}
+		gpu->boundRadius = sqrtf(r2);
+	}
 
 	glGenVertexArrays(1, &gpu->vao);
 	glBindVertexArray(gpu->vao);

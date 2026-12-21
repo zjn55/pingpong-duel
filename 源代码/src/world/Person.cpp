@@ -30,7 +30,9 @@ const float SWING_FOLLOW_T = 0.62f;
 static SceneNode* addEllipsoid(SceneNode* parent, const std::string& name, const glm::vec3& pos,
 	const glm::vec3& size, const glm::vec3& color, float spec, float shin)
 {
-	return addMeshNode(name, parent, pos, glm::vec3(0.0f), size, newSphere(0.5f, 14, 10), "", color, spec, shin, 0);
+	SceneNode* n = addMeshNode(name, parent, pos, glm::vec3(0.0f), size, newSphere(0.5f, 14, 10), "", color, spec, shin, 0);
+	n->cullBack = 1;		// 球体是封闭实心体：背对相机的那一半不画
+	return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -108,6 +110,7 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.795f, 0.0f), glm::vec3(0.095f, 0.105f, 0.095f), woodD, 0.35f, 36.0f);
 	SceneNode* head = addMeshNode("头", rig.root, glm::vec3(0.0f, 0.88f, 0.0f), glm::vec3(0.0f),
 		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", woodL, 0.32f, 40.0f, 0);
+	head->cullBack = 1;		// 封闭球体，背面剔除
 	// 头顶小木钮（像玩具木偶头上的圆木珠）
 	addEllipsoid(head, "头顶木钮", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.050f, 0.040f, 0.050f), woodK, 0.35f, 36.0f);
 

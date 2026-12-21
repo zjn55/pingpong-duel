@@ -96,6 +96,15 @@ extern int reflH;
 // 需要时重建倒影 FBO（窗口尺寸变化后调用；尺寸没变直接返回）
 void ensureReflectionFBO(int w, int h);
 
+// ---- 视锥剔除：视野外的物体整块跳过不画 ----
+// setCullFrustum —— 用「投影 × 观察」矩阵（viewProj）反推出相机视锥的 6 个平面，存起来
+//                   倒影通道要传倒影相机的 viewProj，主通道传主相机的
+// setCullEnabled —— 开关剔除（阴影通道在光空间里画、不吃主相机视锥，进去前先关掉）
+// sphereInFrustum —— 世界空间里的包围球是否和视锥相交（完全在外面就返回 false）
+void setCullFrustum(const glm::mat4& viewProj);
+void setCullEnabled(bool on);
+bool sphereInFrustum(const glm::vec3& center, float radius);
+
 // 加载一张贴图（失败返回 0，并打印警告）
 GLuint loadTexture(const std::string& path);
 

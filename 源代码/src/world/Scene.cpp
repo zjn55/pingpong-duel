@@ -215,6 +215,7 @@ void buildScene()
 		glm::vec3(0.0f, TABLE_HEIGHT + 0.05f, 0.75f), glm::vec3(0.0f),
 		glm::vec3(1.0f),
 		newSphere(0.032f, 20, 14), "", lookLocal.ball, 0.4f, 48.0f, 0);
+	ballNode->cullBack = 1;			// 封闭球体：背面不画
 	ballInit(ballNode);			// 交给 game/Ball 管理（位置由 ballReset 决定）
 
 	// ---- 球的落地影子（半透明圆盘）----
@@ -229,6 +230,7 @@ void buildScene()
 		glm::vec3(0.01f, 0.015f, 0.01f), 0.0f, 1.0f, 1);
 	ballShadowNode->alpha = 0.45f;
 	ballShadowNode->castShadow = 0;				// 影子本身不再投影
+	ballShadowNode->cullBack = 1;				// 压扁的球也是封闭体，背面不画
 
 	// ---- 球的运动拖影（BALL_TRAIL_COUNT 颗半透明小球）----
 	// 球每帧走 0.1~0.2 米，比球径（0.056 米）大好几倍，屏幕上就成了一串分离的点。
@@ -244,6 +246,7 @@ void buildScene()
 			lookLocal.trail, 0.0f, 1.0f, 1);
 		ballTrailNodes[i]->alpha = 0.0f;
 		ballTrailNodes[i]->castShadow = 0;
+		ballTrailNodes[i]->cullBack = 1;
 	}
 
 	// ======================= 两条长木椅（球桌左右两侧，离球桌较远）=======================
