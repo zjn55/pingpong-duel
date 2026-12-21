@@ -63,8 +63,22 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	const glm::vec3 sponge(0.13f, 0.13f, 0.15f);		// 球拍背面海绵
 	const glm::vec3 woodHandle(0.55f, 0.36f, 0.20f);	// 拍柄木色
 
+	// 身体各部分的明暗系数（相对身体主色；关节球最暗，手脚 / 骨盆稍暗）
+	const float BODY_MAIN = 1.0f;
+	const float BODY_MID  = 0.88f;
+	const float BODY_JOINT = 0.64f;
+	const float BODY_DARK = 0.42f;
+
 	PersonRig rig;
 	rig.root = addNode(name, parent, position, glm::vec3(0.0f, faceYaw, 0.0f), glm::vec3(PERSON_SCALE));
+
+	// 登记一个会跟随身体颜色变色的部件
+	auto regBody = [&rig](SceneNode* n, float shade) {
+		PersonBodyPart bp;
+		bp.node = n;
+		bp.shade = shade;
+		rig.bodyParts.push_back(bp);
+	};
 
 	// ---- 双腿：髋 → 膝 → 踝，关节球外露（画室人体木偶那种）----
 	for (int i = 0; i < 2; i++) {
@@ -74,22 +88,22 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 		SceneNode* thigh = addNode(side + "髋", rig.root,
 			glm::vec3(sx, 0.36f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 		// 髋关节球（深木色）
-		addEllipsoid(thigh, side + "髋关节", glm::vec3(0.0f), glm::vec3(0.132f, 0.132f, 0.138f), woodD, 0.35f, 36.0f);
+		regBody(addEllipsoid(thigh, side + "髋关节", glm::vec3(0.0f), glm::vec3(0.132f, 0.132f, 0.138f), woodD, 0.35f, 36.0f), BODY_JOINT);
 		// 大腿：木色椭球段
-		addEllipsoid(thigh, side + "大腿", glm::vec3(0.0f, -0.092f, 0.0f),
-			glm::vec3(0.132f, 0.225f, 0.142f), woodL, 0.30f, 36.0f);
+		regBody(addEllipsoid(thigh, side + "大腿", glm::vec3(0.0f, -0.092f, 0.0f),
+			glm::vec3(0.132f, 0.225f, 0.142f), woodL, 0.30f, 36.0f), BODY_MAIN);
 
 		SceneNode* shin = addNode(side + "膝", thigh,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 		// 膝关节球（深木色）+ 小腿
-		addEllipsoid(shin, side + "膝关节", glm::vec3(0.0f), glm::vec3(0.112f, 0.112f, 0.118f), woodD, 0.35f, 36.0f);
-		addEllipsoid(shin, side + "小腿", glm::vec3(0.0f, -0.098f, 0.0f), glm::vec3(0.108f, 0.215f, 0.118f), woodL, 0.30f, 36.0f);
+		regBody(addEllipsoid(shin, side + "膝关节", glm::vec3(0.0f), glm::vec3(0.112f, 0.112f, 0.118f), woodD, 0.35f, 36.0f), BODY_JOINT);
+		regBody(addEllipsoid(shin, side + "小腿", glm::vec3(0.0f, -0.098f, 0.0f), glm::vec3(0.108f, 0.215f, 0.118f), woodL, 0.30f, 36.0f), BODY_MAIN);
 
 		SceneNode* foot = addNode(side + "踝", shin,
 			glm::vec3(0.0f, -0.18f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 		// 踝关节球 + 木脚（一块圆润的木头脚掌，不做鞋）
-		addEllipsoid(foot, side + "踝关节", glm::vec3(0.0f), glm::vec3(0.090f, 0.090f, 0.095f), woodD, 0.35f, 36.0f);
-		addEllipsoid(foot, side + "木脚", glm::vec3(0.0f, -0.030f, -0.045f), glm::vec3(0.114f, 0.066f, 0.215f), wood, 0.30f, 32.0f);
+		regBody(addEllipsoid(foot, side + "踝关节", glm::vec3(0.0f), glm::vec3(0.090f, 0.090f, 0.095f), woodD, 0.35f, 36.0f), BODY_JOINT);
+		regBody(addEllipsoid(foot, side + "木脚", glm::vec3(0.0f, -0.030f, -0.045f), glm::vec3(0.114f, 0.066f, 0.215f), wood, 0.30f, 32.0f), BODY_MID);
 
 		if (i == 0) { rig.thighL = thigh; rig.shinL = shin; rig.footL = foot; }
 		else { rig.thighR = thigh; rig.shinR = shin; rig.footR = foot; }
@@ -98,21 +112,22 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	// ---- 躯干：胸 + 腰关节 + 骨盆，全是木头颜色 ----
 	rig.torso = addNode("躯干", rig.root, glm::vec3(0.0f, 0.57f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
 	// 木偶胸腔（节点名保留「球衣」，胸前校徽 attachChestLogo 仍按这个椭球表面贴）
-	addEllipsoid(rig.torso, "球衣", glm::vec3(0.0f, -0.01f, 0.0f), glm::vec3(0.36f, 0.40f, 0.225f), woodL, 0.28f, 36.0f);
+	regBody(addEllipsoid(rig.torso, "球衣", glm::vec3(0.0f, -0.01f, 0.0f), glm::vec3(0.36f, 0.40f, 0.225f), woodL, 0.28f, 36.0f), BODY_MAIN);
 	// 肩胸：横向加宽把两侧肩关节连起来
-	addEllipsoid(rig.torso, "肩胸", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.44f, 0.165f, 0.21f), woodL, 0.28f, 36.0f);
+	regBody(addEllipsoid(rig.torso, "肩胸", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.44f, 0.165f, 0.21f), woodL, 0.28f, 36.0f), BODY_MAIN);
 	// 腰关节：深木色球，做出上下半身分节的感觉
-	addEllipsoid(rig.torso, "腰关节", glm::vec3(0.0f, -0.152f, 0.0f), glm::vec3(0.255f, 0.125f, 0.20f), woodD, 0.35f, 36.0f);
+	regBody(addEllipsoid(rig.torso, "腰关节", glm::vec3(0.0f, -0.152f, 0.0f), glm::vec3(0.255f, 0.125f, 0.20f), woodD, 0.35f, 36.0f), BODY_JOINT);
 	// 骨盆（节点名保留「短裤」）
-	addEllipsoid(rig.torso, "短裤", glm::vec3(0.0f, -0.235f, 0.0f), glm::vec3(0.315f, 0.20f, 0.218f), wood, 0.30f, 32.0f);
+	regBody(addEllipsoid(rig.torso, "短裤", glm::vec3(0.0f, -0.235f, 0.0f), glm::vec3(0.315f, 0.20f, 0.218f), wood, 0.30f, 32.0f), BODY_MID);
 
 	// ---- 脖子（深木色颈关节） + 木头圆头 ----
-	addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.795f, 0.0f), glm::vec3(0.095f, 0.105f, 0.095f), woodD, 0.35f, 36.0f);
+	regBody(addEllipsoid(rig.root, "脖子", glm::vec3(0.0f, 0.795f, 0.0f), glm::vec3(0.095f, 0.105f, 0.095f), woodD, 0.35f, 36.0f), BODY_JOINT);
 	SceneNode* head = addMeshNode("头", rig.root, glm::vec3(0.0f, 0.88f, 0.0f), glm::vec3(0.0f),
 		glm::vec3(1.0f), newSphere(0.115f, 20, 14), "", woodL, 0.32f, 40.0f, 0);
 	head->cullBack = 1;		// 封闭球体，背面剔除
+	regBody(head, BODY_MAIN);
 	// 头顶小木钮（像玩具木偶头上的圆木珠）
-	addEllipsoid(head, "头顶木钮", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.050f, 0.040f, 0.050f), woodK, 0.35f, 36.0f);
+	regBody(addEllipsoid(head, "头顶木钮", glm::vec3(0.0f, 0.125f, 0.0f), glm::vec3(0.050f, 0.040f, 0.050f), woodK, 0.35f, 36.0f), BODY_DARK);
 
 	// ---- 脸：贴着木偶头球面的圆片，贴图仍是 8 张表情头像 ----
 	rig.face = addMeshNode("脸", head, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
@@ -122,31 +137,31 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	// ---- 左臂：肩球 → 上臂 → 肘球 → 前臂 → 木手 ----
 	SceneNode* lArm = addNode("左肩", rig.root, glm::vec3(-0.215f, 0.76f, 0.0f),
 		glm::vec3(0.0f), glm::vec3(1.0f));
-	addEllipsoid(lArm, "左肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
-	addEllipsoid(lArm, "左上臂", glm::vec3(0.0f, -0.092f, 0.0f), glm::vec3(0.098f, 0.175f, 0.102f), woodL, 0.30f, 36.0f);
+	regBody(addEllipsoid(lArm, "左肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f), BODY_JOINT);
+	regBody(addEllipsoid(lArm, "左上臂", glm::vec3(0.0f, -0.092f, 0.0f), glm::vec3(0.098f, 0.175f, 0.102f), woodL, 0.30f, 36.0f), BODY_MAIN);
 	SceneNode* lElbow = addNode("左肘", lArm, glm::vec3(0.0f, -0.16f, 0.0f),
 		glm::vec3(8.0f, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(lElbow, "左肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
-	addEllipsoid(lElbow, "左前臂", glm::vec3(0.0f, -0.080f, 0.0f), glm::vec3(0.084f, 0.16f, 0.088f), woodL, 0.30f, 36.0f);
-	addEllipsoid(lElbow, "左手", glm::vec3(0.0f, -0.170f, 0.0f), glm::vec3(0.090f, 0.105f, 0.090f), wood, 0.30f, 32.0f);
+	regBody(addEllipsoid(lElbow, "左肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f), BODY_JOINT);
+	regBody(addEllipsoid(lElbow, "左前臂", glm::vec3(0.0f, -0.080f, 0.0f), glm::vec3(0.084f, 0.16f, 0.088f), woodL, 0.30f, 36.0f), BODY_MAIN);
+	regBody(addEllipsoid(lElbow, "左手", glm::vec3(0.0f, -0.170f, 0.0f), glm::vec3(0.090f, 0.105f, 0.090f), wood, 0.30f, 32.0f), BODY_MID);
 	rig.lShoulder = lArm;		// 存下来：走路摆臂 / 挥拍配平 / 站姿呼吸都要动这只手
 	rig.lElbow = lElbow;
 
 	// ---- 持拍臂：肩 → 肘 → 腕 → 球拍（关节位置一个都没动，挥拍 / IK 照旧）----
 	SceneNode* shoulder = addNode("右肩", rig.root, glm::vec3(0.215f, 0.76f, 0.0f),
 		glm::vec3(SHOULDER_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(shoulder, "右肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f);
-	addEllipsoid(shoulder, "右上臂", glm::vec3(0.0f, -0.082f, 0.0f), glm::vec3(0.098f, 0.165f, 0.102f), woodL, 0.30f, 36.0f);
+	regBody(addEllipsoid(shoulder, "右肩关节", glm::vec3(0.0f), glm::vec3(0.124f, 0.124f, 0.124f), woodD, 0.35f, 36.0f), BODY_JOINT);
+	regBody(addEllipsoid(shoulder, "右上臂", glm::vec3(0.0f, -0.082f, 0.0f), glm::vec3(0.098f, 0.165f, 0.102f), woodL, 0.30f, 36.0f), BODY_MAIN);
 
 	SceneNode* elbow = addNode("右肘", shoulder, glm::vec3(0.0f, -0.14f, 0.0f),
 		glm::vec3(ELBOW_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(elbow, "右肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f);
-	addEllipsoid(elbow, "右前臂", glm::vec3(0.0f, -0.072f, 0.0f), glm::vec3(0.084f, 0.15f, 0.088f), woodL, 0.30f, 36.0f);
+	regBody(addEllipsoid(elbow, "右肘关节", glm::vec3(0.0f), glm::vec3(0.092f, 0.092f, 0.092f), woodD, 0.35f, 36.0f), BODY_JOINT);
+	regBody(addEllipsoid(elbow, "右前臂", glm::vec3(0.0f, -0.072f, 0.0f), glm::vec3(0.084f, 0.15f, 0.088f), woodL, 0.30f, 36.0f), BODY_MAIN);
 
 	SceneNode* wrist = addNode("右手腕", elbow, glm::vec3(0.0f, -0.13f, 0.0f),
 		glm::vec3(WRIST_BASE, 0.0f, 0.0f), glm::vec3(1.0f));
-	addEllipsoid(wrist, "右腕关节", glm::vec3(0.0f), glm::vec3(0.082f, 0.082f, 0.082f), woodD, 0.35f, 36.0f);
-	addEllipsoid(wrist, "右手", glm::vec3(0.0f, -0.012f, 0.0f), glm::vec3(0.090f, 0.100f, 0.092f), wood, 0.30f, 32.0f);
+	regBody(addEllipsoid(wrist, "右腕关节", glm::vec3(0.0f), glm::vec3(0.082f, 0.082f, 0.082f), woodD, 0.35f, 36.0f), BODY_JOINT);
+	regBody(addEllipsoid(wrist, "右手", glm::vec3(0.0f, -0.012f, 0.0f), glm::vec3(0.090f, 0.100f, 0.092f), wood, 0.30f, 32.0f), BODY_MID);
 
 	// 球拍：拍柄插在手里，拍面是压扁的椭球（圆拍面），圆心在球拍节点 (0,-0.07,0)
 	// —— 这个圆心是 paddleFaceWorldPos 的取值点，位置 / 大小都保持原样
@@ -668,6 +683,49 @@ void setFaceAvatar(PersonRig& rig, int idx)
 		tried[i] = true;
 	}
 	rig.face->gpu->texture = cache[i];
+}
+
+// ---------------------------------------------------------------------------
+// AI 难度头像
+// 参数：
+//   rig   —— PersonRig&，要换脸的小人
+//   level —— int，AI 难度 0..4（入门 / 简单 / 普通 / 困难 / 大师），越界自动钳到范围内
+// 说明：5 张难度文字头像（assets/avatars/ai0..4.png）第一次用到时加载并缓存。
+// ---------------------------------------------------------------------------
+void setFaceAiLevel(PersonRig& rig, int level)
+{
+	if (rig.face == NULL || rig.face->gpu == NULL) return;
+
+	static GLuint cache[5] = { 0, 0, 0, 0, 0 };
+	static bool  tried[5] = { false, false, false, false, false };
+
+	int i = level;
+	if (i < 0) i = 0;
+	if (i > 4) i = 4;
+
+	if (!tried[i]) {
+		char path[64];
+		std::sprintf(path, "assets/avatars/ai%d.png", i);
+		cache[i] = loadTexture(path);
+		tried[i] = true;
+	}
+	rig.face->gpu->texture = cache[i];
+}
+
+// ---------------------------------------------------------------------------
+// 换身体颜色
+// 参数：
+//   rig       —— PersonRig&，要换色的小人（buildPerson 时登记好的 bodyParts 才有效）
+//   bodyColor —— const glm::vec3&，身体主色（RGB 0~1）
+// 说明：每个登记过的部件按 shade 系数压暗后写 baseColor；没登记过的部件（球拍等）保持原样。
+// ---------------------------------------------------------------------------
+void setBodyColor(PersonRig& rig, const glm::vec3& bodyColor)
+{
+	for (size_t i = 0; i < rig.bodyParts.size(); i++) {
+		const PersonBodyPart& bp = rig.bodyParts[i];
+		if (bp.node == NULL) continue;
+		bp.node->baseColor = bodyColor * bp.shade;
+	}
 }
 
 // ---------------------------------------------------------------------------

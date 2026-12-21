@@ -21,6 +21,9 @@
 const float HALL_HX = 17.0f;			// X 方向半宽
 const float HALL_HZ = 11.5f;			// Z 方向半深
 const float HALL_H = 6.2f;				// 层高
+const float HALL_BARRIER_OFFSET = 3.15f;	// 挡板中心离球台中心的 X 距离
+const float HALL_BARRIER_HALF_LEN = 1.20f;	// 挡板沿 Z 方向半长
+const float HALL_BARRIER_HALF_THICK = 0.025f;	// 挡板半厚
 
 // ---- 8 张球台的落点：4 列 × 2 排（两排中间是过道和方柱）----
 static const float SLOT_X[4] = { -11.4f, -3.8f, 3.8f, 11.4f };
@@ -309,11 +312,11 @@ void buildHall(SceneNode* parent)
 		buildStaticTable(nm, hallRoot, c);
 		hallTableRoot[i] = hallRoot->children.back();
 
-		// 两张侧挡板（蓝底深圳大学校徽），摆在长椅外侧，不挡人走动
+		// 两张侧挡板（蓝底深圳大学校徽），摆在球台左右两侧（挡路，见 HallWalk 碰撞）
 		sprintf(nm, "挡板%02d_L", i + 1);
-		buildBarrier(nm, hallRoot, c + glm::vec3(-3.15f, 0.38f, 0.0f), 0.0f);
+		buildBarrier(nm, hallRoot, c + glm::vec3(-HALL_BARRIER_OFFSET, 0.38f, 0.0f), 0.0f);
 		sprintf(nm, "挡板%02d_R", i + 1);
-		buildBarrier(nm, hallRoot, c + glm::vec3(3.15f, 0.38f, 0.0f), 0.0f);
+		buildBarrier(nm, hallRoot, c + glm::vec3(HALL_BARRIER_OFFSET, 0.38f, 0.0f), 0.0f);
 	}
 
 	// ======================= 悬停光圈（金色发光描边，躺在球台四周地上）=======================

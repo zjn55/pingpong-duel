@@ -132,6 +132,7 @@ static float  gPrevHitter = -1.0f;			// 上一帧的击球者（用来判「刚�
 static uint8_t gRemoteLook[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 static bool   gPrevBounce[2] = { false, false };
 static int    gPrevScoreP = 0, gPrevScoreAI = 0;
+static int    gPrevItemSfx = 0;				// 上一帧的道具音效计数（每局开局同步一次，别把上一局的带进来）
 static uint32_t gSnapTick = 0;
 
 // 自检
@@ -1168,10 +1169,12 @@ void netBeginMatchNow()
 	if (gBo == 1 || gBo == 3 || gBo == 5 || gBo == 7) matchBestOf = (int)gBo;
 	matchStart();
 
-	// 传输层里还压着上一局的第 1、2、3… 个 tick，先清掉再让 tick 从 1 重数。
+	// 传输层里还压着上一局的第 1、2、3… 个 tick、旧快照、旧「再来一局」消息，
+	// 先全清掉再让 tick 从 1 重数（UDP 还会把内核队列里没读的旧包一起扔掉）。
 	// 不清的话第二局主机先吃到上一局的旧输入：客机小人按老节奏自己乱走、操作变卡。
 	gNet->resetStream();
 	gUdpInQ.clear();
+	memset(&gUdpLastIn, 0, sizeof(gUdpLastIn));
 	gUdpHasLastIn = false;
 
 	gAccum = 0.0;
@@ -1182,6 +1185,7 @@ void netBeginMatchNow()
 	gPrevBounce[0] = gPrevBounce[1] = false;
 	gPrevScoreP = 0;
 	gPrevScoreAI = 0;
+	gPrevItemSfx = itemUseSfxCount();
 	gSnapCount = 0;
 	gServeQ.clear();
 	gSwingQ.clear();
@@ -1481,6 +1485,7 @@ static void adoptRemoteLook(const uint8_t look[8])
 	memcpy(gRemoteLook, look, 8);
 	lookUnpack(look, lookRemote);
 	lookApplyFaces();				// 对面小人的脸换成他的头像
+	lookApplyBodies();				// 对面小人的身体换成他选的颜色
 }
 
 // ---------------------------------------------------------------------------
@@ -1666,7 +1671,6 @@ static void sendSnapshot(float dt)
 	}
 	// 有人放出道具：客机也响一声，别让对面「凭空」被缩小 / 被加速
 	{
-		static int gPrevItemSfx = 0;
 		int nowSfx = itemUseSfxCount();
 		if (nowSfx != gPrevItemSfx) {
 			evt |= 8;

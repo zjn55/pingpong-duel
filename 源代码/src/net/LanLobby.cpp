@@ -10,6 +10,7 @@
 #endif
 
 #include "NetGame.h"
+#include "../game/Appearance.h"
 #include "../game/HallWalk.h"
 #include "../ui/Menu.h"
 #include "../core/Globals.h"
@@ -26,7 +27,7 @@
 // 大厅广播端口（和旧「扫描房间」的 45680、打球的 45678 错开）
 #define LAN_HALL_PORT    45682
 #define LAN_HALL_MAGIC   0x50414C50u		// "PLAP"（大厅存在包）
-#define LAN_HALL_VER     1
+#define LAN_HALL_VER     2		// 2：广播包带上身体颜色（bodyRGB）
 
 // 广播标志位
 enum
@@ -49,6 +50,7 @@ struct LanPresencePkt
 	uint32_t acceptSeq;
 	float    x, z;				// 球馆里的脚底位置
 	float    yaw;				// 朝向（度）
+	uint8_t  bodyR, bodyG, bodyB, pad;	// 外观页选的身体颜色（0~255），联机大厅里用来区分队友
 };
 
 // 大厅阶段
@@ -90,13 +92,14 @@ struct PeerState
 	float    yaw;
 	float    shownYaw;
 	float    lastSeen;
+	glm::vec3 body;				// 队友的身体颜色（0~1）
 	int      invTable;
 	uint32_t invSeq;
 	int      accTable;
 	uint32_t accSeq;
 
 	PeerState() : present(false), id(0), rawPos(0.0f), pos(0.0f), yaw(0.0f), shownYaw(0.0f),
-		lastSeen(0.0f), invTable(-1), invSeq(0), accTable(-1), accSeq(0)
+		lastSeen(0.0f), body(BODY_SWATCH[0]), invTable(-1), invSeq(0), accTable(-1), accSeq(0)
 	{
 		ip[0] = '\0';
 	}
@@ -172,6 +175,9 @@ static void sendPresence(int copies)
 	p.x = hallWalkPos.x;
 	p.z = hallWalkPos.z;
 	p.yaw = hallWalkCamYawDeg();
+	p.bodyR = (uint8_t)(lookLocal.body.r * 255.0f + 0.5f);
+	p.bodyG = (uint8_t)(lookLocal.body.g * 255.0f + 0.5f);
+	p.bodyB = (uint8_t)(lookLocal.body.b * 255.0f + 0.5f);
 
 	for (int c = 0; c < copies; c++) {
 		for (int i = 0; i < bcastCount; i++) {
@@ -208,6 +214,7 @@ static void clearPeer(const char* why)
 		std::cout << "[联机大厅] 队友离开" << (why ? "：" : "") << (why ? why : "") << std::endl;
 	}
 	peer = PeerState();
+	lookRemote.body = BODY_SWATCH[0];	// 队友走了：对面身体颜色回默认原木色
 }
 
 // 清掉邀请 / 确认 / 握手这些临时状态（不动队友信息）
@@ -324,6 +331,14 @@ static void onPresence(const LanPresencePkt& p, const sockaddr_in& from)
 	peer.lastSeen = 0.0f;
 	peer.rawPos = glm::vec3(p.x, 0.0f, p.z);
 	peer.yaw = p.yaw;
+	glm::vec3 nb(p.bodyR / 255.0f, p.bodyG / 255.0f, p.bodyB / 255.0f);
+	bool bodyChanged = (nb.r != lookRemote.body.r || nb.g != lookRemote.body.g || nb.b != lookRemote.body.b
+		|| nb.r != peer.body.r || nb.g != peer.body.g || nb.b != peer.body.b);
+	peer.body = nb;
+	if (bodyChanged) {
+		lookRemote.body = nb;			// 联机对局里对面小人用他的身体颜色
+		if (netInMatch()) lookApplyBodies();
+	}
 	peer.invTable = (p.inviteTable >= 0 && p.inviteTable <= 7) ? p.inviteTable : -1;
 	peer.invSeq = p.inviteSeq;
 	peer.accTable = (p.acceptTable >= 0 && p.acceptTable <= 7) ? p.acceptTable : -1;
@@ -367,6 +382,7 @@ bool lanLobbyActive() { return false; }
 void lanLobbyUpdate(float) {}
 bool lanLobbyPeerOnline() { return false; }
 bool lanLobbyPeerPose(glm::vec3&, float&) { return false; }
+bool lanLobbyPeerBody(glm::vec3&) { return false; }
 int  lanLobbyInvite(int) { return 0; }
 void lanLobbyCancelInvite() {}
 int  lanLobbyMyInviteTable() { return -1; }
@@ -477,6 +493,13 @@ bool lanLobbyPeerPose(glm::vec3& pos, float& yawDeg)
 	if (!active || !peer.present) return false;
 	pos = peer.pos;
 	yawDeg = peer.shownYaw;
+	return true;
+}
+
+bool lanLobbyPeerBody(glm::vec3& color)
+{
+	if (!active || !peer.present) return false;
+	color = peer.body;
 	return true;
 }
 

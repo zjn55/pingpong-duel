@@ -698,8 +698,11 @@ void NetTcp::close()
 
 // ---------------------------------------------------------------------------
 // 清收发缓冲，但不动连接本身（重开一局时用）
-// 只清「按 tick 编号装的东西」和半截的接收缓冲，TCP 连接和房间保持不变。
-// 不清 rematch 队列：那里面可能正压着对方的「同意再来一局」。
+// 上一局留下的 tick 表、最后一张快照、成员表、开局通知、重复的「再来一局」消息，
+// 以及内核 TCP 接收缓冲里还没读上来的旧字节，全部一次清干净；
+// 不清的话新一局第一帧会先用到上一局的快照 / 按键。
+// 说明：调用点都在「再来一局」已经商量完（或本机已经发出 YES）之后，
+//       此时清掉 rematch 队列不会丢有效协商消息，只会丢掉多余副本。
 // ---------------------------------------------------------------------------
 void NetTcp::resetStream()
 {
@@ -707,4 +710,20 @@ void NetTcp::resetStream()
 	outBuf.clear();		// 我还没发出去的旧 tick
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();	// 每个人上一局的 tick 全清
 	snapNew = false;	// 上一局最后一张快照，别让新一局第一帧先跳一下
+	memset(&snapBuf, 0, sizeof(snapBuf));
+	roomNew = false;	// 上一局的旧成员表也别留在新一局里用
+	beginFlag = false;
+	rematchCount = 0;
+	memset(rematchRx, 0, sizeof(rematchRx));
+	hashTick = 0;
+	hashValue = 0;
+
+	// socket 是非阻塞的：把内核接收缓冲里已经排队的旧字节全部读走丢掉
+	if (sock != INVALID_SOCKET) {
+		char junk[1024];
+		for (int guard = 0; guard < 512; guard++) {
+			int n = recv(sock, junk, (int)sizeof(junk), 0);
+			if (n <= 0) break;
+		}
+	}
 }
