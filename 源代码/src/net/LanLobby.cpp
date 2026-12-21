@@ -31,12 +31,9 @@
 // 广播标志位
 enum
 {
-	LAN_FL_INVITE     = 1,		// 我在 inviteTable 发着对战邀请
-	LAN_FL_ACCEPT     = 2,		// 我确认了 acceptTable（echo acceptSeq），正在握手
-	LAN_FL_INMATCH    = 4,		// 我在联机对局里
-	LAN_FL_CONNECTING = 8,		// 我在握手
-	LAN_FL_BUSY_AI    = 16,		// 我在和 AI 练球（人不在大厅里走动）
-	LAN_FL_LEAVE      = 32		// 我离开大厅了（拜拜包）
+	LAN_FL_INVITE = 1,		// 我在 inviteTable 发着对战邀请
+	LAN_FL_ACCEPT = 2,		// 我确认了 acceptTable（echo acceptSeq），正在握手
+	LAN_FL_LEAVE  = 4		// 我离开大厅了（拜拜包）
 };
 
 // 大厅广播包（一条广播 = 我现在的全部状态，不握手、不重传，靠每 60ms 一包续命）
@@ -97,10 +94,9 @@ struct PeerState
 	uint32_t invSeq;
 	int      accTable;
 	uint32_t accSeq;
-	uint16_t flags;
 
 	PeerState() : present(false), id(0), rawPos(0.0f), pos(0.0f), yaw(0.0f), shownYaw(0.0f),
-		lastSeen(0.0f), invTable(-1), invSeq(0), accTable(-1), accSeq(0), flags(0)
+		lastSeen(0.0f), invTable(-1), invSeq(0), accTable(-1), accSeq(0)
 	{
 		ip[0] = '\0';
 	}
@@ -168,9 +164,6 @@ static void sendPresence(int copies)
 	p.flags = 0;
 	if (myInvTable >= 0) p.flags |= LAN_FL_INVITE;
 	if (myAccepting) p.flags |= LAN_FL_ACCEPT;
-	if (phase == LP_MATCH) p.flags |= LAN_FL_INMATCH;
-	if (phase == LP_CONNECTING || phase == LP_STARTING) p.flags |= LAN_FL_CONNECTING;
-	if (gameState == GS_PLAYING || gameState == GS_OVER) p.flags |= LAN_FL_BUSY_AI;
 	p.playerId = myId;
 	p.inviteTable = myInvTable;
 	p.inviteSeq = myInvSeq;
@@ -335,7 +328,6 @@ static void onPresence(const LanPresencePkt& p, const sockaddr_in& from)
 	peer.invSeq = p.inviteSeq;
 	peer.accTable = (p.acceptTable >= 0 && p.acceptTable <= 7) ? p.acceptTable : -1;
 	peer.accSeq = p.acceptSeq;
-	peer.flags = p.flags;
 }
 
 // ---------------------------------------------------------------------------
