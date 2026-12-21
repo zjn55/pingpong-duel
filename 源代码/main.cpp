@@ -170,9 +170,12 @@ static void clampCameraInRoom(glm::vec3& eye)
 //   eyePos        —— 本趟的相机位置（倒影通道传 y 取反的相机位置）
 //   useReflTex    —— true = 把倒影贴图绑到 2 号贴图单元（主画面）；
 //                    false = 正在画倒影本身，2 号单元改绑阴影贴图占位，避免「自己采自己」
+//   shadowEnabled —— bool，本趟要不要采样阴影贴图：主画面 true；倒影通道传 false
+//                    （倒影本来就带水波扰动、叠在亮面地胶上只占 40% 左右，影子在里面根本看不出来，
+//                      但 5×5 PCF 的 25 次采样是片元着色器里最贵的一块，倒影通道直接跳过省很多）
 // ---------------------------------------------------------------------------
 static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
-	const glm::vec3& eyePos, bool useReflTex)
+	const glm::vec3& eyePos, bool useReflTex, bool shadowEnabled = true)
 {
 	glUniformMatrix4fv(uni.view, 1, GL_FALSE, &viewM[0][0]);
 	glUniformMatrix4fv(uni.projection, 1, GL_FALSE, &projM[0][0]);
@@ -186,9 +189,9 @@ static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 	glUniform1f(uni.lightLinear, 0.035f);
 	glUniform1f(uni.lightQuadratic, 0.012f);
 
-	// 阴影贴图
+	// 阴影贴图（shadowOn=0 时片元着色器直接跳过 5×5 PCF）
 	glUniformMatrix4fv(uni.lightSpaceMatrix, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
-	glUniform1i(uni.shadowOn, 1);
+	glUniform1i(uni.shadowOn, shadowEnabled ? 1 : 0);
 	glUniform1f(uni.shadowTexel, 1.0f / (float)SHADOW_SIZE);
 
 	// 多光源（吊灯）：逐个灯传位置和颜色（数组元素位置只查一次，缓存起来）
@@ -363,14 +366,21 @@ void display()
 	}
 
 	// ======================= 通道 2：地面倒影（镜像场景）=======================
-	// 把整个世界关于 y = 0 平面镜像后画进一张跟屏幕一样大的 FBO：
+	// 把整个世界关于 y = 0 平面镜像后画进一张 FBO：
 	// 相机在 (x, y, z)，镜像相机就是 (x, -y, z)；观察矩阵左乘一个 y 取反的镜像矩阵。
 	// 镜像后三角形绕序翻转，所以这趟临时把正面定义改成 CW，画完改回 CCW。
-	ensureReflectionFBO(WIDTH, HEIGHT);
+	//
+	// 性能：倒影 FBO 只建「半分辨率」（窗口一半宽高），并且这一趟关掉阴影采样。
+	// 倒影在地胶上经过水波扰动 + 5 次模糊采样，只占反射混合的 40% 左右，
+	// 半分辨率肉眼几乎看不出差别，但片元数只剩 1/4；原来这一趟是全屏重画 + 25 次阴影采样，
+	// 在核显上是最大头（1080p 会掉到 20 多帧）。纹理是线性过滤，采样时自动放大回全屏。
+	int reflW2 = (WIDTH + 1) / 2;
+	int reflH2 = (HEIGHT + 1) / 2;
+	ensureReflectionFBO(reflW2, reflH2);
 	bool reflOk = (reflFBO != 0);
 	if (reflOk) {
 		glBindFramebuffer(GL_FRAMEBUFFER, reflFBO);
-		glViewport(0, 0, WIDTH, HEIGHT);
+		glViewport(0, 0, reflW2, reflH2);
 		glClearColor(gFogColor.r, gFogColor.g, gFogColor.b, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -379,7 +389,7 @@ void display()
 		mirror[1][1] = -1.0f;
 		glm::mat4 reflView = camera->viewMatrix * mirror;
 		glm::vec3 eyeMirror(eye3.x, -eye3.y, eye3.z);
-		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false);
+		setFrameUniforms(reflView, camera->projMatrix, eyeMirror, false, false);
 
 		glFrontFace(GL_CW);
 		reflectingPass = true;			// drawNode 会跳过 reflective 物体（地胶本身）
