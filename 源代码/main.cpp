@@ -467,10 +467,10 @@ void printHelp()
 	std::cout << "                      Backspace 逐位删，Delete 清空，回车连接" << std::endl;
 	std::cout << "              端口固定 45678，两端必须在同一个局域网；连上后按 Enter 开局" << std::endl;
 	std::cout << "            「设置」里调音量、相机灵敏度、窗口/全屏、分辨率、帧率上限" << std::endl;
-	std::cout << "            Enter 按当前强度快速开局，Esc 主菜单退出 / 子页返回" << std::endl;
+	std::cout << "            Enter 回到球馆 / 菜单里回车进球馆，Esc 主菜单退出程序（子页返回）" << std::endl;
 	std::cout << "【自由浏览】鼠标左/右键拖动 → 旋转视角；滚轮 → 缩放" << std::endl;
 	std::cout << "            u/U 左右环绕，i/I 抬高降低，o/O 拉近拉远" << std::endl;
-	std::cout << "            空格 复位视角，F12 保存截图，q/ESC 退出" << std::endl;
+	std::cout << "            空格 复位视角，F12 保存截图，Esc 退出（比赛中 Esc 只回主菜单）" << std::endl;
 	std::cout << "【比赛】    Tab 回主菜单（比赛中随时可回）" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
 	std::cout << "            J / K / L = 击球：打向左侧 / 中间 / 右侧（轮到自己发球时也是这三个键发球）" << std::endl;
@@ -645,10 +645,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			saveScreenshotBMP("screenshot.bmp", WIDTH, HEIGHT);
 			return;
 		}
-		if (key == GLFW_KEY_Q) {				// 菜单里 Q 也退出
-			glfwSetWindowShouldClose(window, GL_TRUE);
-			return;
-		}
+		// 菜单里不再用 Q 退出：Q 紧挨着 WASD，误触就闪退太吓人；退出只认 Esc
 		return;									// 菜单里不响应移动 / 击球 / 相机
 	}
 
@@ -728,8 +725,11 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			netRematchCancel();
 			break;
 		}
-	case GLFW_KEY_Q:
-		glfwSetWindowShouldClose(window, GL_TRUE);
+		// ★比赛里 Esc 只回主菜单，不直接关程序：
+		//   以前这里会落到 Q 分支直接退出，比赛里手滑按到 Q / Esc 就整个闪退。
+		//   真要退出：回到主菜单后再按一次 Esc。
+		menuOpen();
+		std::cout << "[提示] 已回到主菜单（要退出请再按一次 Esc）" << std::endl;
 		break;
 
 	case GLFW_KEY_F12:

@@ -73,6 +73,7 @@ static Rect mainBtn[4];			// 人机对战 / 联机对战 / 设置 / 外观
 static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
 static Rect boBtn[4];			// 对战设置页：单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
+static Rect startBtn;			// 对战设置页：「开始比赛」独立按钮（选项选好再点它才开局）
 static Rect setBtn[12];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制 新手教程
 static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
@@ -164,10 +165,10 @@ static void layout()
 		ph = H * 0.875f;
 		if (ph > 560.0f) ph = 560.0f;
 	}
-	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式 + 强度 + 赛制 + 返回，要够高
+	if (menuPage == MP_DIFFICULTY) {			// 对战设置页：模式 + 强度 + 赛制 + 开始比赛 + 返回，要够高
 		pw = 520.0f;
 		if (pw > W * 0.90f) pw = W * 0.90f;
-		ph = 424.0f;
+		ph = 470.0f;
 	}
 	if (menuPage == MP_NET) {					// 联机中心：模式/赛制 + 两个 tab + 找房面板
 		pw = 620.0f;
@@ -225,9 +226,15 @@ static void layout()
 		boBtn[i].h = bh4;
 	}
 
-	diffBtn[5].x = cx - 70.0f;
-	diffBtn[5].y = panelRect.y + 340.0f;
-	diffBtn[5].w = 140.0f;
+	// 底部两个按钮：「开始比赛」（主按钮、居中偏上）+「返回」（小按钮、在下面）
+	startBtn.x = cx - 140.0f;
+	startBtn.y = panelRect.y + 334.0f;
+	startBtn.w = 280.0f;
+	startBtn.h = 54.0f;
+
+	diffBtn[5].x = cx - 75.0f;
+	diffBtn[5].y = panelRect.y + 398.0f;
+	diffBtn[5].w = 150.0f;
 	diffBtn[5].h = 40.0f;
 
 	// 设置页：七行 + 返回（多了「赛制」和「重看新手教程」，行距收到 46，起点上提到 0.22）
@@ -1252,6 +1259,8 @@ void menuDraw()
 		for (int i = 0; i < 4; i++) {
 			drawButton(boBtn[i], boNames[i], 19.0f, matchBestOf == boVals[i]);
 		}
+		// 选项都选完之后，必须专门点这个「开始比赛」才开局（点 AI 强度只是选强度）
+		drawButton(startBtn, "m_start_game", 34.0f, true);
 		drawButton(diffBtn[5], "m_back", 20.0f, false);
 	}
 	else if (menuPage == MP_SETTINGS) {
@@ -1823,6 +1832,7 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 2; i++) if (modeBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 4; i++) if (boBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
+		if (startBtn.has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
 		for (int i = 0; i < 12; i++) if (setBtn[i].has(x, y)) return true;
@@ -1894,12 +1904,19 @@ bool menuClick(double x, double y)
 		for (int i = 0; i < 4; i++) {
 			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("bounce", 0.4f); return true; }
 		}
+		// 点 AI 强度只是选中难度（变绿），不再一碰就开局
 		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;
-				menuStartMatch();
+				audioPlay("bounce", 0.4f);
 				return true;
 			}
+		}
+		// 专门的「开始比赛」按钮：选项（模式 / 强度 / 赛制）都选好了，点它才真正开局
+		if (startBtn.has(x, y)) {
+			audioPlay("bounce", 0.5f);
+			menuStartMatch();
+			return true;
 		}
 		if (diffBtn[5].has(x, y)) {
 			// 从球馆选台弹出来的：返回 = 收起面板回到馆里继续逛
@@ -2259,6 +2276,11 @@ bool menuKey(int key)
 		pendingTable = -1;
 		menuPage = MP_NONE;
 		hallWalkEnter();
+		return true;
+	}
+	if (key == GLFW_KEY_ENTER && menuPage == MP_DIFFICULTY) {
+		// 对战设置页回车 = 按当前选好的模式 / 强度 / 赛制直接开始比赛
+		menuStartMatch();
 		return true;
 	}
 

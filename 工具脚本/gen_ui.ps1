@@ -90,6 +90,7 @@ New-UiText "普通" "m_lv2.png" 44
 New-UiText "困难" "m_lv3.png" 44
 New-UiText "大师" "m_lv4.png" 44
 New-UiText "返回" "m_back.png" 38
+New-UiText "开始比赛" "m_start_game.png" 42
 New-UiText "音量" "m_volume.png" 42
 New-UiText "相机灵敏度" "m_sens.png" 42
 New-UiText "显示" "m_display.png" 42
@@ -174,7 +175,7 @@ New-UiText "WASD 移动 ・ J / K / L 击球：打向左侧 / 中间 / 右侧" "
 New-UiText "击球方式自动选：球低挑高球 ・ 球高扣杀 ・ 不高不低正常打" "m_hkF.png" 24
 New-UiText "J / K / L 也用来发球 ・ 猜球：J 猜正 L 猜反 ・ 空格 释放道具" "m_hkG.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkH.png" 24
-New-UiText "Enter 开局 / 重开 ・ 空格 释放道具（球馆里 = 选台）・ Esc 退出" "m_hkI.png" 24
+New-UiText "Enter 开局 / 重开 ・ 空格 道具（球馆 = 选台）・ Esc 返回" "m_hkI.png" 24
 New-UiText "↑" "m_k_up.png" 28
 New-UiText "↓" "m_k_down.png" 28
 New-UiText "←" "m_k_left.png" 28
