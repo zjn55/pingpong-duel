@@ -65,11 +65,13 @@ struct PersonRig {
 //   swingType —— int，-1 = 这一帧没在挥拍；否则 0 放高球 / 1 正常 / 2 扣杀
 //   swingT    —— float，挥拍进度 0~1（只在 swingType >= 0 时看）
 //   dt        —— float，这一帧的时间（秒），用来做状态平滑，避免姿势瞬跳
+//   playMode  —— bool，true = 对局中（乒乓球准备姿势：屈膝压重心、两臂弯在身前、走位带运动感）；
+//                false = 日常走路（身体直立，左右手各自与同侧腿反相前后自然摆动，肘随摆幅微屈）
 // 返回值：float，这一帧根节点该加的竖直偏移（米，负数 = 重心下沉；调用方加在 root->position.y 上）
-// 说明：只转根节点（脚底为轴）和左臂，不碰持拍臂关节和节点位置——
-//       所以手臂 IK、判定盒、球拍世界坐标完全不受影响。
+// 说明：只转根节点（脚底为轴）和左臂 /（日常模式下的）右臂，不碰持拍臂关节和节点位置——
+//       对局中手臂 IK、判定盒、球拍世界坐标完全不受影响。
 // ---------------------------------------------------------------------------
-float poseBody(PersonRig& rig, int swingType, float swingT, float dt);
+float poseBody(PersonRig& rig, int swingType, float swingT, float dt, bool playMode = true);
 
 // 默认站姿（度）
 extern const float PERSON_SCALE;

@@ -386,7 +386,7 @@ static float uposeApproach(float cur, float target, float k)
 	return cur + (target - cur) * k;
 }
 
-float poseBody(PersonRig& rig, int swingType, float swingT, float dt)
+float poseBody(PersonRig& rig, int swingType, float swingT, float dt, bool playMode)
 {
 	if (dt < 0.0f) dt = 0.0f;
 	if (dt > 0.05f) dt = 0.05f;
@@ -399,34 +399,73 @@ float poseBody(PersonRig& rig, int swingType, float swingT, float dt)
 	float fw = 1.0f - fabsf(lat);
 	if (fw < 0.0f) fw = 0.0f;
 
-	// ---- 目标姿态：走位 ----
 	float tFwd = 0.0f;			// 前倾（度，正 = 往前压）
 	float tSide = 0.0f;			// 侧倾（度，正 = 往自己右边压）
 	float tDrop = 0.0f;			// 重心下沉（米，正 = 往下）
-	// 左臂（不持拍那只手）的「准备姿势」：上臂自然垂在身侧略向前、肘弯着把前臂收在腰前，
-	// 像乒乓球运动员那样随时准备接球——不再动不动就把整条手臂举到胸口以上
-	float tShX = 16.0f, tShZ = -6.0f, tElX = 78.0f;
+	float tShX = 16.0f, tShZ = -6.0f, tElX = 78.0f;	// 左臂（不持拍那只手）
+	// 右手（持拍手）只在「日常走路」模式里由这里摆；对局里的持拍臂交给准备姿势 / 挥拍关键帧 / IK
+	float rSh = 8.0f, rEl = 20.0f, rZ = 0.0f;
+	bool poseRightNow = false;
 
-	if (wa > 0.003f) {
-		// 往前跑身体往前压，倒退时略微后仰（幅度收着点，别像鞠躬）
-		tFwd += 8.0f * wa * fwd;
-		// 横移时往移动方向压重心
-		tSide += 10.0f * wa * lat;
-		// 每迈一步沉一下（半个周期一步 → 用 2*phase 算）
-		tDrop += 0.024f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
-		// 左臂与左腿反相小幅摆动（只是肘弯着前后带一点，不甩开），横移时略微张开配平
-		float s = sinf(rig.walkPhase);
-		tShX += 14.0f * wa * fw * (-s);
-		tShZ += -4.0f * wa * lat;
-		tElX += 8.0f * wa + 10.0f * wa * fabsf(s);
+	if (!playMode) {
+		// ======== 日常走路：人怎么走就怎么摆——身体基本直立，两条手臂一前一后自然甩 ========
+		// 左手与左腿反相（左腿迈前时左手甩后），右手与右腿反相（右腿在后时右手甩前）
+		// 也就是两条手臂互相反相、各自与同侧腿反相；肘随前摆弯一点，脚步沉一点，整体松弛自然
+		tShX = 2.0f; tShZ = -4.0f; tElX = 14.0f;		// 站定：两臂自然下垂微屈
+		rSh = 8.0f; rEl = 20.0f; rZ = 0.0f;
+		poseRightNow = true;
+
+		if (wa > 0.003f) {
+			float fw2 = 1.0f - fabsf(lat) * 0.85f;		// 横移时前后摆臂幅度小一点
+			if (fw2 < 0.0f) fw2 = 0.0f;
+			float s = sinf(rig.walkPhase);
+			// 左臂与左腿反相：左腿在前（s>0）→ 左臂往后
+			tShX += 34.0f * wa * fw2 * (-s);
+			tShZ += -4.0f * wa * lat;
+			tElX += 26.0f * wa * fw2 * fmaxf(0.0f, -s) + 8.0f * wa;
+			// 右臂与右腿反相：与左腿同相（s>0 时右臂往前甩）
+			rSh += 30.0f * wa * fw2 * s;
+			rEl += 18.0f * wa * fw2 * fmaxf(0.0f, s) + 6.0f * wa;
+			rZ = 4.0f * wa * lat;
+			// 身体直立，只有一点点前倾 / 侧倾；每步稍稍一沉
+			tFwd += 3.5f * wa * fwd;
+			tSide += 6.0f * wa * lat;
+			tDrop += 0.028f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
+		}
+		else {
+			// 站定：轻微呼吸起伏
+			float br = sinf(rig.idlePhase * 2.4f);
+			tDrop += 0.005f * (0.5f + 0.5f * br);
+			tShX += 1.5f * br;
+			tElX += 2.0f * br;
+			rSh += 1.0f * br;
+			rEl += 1.5f * br;
+		}
+		swingType = -1;			// 日常走路不做挥拍发力这套
 	}
 	else {
-		// 站定：轻微呼吸起伏
-		float br = sinf(rig.idlePhase * 2.4f);
-		tDrop += 0.006f * (0.5f + 0.5f * br);
-		tFwd += 1.2f * (0.5f + 0.5f * br);
-		tShX += 1.5f * br;
-		tElX += 2.5f * br;
+		// ======== 对局中：乒乓球准备姿势（屈膝压重心、两臂都弯在身前），走位带运动感 ========
+		if (wa > 0.003f) {
+			// 往前跑身体往前压，倒退时略微后仰（幅度收着点，别像鞠躬）
+			tFwd += 8.0f * wa * fwd;
+			// 横移时往移动方向压重心
+			tSide += 10.0f * wa * lat;
+			// 每迈一步沉一下（半个周期一步 → 用 2*phase 算）
+			tDrop += 0.024f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
+			// 左臂与左腿反相小幅摆动（只是肘弯着前后带一点，不甩开），横移时略微张开配平
+			float s = sinf(rig.walkPhase);
+			tShX += 14.0f * wa * fw * (-s);
+			tShZ += -4.0f * wa * lat;
+			tElX += 8.0f * wa + 10.0f * wa * fabsf(s);
+		}
+		else {
+			// 站定：轻微呼吸起伏
+			float br = sinf(rig.idlePhase * 2.4f);
+			tDrop += 0.006f * (0.5f + 0.5f * br);
+			tFwd += 1.2f * (0.5f + 0.5f * br);
+			tShX += 1.5f * br;
+			tElX += 2.5f * br;
+		}
 	}
 
 	// ---- 目标姿态：挥拍发力 ----
@@ -498,6 +537,10 @@ float poseBody(PersonRig& rig, int swingType, float swingT, float dt)
 		rig.lShoulder->rotation.z = rig.lShZ;
 	}
 	if (rig.lElbow != NULL) rig.lElbow->rotation.x = rig.lElX;
+	// 日常走路模式：持拍那只手也按走路节奏前后自然摆（对局里不碰，交给 poseArm / IK）
+	if (poseRightNow && rig.shoulder != NULL) {
+		poseArm(rig, rSh, rEl, WRIST_BASE, rZ);
+	}
 
 	return -rig.bodyDrop;		// 负值 = 往下沉
 }

@@ -331,8 +331,9 @@ void hallWalkUpdate(float dt)
 		float dxLocal = dxw * rgtX + dzw * rgtZ;
 		float dzLocal = dxw * fwdX + dzw * fwdZ;
 		updateWalk(avatar, dxLocal, dzLocal, 0.09f, dt);
-		// 身体律动跟比赛里同一套：走位前倾/侧倾、每步一沉、左臂反相摆 + 站定呼吸
-		float bodyY = poseBody(avatar, -1, 0.0f, dt);
+		// 身体律动：球馆里是「日常走路」模式——左右手和各自的同侧腿反相、自然摆臂，身体直立；
+// 进对局后 syncPerson 会换成乒乓球准备姿势（playMode = true），两边互不干扰
+		float bodyY = poseBody(avatar, -1, 0.0f, dt, false);
 		avatar.root->position.y += bodyY;
 		lastPos = hallWalkPos;
 
