@@ -64,6 +64,15 @@ extern float specYaw;
 extern float specPitch;
 extern float specDist;
 
+// ---- 比赛中鼠标瞄准（鼠标击球）----
+// 鼠标在帧缓冲里的像素坐标（左上角原点），cursor_pos_callback 每帧更新
+extern float mouseFBX;
+extern float mouseFBY;
+// 鼠标准星指着对面半场的哪一块：0 左 / 1 中 / 2 右（以本地玩家视角为准）
+extern int aimZone;
+// 准星是不是落到了对面半场台面范围内（false = 只是大致左右，准星变暗）
+extern bool aimOnTable;
+
 // ---- 比赛相机相对玩家脚底的位置偏移（米，世界坐标）----
 // 按住 Shift + 方向键 / W S 可以现场调试，Backspace 复位
 extern glm::vec3 camOffset;

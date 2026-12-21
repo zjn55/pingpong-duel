@@ -56,7 +56,7 @@ New-UiText "回合准备" "ready.png"
 New-UiText "我方获胜" "winYou.png" 72 4 -Alpha
 New-UiText "对方获胜" "winAI.png" 72 4 -Alpha
 New-UiText "按 Enter 开始比赛" "idle.png" 44
-New-UiText "R/F/V 发球(左中右) · 击球 上排 高球 · 中排 正常 · 下排 扣杀（三列为左中右）" "help.png" 28
+New-UiText "移动鼠标瞄准落点 · 左键 正常/发球 · 右键 扣杀 · 中键/滚轮 高球 · WASD 走位" "help.png" 28
 New-UiText "力度" "powerLabel.png" 44
 New-UiText ":" "colon.png" 56 4 -Alpha
 New-UiText "谁先到 11 分且领先 2 分获胜 · 每 2 分发球换人" "rule.png" 32
@@ -170,11 +170,11 @@ New-UiText "高球 U J M ・ 正常 I K , ・ 扣杀 O L ." "m_hkA.png" 24
 New-UiText "U I O 打左边 ・ J K L 打中间 ・ M , . 打右边" "m_hkB.png" 24
 New-UiText "Shift + 方向键微调 ・ Backspace 复位相机" "m_hkC.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkD.png" 24
-New-UiText "WASD 移动 ・ R F V 发球 左中右 ・ Enter 开局" "m_hkE.png" 24
-New-UiText "高球 U J M ・ 正常 I K , ・ 扣杀 O L ." "m_hkF.png" 24
-New-UiText "落点  U I O 打左边 ・ J K L 打中间 ・ M , . 打右边" "m_hkG.png" 24
-New-UiText "Shift + 方向键 调相机 ・ Backspace 复位 ・ Esc 返回" "m_hkH.png" 24
-New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkI.png" 24
+New-UiText "WASD 移动 ・ 鼠标移动瞄准落点（左 / 中 / 右）" "m_hkE.png" 24
+New-UiText "左键 正常击球 ・ 轮到自己发球时也是左键发球" "m_hkF.png" 24
+New-UiText "右键 扣杀 ・ 中键 / 滚轮向上 高球 ・ 猜球：左键正 右键反" "m_hkG.png" 24
+New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkH.png" 24
+New-UiText "Enter 开局 / 重开 ・ 空格 释放道具 ・ Esc 退出" "m_hkI.png" 24
 New-UiText "↑" "m_k_up.png" 28
 New-UiText "↓" "m_k_down.png" 28
 New-UiText "←" "m_k_left.png" 28
@@ -234,7 +234,7 @@ New-UiText "-" "s_dash.png" 34 2 -Alpha
 
 # ---------------- 道具赛 ----------------
 New-UiText "猜球定发球" "m_coin_title.png" 46 4 -Alpha
-New-UiText "R 猜正面    F 猜反面" "m_coin_tip.png" 30 4 -Alpha
+New-UiText "左键 猜正面    右键 猜反面" "m_coin_tip.png" 30 4 -Alpha
 New-UiText "猜中了 · 你先发球" "m_coin_win.png" 34 4 -Alpha
 New-UiText "没猜中 · 对方先发球" "m_coin_lose.png" 34 4 -Alpha
 New-UiText "轮到你选" "m_pick_you.png" 26 4 -Alpha
@@ -274,15 +274,15 @@ New-UiText "教程完成，去比赛里练练吧" "m_tut_done.png" 32 4 -Alpha
 New-UiText "做得好！" "m_tut_ok.png" 38 4 -Alpha
 New-UiText "重看" "m_tut_replay.png" 26
 
-# ---- 新手教程 v2（第 44 轮）：WASD 走位 → RFV 发球 → 停球接球 → 键位 → 实战 ----
+# ---- 新手教程 v3（鼠标击球）：WASD 走位 → 鼠标瞄准左键发球 → 停球鼠标接球 → 鼠标键位 → 实战 ----
 New-UiText "第 1 步 · 按 W A S D 走一走（四个键都要按一次）" "m_tut_s1.png" 30 4 -Alpha
-New-UiText "第 2 步 · 按 R / F / V 各发一个球（左 / 中 / 右）" "m_tut_s2.png" 30 4 -Alpha
-New-UiText "第 3 步 · 先走一步，再按 R / F / V 发球" "m_tut_s3.png" 30 4 -Alpha
-New-UiText "第 4 步 · 球停在你面前，按 J / K / L 打回去" "m_tut_s4.png" 30 4 -Alpha
-New-UiText "第 5 步 · U I O / M , . 也是击球键，只是方向不同" "m_tut_s5.png" 30 4 -Alpha
+New-UiText "第 2 步 · 移动鼠标瞄准左 / 中 / 右，各按一次左键发球" "m_tut_s2.png" 30 4 -Alpha
+New-UiText "第 3 步 · 先按 W A S D 走一步，再瞄准左键发球" "m_tut_s3.png" 30 4 -Alpha
+New-UiText "第 4 步 · 球停在你面前，用 左键 / 右键 / 中键 各打一次" "m_tut_s4.png" 30 4 -Alpha
+New-UiText "第 5 步 · 准星定落点：左键正常 右键扣杀 中键/滚轮高球" "m_tut_s5.png" 30 4 -Alpha
 New-UiText "第 6 步 · 和入门 AI 打一局，打完就毕业" "m_tut_s6.png" 30 4 -Alpha
-New-UiText "按 J / K / L 把球打回去！" "m_tut_hit_go.png" 30 4 -Alpha
-New-UiText "走到球那里，再按击球键打回去" "m_tut_walk_hit.png" 26 4 -Alpha
+New-UiText "用鼠标 左键 / 右键 / 中键 把球打回去！" "m_tut_hit_go.png" 30 4 -Alpha
+New-UiText "走到球那里，再用鼠标点击打回去" "m_tut_walk_hit.png" 26 4 -Alpha
 New-UiText "Enter 继续" "m_tut_enter.png" 22 4 -Alpha
 New-UiText "Esc 退出教程" "m_tut_esc.png" 22 4 -Alpha
 
@@ -290,6 +290,15 @@ New-UiText "Esc 退出教程" "m_tut_esc.png" 22 4 -Alpha
 foreach ($ch in @("W", "A", "S", "D", "R", "F", "V", "J", "K", "L")) {
     New-UiText $ch ("m_key_" + $ch.ToLower() + ".png") 40 6 -Alpha
 }
+
+# 鼠标击球的新贴图：落点区「左 / 中 / 右」+ 鼠标键「左键 / 右键 / 中键」
+# （准星旁边的落点标签、教程第 2 / 4 步的进度块都用它们）
+New-UiText "左" "m_aim_l.png" 40 6 -Alpha
+New-UiText "中" "m_aim_m.png" 40 6 -Alpha
+New-UiText "右" "m_aim_r.png" 40 6 -Alpha
+New-UiText "左键" "m_mouse_l.png" 40 6 -Alpha
+New-UiText "右键" "m_mouse_r.png" 40 6 -Alpha
+New-UiText "中键" "m_mouse_m.png" 40 6 -Alpha
 
 # 开场小对话
 New-UiText "第一次来？" "m_tut_dlg_title.png" 34 4 -Alpha

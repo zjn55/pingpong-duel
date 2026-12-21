@@ -518,16 +518,11 @@ static bool keyIsHot(const char* tex)
 	if (tex == NULL) return false;
 
 	// 一个一个比对，别用 strstr —— "m_k_l" 会误命中 "m_k_lb"
+	// 击球已经改成鼠标（准星 + 左右中键），键盘上只剩走位和功能键要亮
 	static const char* hot[] = {
 		"m_k_w", "m_k_a", "m_k_s", "m_k_d",						// 移动
-		"m_k_r", "m_k_f", "m_k_v",								// 发球
-		"m_k_u", "m_k_i", "m_k_o",								// 击球：左
-		"m_k_j", "m_k_k", "m_k_l",								// 击球：中
-		"m_k_m", "m_k_comma", "m_k_dot",						// 击球：右
 		"m_k_enter", "m_k_esc", "m_k_tab",						// 开局 / 退出 / 回菜单
-		"m_k_shift", "m_k_bksp",								// 相机微调 / 复位
-		"m_k_f1", "m_k_f2", "m_k_f12",							// 判定框 / 帧率 / 截图
-		"m_k_up", "m_k_down", "m_k_left", "m_k_right"			// 相机微调方向
+		"m_k_f1", "m_k_f2", "m_k_f12"							// 判定框 / 帧率 / 截图
 	};
 	for (int i = 0; i < (int)(sizeof(hot) / sizeof(hot[0])); i++) {
 		if (strcmp(hot[i], tex) == 0) return true;
