@@ -54,7 +54,7 @@ struct PersonRig {
 		lShoulder(NULL), lElbow(NULL),
 		walkPhase(0.0f), walkAmount(0.0f), walkLateral(0.0f), walkFwd(0.0f),
 		bodyLeanFwd(0.0f), bodyLeanSide(0.0f), bodyDrop(0.0f), idlePhase(0.0f),
-		lShX(6.0f), lShZ(-8.0f), lElX(40.0f) {}
+		lShX(16.0f), lShZ(-6.0f), lElX(78.0f) {}
 };
 
 // ---------------------------------------------------------------------------

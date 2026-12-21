@@ -1843,8 +1843,7 @@ static void syncPerson(int side, float dt)
 		rig.walkAmount = 0.0f; rig.walkFwd = 0.0f; rig.walkLateral = 0.0f;
 		rig.bodyLeanFwd = 0.0f; rig.bodyLeanSide = 0.0f; rig.bodyDrop = 0.0f;
 		if (rig.root != NULL) { rig.root->rotation.x = 0.0f; rig.root->rotation.z = 0.0f; }
-		if (rig.lShoulder != NULL) { rig.lShoulder->rotation.x = 0.0f; rig.lShoulder->rotation.z = 0.0f; }
-		if (rig.lElbow != NULL) rig.lElbow->rotation.x = 8.0f;
+		// 左臂交给 poseSit 摆（弯肘搭腿），这里不再强行归零
 	}
 	else {
 		// 步态要「相对小人自己」的位移：1 号位面朝 +Z，世界 x / z 都要取反

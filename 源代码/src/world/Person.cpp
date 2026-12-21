@@ -192,17 +192,19 @@ void poseArm(PersonRig& rig, float shoulderDeg, float elbowDeg, float wristDeg, 
 }
 
 // ---------------------------------------------------------------------------
-// 挥拍姿势关键帧：每个球种三组角度（引拍 → 击球瞬间 → 随挥）
+// 挥拍姿势关键帧：每个球种三组角度（准备/引拍 → 击球瞬间 → 随挥）
 // 字段顺序：{ 肩抬头角, 肩侧摆角, 肘, 腕 }
-//   0 放高球：拍子先举高，再从上往下削到低位击球（击球点在腰腹高度，之后继续往下）
-//   1 扣杀　：举过头顶，在高位（额头以上）击球，然后一路往下压
-//   2 普通球：从右下往左上抹（引拍在身体右下方，击球后随挥甩到左上方）
-// 说明：三组动作的「击球瞬间」高度差拉开了，判定盒才谈得上各管一段高度
+//   0 放高球：屈肘把拍收在身前低位，击球时肘仍弯着、手腕往上一抖把球挑起来，随挥顺势抬臂
+//   1 扣杀　：高引拍（拍在脑后、肘弯着蓄力）→ 击球时屈肘下压 + 手腕猛甩，随挥收到身前
+//   2 普通球：右前方屈肘引拍 → 转肩送肘、肘保持弯曲，靠前臂和手腕把球抽出去，随挥抹到左前
+// 说明：1) 三组动作的「击球瞬间」拍面高度差和原来对齐（~0.98 / ~1.28 / ~1.02 米），
+//          判定盒是按拍面实时算的，所以框的大小和高度手感不变；
+//       2) 肘角全程保持 58°~105° 的弯曲，不再有「直着胳膊硬抡」的木棍感
 // ---------------------------------------------------------------------------
 const ArmPose SWING_KEYS[3][3] = {
-	{ { 115.0f,  4.0f, 50.0f,  15.0f }, { 45.0f,   4.0f, 85.0f,  25.0f }, { 12.0f,   4.0f, 40.0f,   5.0f } },
-	{ { 200.0f,  0.0f, 60.0f, -15.0f }, { 140.0f,  0.0f, 25.0f, -25.0f }, { 40.0f,   0.0f, 55.0f, -25.0f } },
-	{ { 12.0f,  32.0f, 55.0f,   0.0f }, { 72.0f,  20.0f, 32.0f,  -8.0f }, { 112.0f, 34.0f, 45.0f,   0.0f } }
+	{ { 55.0f,  10.0f, 105.0f,  10.0f }, { 48.0f,   6.0f, 88.0f,  32.0f }, { 95.0f,  10.0f, 72.0f,   8.0f } },
+	{ { 188.0f,  8.0f,  92.0f, -18.0f }, { 130.0f,  6.0f, 66.0f, -38.0f }, { 62.0f,  12.0f, 58.0f, -22.0f } },
+	{ { 24.0f,  30.0f,  88.0f,   4.0f }, { 64.0f,  18.0f, 66.0f, -14.0f }, { 110.0f, 32.0f, 58.0f,  -4.0f } }
 };
 
 // ---------------------------------------------------------------------------
@@ -401,27 +403,30 @@ float poseBody(PersonRig& rig, int swingType, float swingT, float dt)
 	float tFwd = 0.0f;			// 前倾（度，正 = 往前压）
 	float tSide = 0.0f;			// 侧倾（度，正 = 往自己右边压）
 	float tDrop = 0.0f;			// 重心下沉（米，正 = 往下）
-	float tShX = 6.0f, tShZ = -8.0f, tElX = 40.0f;	// 左臂：默认微屈放身侧
+	// 左臂（不持拍那只手）的「准备姿势」：上臂自然垂在身侧略向前、肘弯着把前臂收在腰前，
+	// 像乒乓球运动员那样随时准备接球——不再动不动就把整条手臂举到胸口以上
+	float tShX = 16.0f, tShZ = -6.0f, tElX = 78.0f;
 
 	if (wa > 0.003f) {
-		// 往前跑身体往前压，倒退时略微后仰
-		tFwd += 11.0f * wa * fwd;
+		// 往前跑身体往前压，倒退时略微后仰（幅度收着点，别像鞠躬）
+		tFwd += 8.0f * wa * fwd;
 		// 横移时往移动方向压重心
-		tSide += 13.0f * wa * lat;
+		tSide += 10.0f * wa * lat;
 		// 每迈一步沉一下（半个周期一步 → 用 2*phase 算）
 		tDrop += 0.024f * wa * (0.5f - 0.5f * cosf(2.0f * rig.walkPhase));
-		// 左臂与左腿反相摆动；横移时往反方向张开配平
+		// 左臂与左腿反相小幅摆动（只是肘弯着前后带一点，不甩开），横移时略微张开配平
 		float s = sinf(rig.walkPhase);
-		tShX += 30.0f * wa * fw * (-s);
-		tShZ += -10.0f * wa * lat;
-		tElX += 14.0f * wa + 14.0f * wa * fabsf(s);
+		tShX += 14.0f * wa * fw * (-s);
+		tShZ += -4.0f * wa * lat;
+		tElX += 8.0f * wa + 10.0f * wa * fabsf(s);
 	}
 	else {
 		// 站定：轻微呼吸起伏
 		float br = sinf(rig.idlePhase * 2.4f);
 		tDrop += 0.006f * (0.5f + 0.5f * br);
 		tFwd += 1.2f * (0.5f + 0.5f * br);
-		tElX += 3.0f * br;
+		tShX += 1.5f * br;
+		tElX += 2.5f * br;
 	}
 
 	// ---- 目标姿态：挥拍发力 ----
@@ -441,27 +446,29 @@ float poseBody(PersonRig& rig, int swingType, float swingT, float dt)
 			float k = 1.0f - u;
 			drive = k * k * (3.0f - 2.0f * k);
 		}
-		if (swingType == 0) {					// 放高球：沉下去往上一挑
+		if (swingType == 0) {					// 放高球：沉下去往上一挑；左手压住不乱动
 			tDrop += 0.085f * drive;
-			tFwd += 9.0f * drive;
-			tShX += 26.0f * drive;
-			tShZ += -20.0f * drive;
+			tFwd += 7.0f * drive;
+			tShX += -6.0f * drive;
+			tShZ += 4.0f * drive;
+			tElX += 6.0f * drive;
 		}
-		else if (swingType == 2) {				// 扣杀：引拍挺身，击球往前压并把重心砸下去
+		else if (swingType == 2) {				// 扣杀：引拍挺身，击球往前压并把重心砸下去；
+			// 左手只抬到胸前偏左、肘仍然弯着（像排球/网球扣杀时另一只手找球保持平衡），不举过头
 			float rise = (t < SWING_IMPACT_T)
 				? sinf(t / SWING_IMPACT_T * 3.14159265f) : 0.0f;
 			tDrop += -0.05f * rise + 0.06f * drive;
-			tFwd += 24.0f * drive;
-			tShX += 34.0f * drive;
-			tShZ += -38.0f * drive;
-			tElX += 8.0f * drive;
+			tFwd += 18.0f * drive;
+			tShX += 26.0f * drive;
+			tShZ += -6.0f * drive;
+			tElX += -22.0f * drive;
 		}
-		else {									// 正常击球：往前送肩
+		else {									// 正常击球：往前送肩；左手收在身前顺势一带
 			tDrop += 0.035f * drive;
-			tFwd += 14.0f * drive;
-			tShX += 20.0f * drive;
-			tShZ += -30.0f * drive;
-			tElX += -12.0f * drive;
+			tFwd += 10.0f * drive;
+			tShX += 4.0f * drive;
+			tShZ += 6.0f * drive;
+			tElX += 8.0f * drive;
 		}
 		// 挥拍时横移的侧倾让位给发力前倾
 		tSide *= 1.0f - 0.5f * drive;
@@ -659,6 +666,12 @@ void poseSit(PersonRig& rig, float t)
 			WRIST_BASE,
 			8.0f * t);
 	}
+	// 左手同样弯着肘搭到腿上（t = 0 时正好接回站姿：肩 16 / 肘 78）
+	if (rig.lShoulder != NULL) {
+		rig.lShoulder->rotation.x = 16.0f + 18.0f * t;
+		rig.lShoulder->rotation.z = -6.0f + 14.0f * t;
+	}
+	if (rig.lElbow != NULL) rig.lElbow->rotation.x = 78.0f - 20.0f * t;
 
 	rig.walkAmount = 0.0f;
 }
