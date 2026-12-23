@@ -424,11 +424,14 @@ void display()
 	{
 		bool trailOn = ball.active && !ball.held &&
 			(gameState == GS_PLAYING || gameState == GS_OVER);
-		int trailNodes = 9;						// 中档：适中拖尾，不挡视野
+		int trailNodes = 8;						// 正常基准力度（1.00）：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			if (hs.lastShotTier >= 2) trailNodes = 14;		// 重档：拖尾更长一些
-			else if (hs.lastShotTier <= 0) trailNodes = 5;	// 轻档：短促拖尾
+			// 连续力度 0.90~1.30 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
+			float p = hs.lastShotPower;
+			if (p < 0.90f) p = 0.90f;
+			if (p > 1.30f) p = 1.30f;
+			trailNodes = 6 + (int)((p - 0.90f) / 0.40f * 8.0f + 0.5f);
 		}
 		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
@@ -619,8 +622,8 @@ static int timingCodeFor(float offset, bool valid)
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
 // 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
-//       按下时机决定所在甜区档位：内圈甜区 = 重档，中圈正常 = 中档，外圈勉强 = 轻档；
-//       偏早球偏短，偏晚球偏长。
+//       按下时机只决定击球质量：越靠近最佳时机力度越大，在 0.90~1.30 之间连续变化（不再分档）；
+//       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J 猜正、L 猜反。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
@@ -677,11 +680,10 @@ static void keyboardHitNow(int zone)
 		offset = 0.0f;				// 没来球纯空挥
 		timingCode = 1;
 	}
-	int tier = valid ? shotTierForTiming(offset) : 0;
 
 	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
-	if (guest) netPushSwing(tier, zone, act, timingCode);
-	sideSwingAutoTiered(ls, zone, tier, offset);
+	if (guest) netPushSwing(1, zone, act, timingCode);
+	sideSwingAutoTiered(ls, zone, 1, offset);
 }
 
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mode)

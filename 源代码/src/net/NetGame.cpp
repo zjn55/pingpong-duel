@@ -1556,15 +1556,15 @@ static void decodeSwingInput(int code, int& action, int& zone, int& tier, int& t
 	timingCode = (v / 27) % 5;		// 0 甜 / 1 正常早 / 2 正常晚 / 3 勉强早 / 4 勉强晚
 }
 
-// 客机只同步「时机档位」，主机按代表性偏差还原（够决定偏短/偏长与甜区/正常/勉强）
+// 客机只同步「时机档位」，主机按代表性偏差还原连续力度与偏短/偏长
 static float timingOffsetFromCode(int timingCode)
 {
 	switch (timingCode) {
-	case 0: return 0.0f;
-	case 1: return 0.07f;
-	case 2: return -0.07f;
-	case 3: return 0.15f;
-	default: return -0.15f;
+	case 0: return 0.0f;		// 最佳时机：力度 1.30
+	case 1: return 0.08f;		// 正常偏早：力度约 1.14
+	case 2: return -0.08f;		// 正常偏晚：力度约 1.14
+	case 3: return 0.20f;		// 勉强偏早：力度 0.90
+	default: return -0.20f;		// 勉强偏晚：力度 0.90
 	}
 }
 

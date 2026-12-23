@@ -81,9 +81,9 @@ void ballHoldAt(const glm::vec3& handPos)
 //   from   —— glm::vec3，出球点（就是击球瞬间球所在的位置，绝不改写它）
 //   vel    —— glm::vec3，初速度（m/s）
 //   hitter —— int，这一拍是谁打的（0 玩家 / 1 AI）
-//   tier   —— int，击球档位（0 轻 / 1 中 / 2 重），决定用哪一档击球音效
+//   power  —— float，连续击球力度倍率（0.90~1.30），决定播放哪一档强度的击球音效
 // ---------------------------------------------------------------------------
-void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, int tier)
+void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power)
 {
 	ball.pos = from;
 	ball.vel = vel;
@@ -95,10 +95,19 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, int tie
 	ball.lastBounceSide = -1;
 	ball.lifeTime = 0.0f;
 	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间；
-	// 三档用三种不同的击球声：轻档闷而轻、中档清脆、重档更亮更响
-	if (tier <= 0)      audioPlay("hit_light", 0.62f);
-	else if (tier >= 2) audioPlay("hit_heavy", 0.95f);
-	else                audioPlay("hit_mid", 0.78f);
+	// 用轻 / 中 / 重三种采样覆盖连续力度区间，并让音量随力度轻微变化，避免所有球一个响度
+	if (power < 1.00f) {
+		float g = 0.60f + (power - 0.90f) * 0.80f;		// 0.90→0.60，接近 1.00→0.68
+		audioPlay("hit_light", g);
+	}
+	else if (power < 1.18f) {
+		float g = 0.74f + (power - 1.00f) * 0.55f;		// 1.00→0.74，接近 1.18→0.84
+		audioPlay("hit_mid", g);
+	}
+	else {
+		float g = 0.88f + (power - 1.18f) * 0.40f;		// 1.18→0.88，1.30→0.93
+		audioPlay("hit_heavy", g);
+	}
 	syncBallNode();
 }
 
@@ -233,7 +242,7 @@ glm::vec3 shotTarget(int side, int action, int zone, float power)
 //   这样球一定在 t 秒后落在 T 点上，落点区域 100% 可控。
 //   最后做一次「过网保险」：若在 z=0 处高度不够，就抬高弧顶重算。
 // ---------------------------------------------------------------------------
-// 给定落点 T 与弧顶高度反解初速度（solveShot / solveShotTiered 共用）
+// 给定落点 T 与弧顶高度反解初速度（solveShot / solveShotByTiming 共用）
 static glm::vec3 solveShotToTarget(const glm::vec3& from, glm::vec3 T, float apex)
 {
 	for (int iter = 0; iter < 6; iter++) {
@@ -279,19 +288,16 @@ glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float
 	return solveShotToTarget(from, T, apex);
 }
 
-glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
-	float power, int tier, float aimErrX, float depthDelta, int quality)
+glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zone,
+	float power, float timingNorm, float aimErrX, float depthDelta)
 {
-	if (tier < 0) tier = 0;
-	if (tier > 2) tier = 2;
-	(void)tier;
 	if (action < 0) action = 0;
 	if (action > 2) action = 2;
-	if (quality < 0) quality = 0;
-	if (quality > 2) quality = 2;
+	if (timingNorm < 0.0f) timingNorm = 0.0f;
+	if (timingNorm > 1.0f) timingNorm = 1.0f;
 
 	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
-	// 再由质量力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
+	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
 	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
 	depth += (action == 0) ? 0.04f : ((action == 2) ? -0.02f : 0.0f);
 	if (depth > 1.26f) depth = 1.26f;			// 质量再好也先落在台内
@@ -300,7 +306,7 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	if (depth < 0.12f) depth = 0.12f;
 	if (depth > 1.85f) depth = 1.85f;			// 允许偏晚时打出底线判出界
 
-	// 横向：沿用左/中/右区域，再叠加甜区/时机误差与左右偏差
+	// 横向：沿用左/中/右区域，再叠加时机误差与左右偏差
 	float lx;
 	if (zone == 0)      lx = -randRange(0.28f, 0.60f);
 	else if (zone == 2) lx = randRange(0.28f, 0.60f);
@@ -313,12 +319,17 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	float wz = (side == 0) ? -depth : depth;
 	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
 
-	// 弧线：高球随质量更高；正常球/扣杀随质量更快更平（三者的速度向量明显不同）
+	// 弧线：高球随连续时机质量平滑升降；正常球/扣杀随力度更快更平（三者速度向量明显不同）
 	float apex;
 	if (action == 0) {
-		float h = ACTION_APEX[0];
-		if (quality == 0)      h = 1.28f;			// 甜区放高球：更高
-		else if (quality == 2) h = 0.64f;			// 勉强回球：只比正常球略高，不突然变完整高球
+		// timingNorm 0（完美）→ 1.28m；0.5（一般）→ 原正常高球 1.10m；1（最差）→ 0.64m
+		float sweet = 1.0f - timingNorm * 2.0f;
+		if (sweet < 0.0f) sweet = 0.0f;
+		float weak = (timingNorm - 0.5f) * 2.0f;
+		if (weak < 0.0f) weak = 0.0f;
+		float h = ACTION_APEX[0]
+			+ sweet * (1.28f - ACTION_APEX[0])
+			+ weak * (0.64f - ACTION_APEX[0]);
 		apex = TABLE_HEIGHT + h;
 	}
 	else if (action == 2) {
@@ -327,7 +338,6 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	else {
 		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
 	}
-	// 轻档只削力度，不再额外抬高弧线，避免轻档回球突然变成高球
 	return solveShotToTarget(from, T, apex);
 }
 
