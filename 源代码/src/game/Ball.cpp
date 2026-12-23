@@ -289,12 +289,10 @@ glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float
 }
 
 glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zone,
-	float power, float timingNorm, float aimErrX, float depthDelta)
+	float power, float aimErrX, float depthDelta)
 {
 	if (action < 0) action = 0;
 	if (action > 2) action = 2;
-	if (timingNorm < 0.0f) timingNorm = 0.0f;
-	if (timingNorm > 1.0f) timingNorm = 1.0f;
 
 	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
 	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
@@ -318,15 +316,11 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	float wz = (side == 0) ? -depth : depth;
 	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
 
-	// 弧线：timingNorm 0.5（偏差 100ms）对应原版无档位弧顶；
-	// 0（最佳）时高球更高，1（最差）时高球明显压低；正常球/扣杀随力度更快更平。
+	// 弧线：以原版无档位轨迹为基准（power=1.0 时高球=1.10m、正常=0.55m、扣杀=0.32m）；
+	// 力度越大高球越高、正常/扣杀越平越快；力度小只稍微影响，不会突然塌成软球。
 	float apex;
 	if (action == 0) {
-		float sweet = 1.0f - timingNorm * 2.0f;
-		if (sweet < 0.0f) sweet = 0.0f;
-		float weak = timingNorm * 2.0f - 1.0f;
-		if (weak < 0.0f) weak = 0.0f;
-		float h = ACTION_APEX[0] + sweet * 0.18f - weak * 0.46f;
+		float h = ACTION_APEX[0] + (power - 1.0f) * 0.60f;	// 1.30→1.28m，1.00→1.10m，0.90→1.04m
 		apex = TABLE_HEIGHT + h;
 	}
 	else if (action == 2) {
@@ -334,6 +328,12 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	}
 	else {
 		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
+		// 贴台低球正常平打：击球点越接近台面，弧顶越低越平，避免看起来像在高抛；
+		// 正常高度来球（约 0.95m 以上）仍保持原版弧顶不变。
+		float low = (TABLE_HEIGHT + 0.19f - from.y) / 0.19f;	// 0.95m→0，0.76m→1
+		if (low < 0.0f) low = 0.0f;
+		if (low > 1.0f) low = 1.0f;
+		apex -= low * 0.28f;
 	}
 	return solveShotToTarget(from, T, apex);
 }

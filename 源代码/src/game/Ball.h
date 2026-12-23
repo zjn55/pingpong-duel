@@ -54,12 +54,12 @@ void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 //   power  —— 力度系数（目前固定 1.0，越大落点越深、弧线略微压低）
 glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power);
 
-// 连续时机版：动作（高球 / 正常 / 扣杀）仍按球的高度自动选，并保留各自的弧线与落点深浅；
-// timingNorm 是归一化时机误差（0 = 完美，1 = 最差），连续决定高球弧顶高度与失误程度；
-// power 是整体速度倍率（含道具加成与时机力度）；aimErrX 是左右偏差（米，世界坐标）；
+// 连续力度版：动作（高球 / 正常 / 扣杀）仍按球的高度自动选，并保留各自的弧线与落点深浅；
+// power 是整体速度倍率（含道具加成与时机力度 0.90~1.30）：高球弧顶与正常/扣杀弧线随力度连续变化，
+// power=1.0 时与原版无档位轨迹完全一致；aimErrX 是左右偏差（米，世界坐标）；
 // depthDelta 是纵深偏差（米，正 = 更深/更长，负 = 更短）。
 glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zone,
-	float power, float timingNorm, float aimErrX, float depthDelta);
+	float power, float aimErrX, float depthDelta);
 
 // 发球专用轨迹解算：先落在发球方自己半场，再越过球网落到对方半场
 // 参数：
