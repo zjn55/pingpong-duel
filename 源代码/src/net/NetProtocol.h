@@ -169,9 +169,13 @@ struct NetSnapshotPkt
 
 	// ---- 道具赛（联机）：主机跑规则，客机照抄着画 ----
 	// 猜球、选道具、道具效果全都由主机算，客机只负责显示和自己的按键
-	uint8_t  coinPhase;		// 0 没有 / 1 猜球 / 2 展示结果
+	uint8_t  coinPhase;		// 0 没有 / 1 等藏球 / 2 等猜 / 3 展示结果
 	uint8_t  coinServFirst;	// 猜球结果：谁先发球（0 / 1）
 	float    coinClock;		// 猜球倒计时
+	int8_t   coinGuesser;	// 随机决定的猜球方
+	int8_t   coinHider;		// 藏球方 = 1 - coinGuesser
+	int8_t   coinSide;		// 球藏在哪边 (-1 还没藏 / 0 左 / 1 右)
+	int8_t   coinGuess;		// 猜球方猜的边 (-1 还没猜 / 0 左 / 1 右)
 	uint8_t  pickPhase;		// 0 / 1 等发球 / 2 展示
 	uint8_t  pickTurn;		// 轮到哪一侧
 	uint8_t  pickFirst;		// 谁先选

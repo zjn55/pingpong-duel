@@ -83,11 +83,13 @@ extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
 extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
-// ---- 道具赛：对面台面上的三块道具板（左 / 中 / 右）----
-// 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡
+// ---- 道具赛：悬在球网上方的三个悬浮道具（左 / 中 / 右）----
+// 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡，也不挡球
 extern SceneNode* itemPad[3];		// 0 左（红）/ 1 中（黄）/ 2 右（蓝）
-// 道具墙所在的 z 平面（在 AI 半场靠网的位置）：球穿过这个平面时判「进了哪一格」
-extern const float ITEM_WALL_Z;
+extern const float ITEM_FLOAT_X[3];	// 三个悬浮道具的中心 x（-0.36 / 0 / +0.36）
+extern const float ITEM_FLOAT_Y;	// 悬浮道具的中心高度（台面上方，球网之上）
+extern const float ITEM_FLOAT_Z;	// 悬浮道具所在平面（球网正上方 z = 0）
+extern const float ITEM_WALL_Z;		// 旧名保留，等于 ITEM_FLOAT_Z
 
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球

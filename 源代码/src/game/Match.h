@@ -69,32 +69,34 @@ struct MatchState
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
 
-	// ---- 道具赛：每局结束后的「发球选道具」----
-	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
+	// ---- 道具赛：每次大比分结束后发一球选道具 ----
+	// pickPhase：0 = 没在选；1 = 等本轮选的人发球打悬浮道具；2 = 展示结果
 	int pickPhase = 0;
 	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 当前这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
+	int pickZone = -1;			// 当前这一球击中的道具格（0 左 / 1 中 / 2 右 / -1 还没击中）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
 	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
 	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
 	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
-	bool pickShow = false;		// 三格道具墙是否要显示
+	bool pickShow = false;		// 悬浮道具是否要显示
 
-	// ---- 轮流选：先 0 侧再 1 侧（两人对局，谁都躲不掉）----
-	int pickTurn = 0;					// 现在轮到哪一侧选（0 / 1）
-	int pickFirst = 0;					// 这一轮谁先选（输的人先选；开局是后发球的人先选）
-	int pickBroken = -1;				// 被先选走、已经碎掉的那一格（后手只能二选一）
-	float pickBreakT = 0.0f;			// 碎墙动画进度 0→1（1 = 已经收干净）
+	// ---- 发球选道具：单机只玩家发一发，AI 随机拿；联机双方各发一发 ----
+	int pickTurn = 0;					// 现在轮到哪一侧发球（0 / 1）
+	int pickFirst = 0;					// 这一轮谁先选（0 / 1）
+	int pickBroken = -1;				// 保留字段（不再碎板，恒为 -1）
+	float pickBreakT = 0.0f;			// 保留字段
 	int pickGot[2] = { -1, -1 };		// 两侧各自选到的道具
 	bool pickHalfOf[2] = { false, false };	// 两侧这次是不是减半
 
-	// ---- 开局猜球：定谁先发球（和真实比赛开球一样，猜正反）----
-	int coinPhase = 0;					// 0 不用猜 / 1 等玩家猜 / 2 展示结果
+	// ---- 开局猜球：一人把球藏到球台下左边/右边，另一人猜（谁猜随机）----
+	int coinPhase = 0;					// 0 不用猜 / 1 等藏球方选左右 / 2 等猜球方猜左右 / 3 展示结果
 	float coinClock = 0.0f;				// 阶段倒计时
-	int coinFace = -1;					// 掷出来的面：0 正 / 1 反
-	int coinGuess = -1;					// 玩家猜的面
-	int coinServFirst = 0;				// 猜球结果：谁先发球（0 玩家 / 1 对手）
-	bool coinPlayerWon = false;			// 玩家猜中了没（HUD 显示用）
+	int coinGuesser = 0;				// 随机决定的猜球方（0 / 1）
+	int coinHider = 1;					// 藏球方 = 1 - coinGuesser
+	int coinSide = -1;					// 球藏在哪边：0 左 / 1 右 / -1 还没藏
+	int coinGuess = -1;					// 猜球方猜的边：0 左 / 1 右
+	int coinServFirst = 0;				// 猜球结果：谁先发球（0 / 1）
+	bool coinPlayerWon = false;			// 0 号位（主控/房主）拿到先发球了吗（HUD 显示用）
 };
 extern MatchState match;
 
@@ -112,7 +114,6 @@ struct PlayerState
 	int pendingZone = 1;
 	bool pendingAuto = false;			// true = 这一拍不预设动作，按球的高度自动选击球方式（玩家 J/K/L）
 	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
-	int pendingTier = 1;				// 这一拍力度档：0 轻 / 1 中 / 2 重
 	float pendingTiming = 0.0f;			// 按下击球时相对最佳时机的偏差（秒，正 = 偏早，负 = 偏晚）
 	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
 	float slideFrom = 0.0f;				// 自动够球：起始 x
@@ -160,9 +161,9 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机决定甜区档位 ----
-	int   lastShotTier = 1;				// 最近一拍力度档：0 轻 / 1 中 / 2 重
-	int   lastShotQuality = 1;			// 最近一拍时机：0 甜区 / 1 正常 / 2 勉强
+	// ---- 击球机制：按下时机连续决定力度（0.90~1.30，不再分档）----
+	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.30，只由时机决定，不含道具加成）
+	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
 	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
 	float shotFeedbackT = 0.0f;			// 击球反馈文字 / 光环剩余时间
@@ -189,12 +190,13 @@ void matchStart();					// 开一局（Enter）
 void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
-// ---- 击球时机甜区 + 三档力度 ----
-// 按下 J/K/L 立即挥拍；按下时机落在内圈甜窗 / 中圈正常窗 / 外圈，分别对应重档 / 中档 / 轻档。
-extern const float SHOT_SWEET_WINDOW;			// 内圈甜窗（秒，±）→ 重档
-extern const float SHOT_NORMAL_WINDOW;			// 中圈正常窗（秒，±）→ 中档
-int   shotTimingQuality(float timingOffset);	// 时机偏差 → 0 甜区 / 1 正常 / 2 勉强
-int   shotTierForTiming(float timingOffset);		// 时机偏差 → 2 重(甜区) / 1 中(正常) / 0 轻(勉强)
+// ---- 击球时机 → 连续力度 ----
+// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.30 之间连续变化，不再分三档。
+extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
+extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
+extern const float SHOT_POWER_WINDOW;			// 时机偏差达到 ±200ms 时力度降到最低 0.90
+int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.30 ~ 0.90
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
@@ -205,7 +207,7 @@ bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 按来球高度自动选（低的挑高球 / 中间正常打 / 高的扣杀），而且整个判定窗里会跟着球高动态重挑。
 int autoSwingActionForHeight(float ballY);	// 单看球高选动作（0 高球 / 1 正常 / 2 扣杀）
 bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
-// 带力度档与时机偏差的自动挥拍入口（玩家按下 / AI 走这里）
+// 带时机偏差的自动挥拍入口（玩家按下 / AI / 联机转发走这里）；tier 仅为旧联机字节兼容保留，不参与力度
 bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);
 
 // ---- 道具赛 ----
@@ -219,8 +221,9 @@ int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
 int  itemPickFirst();						// 这一轮谁先选（0 / 1）
 int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）
 int  itemPickZone();						// 这一球穿到了哪一格（-1 = 还在飞）
-int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 猜 / 2 展示结果
-bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 0 正 / 1 反）
+int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 等藏球 / 2 等猜 / 3 展示结果
+// 猜球阶段输入（联机/单机都走这里）：side —— 0/1 操作方；choice —— 0 左 / 1 右（-1 忽略）
+bool coinAction(int side, int choice);
 float itemPickClock();						// 当前阶段剩余秒数
 const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
 int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
