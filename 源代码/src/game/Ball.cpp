@@ -259,12 +259,14 @@ static glm::vec3 solveShotToTarget(const glm::vec3& from, glm::vec3 T, float ape
 
 		glm::vec3 v((T.x - from.x) / t, vy, (T.z - from.z) / t);
 
-		// 过网保险：z=0 处至少比网顶高 5cm
+		// 过网保险：z=0 处至少高出网顶一个球半径 + 10cm。
+// 物理积分是分帧的半隐式欧拉，实际飞行高度会比解析抛物线略低
+//（掉帧到 30fps 时误差可达 6~8cm），以前只留 5cm 余量会在低帧率/平打时偶发不过网。
 		if (fabsf(v.z) > 1e-4f) {
 			float tn = (0.0f - from.z) / v.z;
 			if (tn > 0.0f && tn < t) {
 				float yn = from.y + vy * tn - 0.5f * GRAVITY * tn * tn;
-				float need = TABLE_HEIGHT + NET_HEIGHT + 0.05f;
+				float need = TABLE_HEIGHT + NET_HEIGHT + BALL_RADIUS + 0.10f;
 				if (yn < need) { apex += 0.20f; continue; }
 			}
 		}
@@ -429,10 +431,10 @@ glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
 			float d2 = postDist - d1;
 			if (d2 < 0.42f || d2 > zLimit) continue;
 
-			// 过网高度：反弹后到 z=0（球网）时至少高出网顶 6cm
+			// 过网高度：反弹后到 z=0（球网）时至少高出网顶一个球半径 + 8cm（同样给分帧积分留余量）
 			float tn = d1 / (0.99f * preSpeedZ);
 			float yn = yT + u * tn - 0.5f * g * tn * tn;
-			if (yn < netY + 0.06f) continue;
+			if (yn < netY + BALL_RADIUS + 0.08f) continue;
 
 			// 评分：第二跳落点最重要，其次横向落点；兼顾一点弧顶高度，并偏好更快的出球速度
 			float apexY = from.y + ((vy0 > 0.0f) ? (vy0 * vy0) / (2.0f * g) : 0.0f);
