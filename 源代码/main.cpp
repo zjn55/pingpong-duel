@@ -299,6 +299,9 @@ static void drawHallHud()
 		else if (lanLobbyPeerOnline()) {
 			drawHudCenter("m_lan_peer_ok", VW * 0.5f, 62.0f, 24.0f);
 		}
+		else if (lanLobbyDirectWaiting()) {
+			drawHudCenter("m_lan_direct_wait", VW * 0.5f, 62.0f, 19.0f);
+		}
 		else {
 			drawHudCenter("m_lan_wait_peer", VW * 0.5f, 62.0f, 24.0f);
 		}

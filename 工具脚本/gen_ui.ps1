@@ -329,6 +329,8 @@ New-UiText "一方填对方 IP 即可互通；跨网段也能连，需允许防�
 New-UiText "邀请对方在这张球台对战" "m_lan_btn.png" 30 4 -Alpha
 New-UiText "接受对方对战邀请" "m_lan_acc.png" 30 4 -Alpha
 New-UiText "联机大厅 · 等待队友：同网段自动发现，跨网段从主菜单填对方 IP 直连" "m_lan_wait_peer.png" 22 4 -Alpha
+New-UiText "本机可用地址（只显示 WLAN / 以太网等真实网卡）" "m_lan_myip.png" 18 4 -Alpha
+New-UiText "正在直连等待对方回包… 确认对方也进了联机大厅且防火墙放行 UDP 45682" "m_lan_direct_wait.png" 20 4 -Alpha
 New-UiText "联机大厅 · 队友已进入球馆：走到同一张球台，按空格可以邀请 / 接受对战" "m_lan_peer_ok.png" 24 4 -Alpha
 New-UiText "对方邀请你在 " "m_lan_inv_pre.png" 26 4 -Alpha
 New-UiText " 号球台对战 · 走过去按空格接受" "m_lan_inv_suf.png" 26 4 -Alpha

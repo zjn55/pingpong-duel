@@ -440,6 +440,7 @@ bool lanLobbyAvailable() { return false; }
 bool lanLobbyEnter() { return false; }
 bool lanLobbyEnterWithIP(const char*) { return false; }
 bool lanLobbyDirectTarget(char* out, int maxLen) { if (out != NULL && maxLen > 0) out[0] = '\0'; return false; }
+bool lanLobbyDirectWaiting() { return false; }
 void lanLobbyLeave() {}
 bool lanLobbyActive() { return false; }
 void lanLobbyUpdate(float) {}
@@ -533,9 +534,13 @@ static bool enterLobbyInternal(const char* peerIP)
 
 	std::cout << "[联机大厅] 已进入联机大厅（id " << myId << "）。同一局域网里点「联机对战」的人会自动出现在这座球馆里" << std::endl;
 	{
-		char ips[4][32] = { {0} };
-		int n = netLocalIPv4(ips, 4);
-		for (int i = 0; i < n; i++) std::cout << "[联机大厅] 本机地址：" << ips[i] << std::endl;
+		NetLocalIP ips[8];
+		int n = netLocalIPv4Info(ips, 8);
+		for (int i = 0; i < n; i++) {
+			std::cout << "[联机大厅] 本机地址：" << ips[i].ip;
+			if (ips[i].virtualAdapter) std::cout << "（虚拟网卡，别人连不到，别用这个）";
+			std::cout << std::endl;
+		}
 	}
 	{
 		std::cout << "[联机大厅] 广播目标：";
@@ -571,6 +576,11 @@ bool lanLobbyDirectTarget(char* out, int maxLen)
 		else out[0] = '\0';
 	}
 	return directPeerText[0] != '\0';
+}
+
+bool lanLobbyDirectWaiting()
+{
+	return active && directPeerAddr != 0 && !peer.present;
 }
 
 // ---------------------------------------------------------------------------
