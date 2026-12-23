@@ -125,4 +125,4 @@ tests/                  联机端到端自检脚本
 打包.ps1                一键生成可分发目录 + zip
 ```
 
-球拍击球与落台声取自 SoundDino 标注 Free / Royalty-Free / No Attribution 的免费素材，并升调、截短尾音做成 17~24ms 的高频脆响（切片脚本 `工具脚本/extract_free_sfx.py`，来源记录见 `源代码/assets/sounds/CREDITS.md`）；菜单 / 开局 / 道具 / 时机 / 赛末等提示音统一改为合成的高频短促音（约 0.04~0.15 秒，`gen_prompt_sfx.py`），其余旧 `gen_sfx.ps1` / `gen_ball_sfx.py` 保留作历史备用；中文与数字贴图用脚本预渲染成 PNG，运行时按 2D 图元贴到屏幕上；PNG/JPG 解码使用 stb_image（Public Domain，可选 MIT）。
+球拍击球与落台声取自 SoundDino 标注 Free / Royalty-Free / No Attribution 的免费素材（未改动原音色，切片脚本 `工具脚本/extract_free_sfx.py`，来源记录见 `源代码/assets/sounds/CREDITS.md`）；菜单点击 / 开局 / 道具 / 时机 / 赛末等提示音统一改为合成的鸟鸣风格高频短促音（2.4~6.6kHz 啁啾，约 0.03~0.19 秒，`gen_prompt_sfx.py`），其余旧 `gen_sfx.ps1` / `gen_ball_sfx.py` 保留作历史备用；中文与数字贴图用脚本预渲染成 PNG，运行时按 2D 图元贴到屏幕上；PNG/JPG 解码使用 stb_image（Public Domain，可选 MIT）。

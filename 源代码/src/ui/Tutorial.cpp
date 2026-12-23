@@ -758,7 +758,7 @@ bool tutorialHitZone(int zone)
 		|| ballInReach(0, ball.pos, 1, 1.0f)
 		|| ballInReach(0, ball.pos, 2, 1.0f);
 	if (!near) {
-		audioPlay("bounce", 0.45f);		// 听得出「这一下不算」，不是按键坏了
+		audioPlay("ui", 0.45f);		// 听得出「这一下不算」，不是按键坏了
 		float dx = holdPos.x - playerState.pos.x;
 		float dz = holdPos.z - playerState.pos.z;
 		std::cout << "[教程] 还没站到球跟前（水平距离 " << sqrtf(dx * dx + dz * dz)

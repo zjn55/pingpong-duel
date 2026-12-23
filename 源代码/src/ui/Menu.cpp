@@ -2376,7 +2376,7 @@ bool menuClick(double x, double y)
 	// 「?」在最上层：面板展开时点它收起，再点一下展开
 	if (helpBtn.has(x, y)) {
 		helpOpen = !helpOpen;
-		audioPlay("bounce", 0.5f);
+		audioPlay("ui", 0.5f);
 		return true;
 	}
 	// 面板展开时：点底部「新手教程」就进教程，点别处只负责收起面板，不穿透到下面的按钮
@@ -2384,7 +2384,7 @@ bool menuClick(double x, double y)
 		// 按钮矩形要等面板真的画过一次才算得出来；没画过（宽为 0）时一律当「收起」
 		if (helpTutBtn.w > 1.0f && helpTutBtn.has(x, y)) {
 			helpOpen = false;
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			tutorialStart();
 			return true;
 		}
@@ -2394,7 +2394,7 @@ bool menuClick(double x, double y)
 
 	if (menuPage == MP_MAIN) {
 		if (mainBtn[0].has(x, y)) {			// 进入球馆（单机）：切到馆内第三人称走动选台
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			fromHall = false;
 			pendingTable = -1;
 			menuPage = MP_NONE;
@@ -2404,7 +2404,7 @@ bool menuClick(double x, double y)
 			return true;
 		}
 		if (mainBtn[1].has(x, y)) {			// 联机对战：先进大厅入口页（自动发现 / IP 直连）
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			fromHall = false;
 			pendingTable = -1;
 			helpOpen = false;
@@ -2416,7 +2416,7 @@ bool menuClick(double x, double y)
 			return true;
 		}
 		if (mainBtn[2].has(x, y)) {			// 服务器联机：打开远程中转页，地址自动读取
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			fromHall = false;
 			pendingTable = -1;
 			helpOpen = false;
@@ -2437,23 +2437,23 @@ bool menuClick(double x, double y)
 		if (mainBtn[4].has(x, y)) { menuPage = MP_LOOKS; return true; }
 	}
 	else if (menuPage == MP_DIFFICULTY) {
-		if (modeBtn[0].has(x, y)) { itemMode = false; audioPlay("bounce", 0.4f); return true; }
-		if (modeBtn[1].has(x, y)) { itemMode = true; audioPlay("bounce", 0.4f); return true; }
+		if (modeBtn[0].has(x, y)) { itemMode = false; audioPlay("ui", 0.4f); return true; }
+		if (modeBtn[1].has(x, y)) { itemMode = true; audioPlay("ui", 0.4f); return true; }
 		static const int boVals[4] = { 1, 3, 5, 7 };
 		for (int i = 0; i < 4; i++) {
-			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("bounce", 0.4f); return true; }
+			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("ui", 0.4f); return true; }
 		}
 		// 点 AI 强度只是选中难度（变绿），不再一碰就开局
 		for (int i = 0; i < 5; i++) {
 			if (diffBtn[i].has(x, y)) {
 				aiLevel = i;
-				audioPlay("bounce", 0.4f);
+				audioPlay("ui", 0.4f);
 				return true;
 			}
 		}
 		// 联机大厅：面板下方「邀请对方在这张台对战 / 接受对方对战邀请」按钮
 		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline() && lanVsBtn.has(x, y)) {
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			if (lanLobbyPeerInviteTable() == pendingTable) {
 				// 对方正好在这张台邀请我 → 接受，收起面板准备握手
 				if (lanLobbyAccept(pendingTable)) {
@@ -2472,7 +2472,7 @@ bool menuClick(double x, double y)
 		}
 		// 专门的「开始比赛」按钮：选项（模式 / 强度 / 赛制）都选好了，点它才真正开局（和 AI 打）
 		if (startBtn.has(x, y)) {
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			menuStartMatch();
 			return true;
 		}
@@ -2525,12 +2525,12 @@ bool menuClick(double x, double y)
 			netIPFresh = true;
 			netIPBad = false;
 			netCursorT = 0.0f;
-			audioPlay("bounce", 0.3f);
+			audioPlay("ui", 0.3f);
 			return true;
 		}
 		if (lanJoinDirectBtn.has(x, y)) {		// 直接连接：校验 IP 后单播进大厅
 			if (ipValid(netIP)) {
-				audioPlay("bounce", 0.5f);
+				audioPlay("ui", 0.5f);
 				netIPBad = false;
 				netIPFocus = false;
 				enterLanLobbyPage(true);
@@ -2539,12 +2539,12 @@ bool menuClick(double x, double y)
 				netIPBad = true;
 				netIPFocus = true;
 				netIPFresh = true;
-				audioPlay("bounce", 0.3f);
+				audioPlay("ui", 0.3f);
 			}
 			return true;
 		}
 		if (lanJoinAutoBtn.has(x, y)) {			// 自动发现：和原来一样广播找同网段队友
-			audioPlay("bounce", 0.5f);
+			audioPlay("ui", 0.5f);
 			netIPBad = false;
 			enterLanLobbyPage(false);
 			return true;
@@ -2552,7 +2552,7 @@ bool menuClick(double x, double y)
 		if (lanJoinBackBtn.has(x, y)) {
 			netIPFocus = false;
 			netIPBad = false;
-			audioPlay("bounce", 0.4f);
+			audioPlay("ui", 0.4f);
 			menuPage = MP_MAIN;
 			return true;
 		}
@@ -2562,7 +2562,7 @@ bool menuClick(double x, double y)
 		// ---- 左上：模式（点左半经典 / 右半道具）----
 		if (netModeBtn.has(x, y)) {
 			itemMode = (x > netModeBtn.x + netModeBtn.w * 0.5f);
-			audioPlay("bounce", 0.4f);
+			audioPlay("ui", 0.4f);
 			return true;
 		}
 
@@ -2573,7 +2573,7 @@ bool menuClick(double x, double y)
 				if (netBoBtn[i].has(x, y)) {
 					matchBestOf = boVal[i];
 					srvBo = boVal[i];				// 远程建房也用这一份，两边看到的赛制一致
-					audioPlay("bounce", 0.4f);
+					audioPlay("ui", 0.4f);
 					return true;
 				}
 			}
@@ -2584,7 +2584,7 @@ bool menuClick(double x, double y)
 			if (netTabBtn[i].has(x, y)) {
 				if (netTab != i) {
 					netTab = i;
-					audioPlay("bounce", 0.4f);
+					audioPlay("ui", 0.4f);
 				}
 				return true;
 			}
@@ -2594,7 +2594,7 @@ bool menuClick(double x, double y)
 		if (netTab == 0) {
 			if (netScanBtn.has(x, y)) {				// 扫描 / 重新扫描
 				netScanStart(2.0f);
-				audioPlay("bounce", 0.45f);
+				audioPlay("ui", 0.45f);
 				return true;
 			}
 
@@ -2660,7 +2660,7 @@ bool menuClick(double x, double y)
 				srvAutoRefresh(true);
 				if (srvAddr[0] != '\0') {
 					netRelayListRooms(srvAddr, 0.8f);
-					audioPlay("bounce", 0.45f);
+					audioPlay("ui", 0.45f);
 				}
 				return true;
 			}
@@ -2724,7 +2724,7 @@ bool menuClick(double x, double y)
 			// 右上角：房主解散整个房间，其他人只退出自己
 			if (srvLeaveBtn.has(x, y)) {
 				netLeaveRoom();
-				audioPlay("bounce", 0.5f);
+				audioPlay("ui", 0.5f);
 				menuPage = MP_NET;
 				return true;
 			}
@@ -2746,7 +2746,7 @@ bool menuClick(double x, double y)
 			if (lookBtn[i].has(x, y)) {
 				lookLocal.avatar = i;
 				lookApplyFaces();
-				audioPlay("bounce", 0.45f);
+				audioPlay("ui", 0.45f);
 				return true;
 			}
 		}
@@ -2755,7 +2755,7 @@ bool menuClick(double x, double y)
 			if (ballSw[i].has(x, y)) {
 				lookLocal.ball = BALL_SWATCH[i];
 				lookApplyScene();
-				audioPlay("bounce", 0.45f);
+				audioPlay("ui", 0.45f);
 				return true;
 			}
 		}
@@ -2764,7 +2764,7 @@ bool menuClick(double x, double y)
 			if (trailSw[i].has(x, y)) {
 				lookLocal.trail = TRAIL_SWATCH[i];
 				lookApplyScene();
-				audioPlay("bounce", 0.45f);
+				audioPlay("ui", 0.45f);
 				return true;
 			}
 		}
@@ -2773,7 +2773,7 @@ bool menuClick(double x, double y)
 			if (bodySw[i].has(x, y)) {
 				lookLocal.body = BODY_SWATCH[i];
 				lookApplyBodies();
-				audioPlay("bounce", 0.45f);
+				audioPlay("ui", 0.45f);
 				return true;
 			}
 		}
