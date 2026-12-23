@@ -33,4 +33,5 @@ void updateBallShadow(const glm::vec3& ballPos, bool visible);
 //       保证相邻两颗拖影球刚好接上）取 BALL_TRAIL_COUNT 个点，越靠后越小越淡。
 //       拖影只是「画」出来的，不参与任何物理与判定。
 // ---------------------------------------------------------------------------
-void updateBallTrail(const glm::vec3& ballPos, bool visible);
+// maxNodes：这一拍画几颗拖影球（轻档短、中档适中、甜区/重档更长）
+void updateBallTrail(const glm::vec3& ballPos, bool visible, int maxNodes);

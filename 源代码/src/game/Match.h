@@ -112,6 +112,8 @@ struct PlayerState
 	int pendingZone = 1;
 	bool pendingAuto = false;			// true = 这一拍不预设动作，按球的高度自动选击球方式（玩家 J/K/L）
 	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
+	int pendingTier = 1;				// 这一拍力度档：0 轻 / 1 中 / 2 重
+	float pendingTiming = 0.0f;			// 按下击球时相对最佳时机的偏差（秒，正 = 偏早，负 = 偏晚）
 	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
 	float slideFrom = 0.0f;				// 自动够球：起始 x
 	float slideTo = 0.0f;				// 自动够球：目标 x
@@ -157,6 +159,13 @@ struct PlayerState
 	bool  bigHalf = false;				// 上面这三种各自是不是减半版
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
+
+	// ---- 击球机制：按下时机决定甜区档位 ----
+	int   lastShotTier = 1;				// 最近一拍力度档：0 轻 / 1 中 / 2 重
+	int   lastShotQuality = 1;			// 最近一拍时机：0 甜区 / 1 正常 / 2 勉强
+	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
+	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
+	float shotFeedbackT = 0.0f;			// 击球反馈文字 / 光环剩余时间
 };
 extern PlayerState playerState;
 extern PlayerState aiState;
@@ -180,6 +189,15 @@ void matchStart();					// 开一局（Enter）
 void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
+// ---- 击球时机甜区 + 三档力度 ----
+// 按下 J/K/L 立即挥拍；按下时机落在内圈甜窗 / 中圈正常窗 / 外圈，分别对应重档 / 中档 / 轻档。
+extern const float SHOT_SWEET_WINDOW;			// 内圈甜窗（秒，±）→ 重档
+extern const float SHOT_NORMAL_WINDOW;			// 中圈正常窗（秒，±）→ 中档
+int   shotTimingQuality(float timingOffset);	// 时机偏差 → 0 甜区 / 1 正常 / 2 勉强
+int   shotTierForTiming(float timingOffset);		// 时机偏差 → 2 重(甜区) / 1 中(正常) / 0 轻(勉强)
+// 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
+float matchSweetTimeLeft(int side, bool& valid);
+
 // ---- 玩家操作 ----
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
@@ -187,6 +205,8 @@ bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 按来球高度自动选（低的挑高球 / 中间正常打 / 高的扣杀），而且整个判定窗里会跟着球高动态重挑。
 int autoSwingActionForHeight(float ballY);	// 单看球高选动作（0 高球 / 1 正常 / 2 扣杀）
 bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
+// 带力度档与时机偏差的自动挥拍入口（玩家按下 / AI 走这里）
+bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);
 
 // ---- 道具赛 ----
 // 参数：无
@@ -222,8 +242,9 @@ void matchDebugGiveItem(int kind);			// 自检用：直接发一个道具并立�
 
 // ---- 任意一方操作（联机用：1 号位也要能由人控制）----
 // 注意：这几个函数只「吃输入」，不知道输入是从键盘来的还是从网络来的
-void sideServe(int side, int zone);				// side 0 近端 / 1 远端
+void sideServe(int side, int zone, int tier = 1);	// side 0 近端 / 1 远端；tier 0 轻 / 1 中 / 2 重
 bool sideSwing(int side, int action, int zone);
+bool sideSwingTiered(int side, int action, int zone, int tier, float timingOffset);
 
 // ---- 联机模式：两人都由人控制，AI 不参与；移动来自「这一 tick 的输入帧」----
 // 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机）
@@ -246,6 +267,9 @@ void matchVisualTick(float dt);
 //   zone        —— 0 左 / 1 中 / 2 右（回球想落在对面哪一块）
 // 返回 true 表示「够得着、规则允许、已经开始挥拍」，false 表示这一拍打不到。
 bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone);
+// 带力度档与时机偏差的版本（tryHitAt 是它的默认中等甜区包装）
+bool tryHitAtTiered(int side, const glm::vec3& ballPosition, int action, int zone,
+	int tier, float timingOffset);
 
 // 球拍/手能覆盖的范围（判定用）
 extern const float REACH_RADIUS;		// 拍心到球心的最大距离（正常击球）

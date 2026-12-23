@@ -49,6 +49,8 @@ void drawGlowText(const char* name, float cx, float cy, float h,
 	float r, float g, float b, float glow);
 // drawMatchBar：顶部一条「局 1:0 ｜ 我方 3:2 对方」
 void drawMatchBar(float cx, float cy, float hs);
+// 甜区圆环与甜区命中光环（世界空间 3D，由 display() 在场景绘制后调用）
+void shotDraw3D();
 // drawHudTextSolid：居中 + 深色描边 + 实心彩色字。
 // 得分提示专用：加色发光压在亮球台上会整片发白，换成「描边 + 实心」才清楚。
 void drawHudTextSolid(const char* name, float cx, float cy, float h,

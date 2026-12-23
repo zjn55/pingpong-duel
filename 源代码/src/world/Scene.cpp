@@ -426,15 +426,17 @@ void updateBallShadow(const glm::vec3& ballPos, bool visible)
 //   visible —— bool，true 才画（球握在手里 / 死球 / 菜单里传 false）
 // 说明：
 //   1) 拖影是「画」出来的，不参与物理，也不参与任何判定，删掉它球照样飞；
-//   2) 间距固定 4.5 厘米（球径 5.6 厘米），所以相邻两颗一定接得上，
-//      不管球飞多快，看上去都是一条连续的线；
+//   2) 间距固定 2.8 厘米（球径 5.6 厘米），所以相邻两颗一定接得上，
+//      不管球飞多快，看上去都是一条连续的线；整条拖尾只保留几颗，长度克制；
 //   3) 越靠后越小越淡，最后一颗完全不透明度为 0，看不出「硬尾巴」。
 // ---------------------------------------------------------------------------
-void updateBallTrail(const glm::vec3& ballPos, bool visible)
+void updateBallTrail(const glm::vec3& ballPos, bool visible, int maxNodes)
 {
 	static const int HIST_MAX = 32;					// 最多记 32 帧的球位（约半秒）
 	static glm::vec3 hist[HIST_MAX];
 	static int histCount = 0;
+	if (maxNodes < 1) maxNodes = 1;
+	if (maxNodes > BALL_TRAIL_COUNT) maxNodes = BALL_TRAIL_COUNT;
 
 	// ---- 不显示：把整条尾巴收起来 ----
 	if (!visible) {
@@ -458,27 +460,29 @@ void updateBallTrail(const glm::vec3& ballPos, bool visible)
 	float traveled = 0.0f;							// 从球当前位置往后走了多远
 	float nextS = stepLen;
 
-	for (int i = 1; i < histCount && gi < BALL_TRAIL_COUNT; ++i) {
+	// 质量越好拖尾越长：轻档约 0.08 米，中档约 0.17 米，重档/甜区约 0.28 米（整体比旧版半米短）
+	const float baseAlpha = (maxNodes >= 10) ? 0.38f : ((maxNodes <= 4) ? 0.24f : 0.29f);
+	for (int i = 1; i < histCount && gi < maxNodes; ++i) {
 		glm::vec3 a = hist[i - 1];
 		glm::vec3 b = hist[i];
 		float seg = glm::length(b - a);
 		if (seg < 1e-5f) continue;					// 这一帧没动（比如停球），跳过
 
-		while (gi < BALL_TRAIL_COUNT && nextS <= traveled + seg) {
+		while (gi < maxNodes && nextS <= traveled + seg) {
 			float t = (nextS - traveled) / seg;
 			glm::vec3 p = a + (b - a) * t;
 
-			float u = (float)gi / (float)BALL_TRAIL_COUNT;	// 0 = 最靠近球，1 = 最远
+			float u = (float)gi / (float)maxNodes;	// 0 = 最靠近球，1 = 最远
 			ballTrailNodes[gi]->position = p;
 			ballTrailNodes[gi]->scale = glm::vec3(1.0f - 0.40f * u);
-			ballTrailNodes[gi]->alpha = 0.30f * powf(1.0f - u, 0.7f);
+			ballTrailNodes[gi]->alpha = baseAlpha * powf(1.0f - u, 0.7f);
 			gi++;
 			nextS += stepLen;
 		}
 		traveled += seg;
 	}
 
-	// 没铺满的（球刚起飞 / 刚弹完）收起来，避免上一帧的残影留在半空
+	// 没铺满的 / 旧版更长的尾巴收起来，避免残影留在半空
 	for (; gi < BALL_TRAIL_COUNT; ++gi) {
 		ballTrailNodes[gi]->scale = glm::vec3(0.0f);
 		ballTrailNodes[gi]->alpha = 0.0f;

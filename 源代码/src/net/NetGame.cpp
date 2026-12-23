@@ -1434,18 +1434,59 @@ void netRematchCancel()
 // ---------------------------------------------------------------------------
 // 按键入队（客机用：按键不当场生效，先发给主机）
 // ---------------------------------------------------------------------------
-void netPushServe(int zone)
+void netPushServe(int zone, int tier)
 {
 	if (zone < 0) zone = 0;
 	if (zone > 2) zone = 2;
-	gServeQ.push_back((uint8_t)(zone + 1));
+	if (tier < 0) tier = 0;
+	if (tier > 2) tier = 2;
+	// 沿用原来的 1 字节字段：1 + zone + 3*tier（1..9）
+	gServeQ.push_back((uint8_t)(1 + zone + tier * 3));
 }
 
-void netPushSwing(int idx)
+void netPushSwing(int tier, int zone, int action, int timingCode)
 {
-	if (idx < 1) idx = 1;
-	if (idx > 9) idx = 9;
-	gSwingQ.push_back((uint8_t)idx);
+	if (tier < 0) tier = 0;
+	if (tier > 2) tier = 2;
+	if (zone < 0) zone = 0;
+	if (zone > 2) zone = 2;
+	if (action < 0) action = 0;
+	if (action > 2) action = 2;
+	if (timingCode < 0) timingCode = 0;
+	if (timingCode > 4) timingCode = 4;
+	// 沿用原来的 1 字节字段：1 + zone + 3*action + 9*tier + 27*timingCode（1..135）
+	gSwingQ.push_back((uint8_t)(1 + zone + action * 3 + tier * 9 + timingCode * 27));
+}
+
+// 联机输入解码：把打包在 1 字节里的发球 / 击球参数拆开
+static void decodeServeInput(int code, int& zone, int& tier)
+{
+	int v = code - 1;
+	if (v < 0) v = 0;
+	zone = v % 3;
+	tier = (v / 3) % 3;
+}
+
+static void decodeSwingInput(int code, int& action, int& zone, int& tier, int& timingCode)
+{
+	int v = code - 1;
+	if (v < 0) v = 0;
+	zone = v % 3;
+	action = (v / 3) % 3;
+	tier = (v / 9) % 3;
+	timingCode = (v / 27) % 5;		// 0 甜 / 1 正常早 / 2 正常晚 / 3 勉强早 / 4 勉强晚
+}
+
+// 客机只同步「时机档位」，主机按代表性偏差还原（够决定偏短/偏长与甜区/正常/勉强）
+static float timingOffsetFromCode(int timingCode)
+{
+	switch (timingCode) {
+	case 0: return 0.0f;
+	case 1: return 0.07f;
+	case 2: return -0.07f;
+	case 3: return 0.15f;
+	default: return -0.15f;
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1516,8 +1557,16 @@ static void applyRemoteInputs()
 			if (side == 1) adoptRemoteLook(in.look);	// 1v1 兼容：远端就是「对面」
 
 			matchSetTickInput(side, in.mx, in.mz);
-			if (in.serve) sideServe(side, in.serve - 1);
-			if (in.swing) sideSwing(side, (in.swing - 1) / 3, (in.swing - 1) % 3);
+			if (in.serve) {
+				int z = 0, t = 1;
+				decodeServeInput(in.serve, z, t);
+				sideServe(side, z, t);
+			}
+			if (in.swing) {
+				int act = 1, z = 1, tier = 1, tc = 0;
+				decodeSwingInput(in.swing, act, z, tier, tc);
+				sideSwingTiered(side, act, z, tier, timingOffsetFromCode(tc));
+			}
 		}
 	}
 #endif
@@ -1563,11 +1612,15 @@ static void applyUdpTickInput()
 	}
 	matchSetTickInput(1, gUdpLastIn.mx, gUdpLastIn.mz);
 	if (gUdpLastIn.serve) {
-		sideServe(1, gUdpLastIn.serve - 1);
+		int z = 0, t = 1;
+		decodeServeInput(gUdpLastIn.serve, z, t);
+		sideServe(1, z, t);
 		gUdpLastIn.serve = 0;
 	}
 	if (gUdpLastIn.swing) {
-		sideSwing(1, (gUdpLastIn.swing - 1) / 3, (gUdpLastIn.swing - 1) % 3);
+		int act = 1, z = 1, tier = 1, tc = 0;
+		decodeSwingInput(gUdpLastIn.swing, act, z, tier, tc);
+		sideSwingTiered(1, act, z, tier, timingOffsetFromCode(tc));
 		gUdpLastIn.swing = 0;
 	}
 }

@@ -53,6 +53,26 @@ void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 //   power  —— 力度系数（目前固定 1.0，越大落点越深、弧线略微压低）
 glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power);
 
+// 时机质量版：quality 0 甜区 / 1 正常 / 2 勉强。
+// 动作（高球 / 正常 / 扣杀）仍按原来的高度规则选，并保留各自的弧线与落点深浅；
+// quality 越好 power 越大：高球更高，正常球与扣杀球更快更冲；勉强回球削弱力度，
+// 且不会把低球突然放大成完整高球（弧顶最多略高于正常球）。
+// aimErrX 是左右偏差（米，世界坐标），depthDelta 是纵深偏差（米，正 = 更深/更长，
+// 负 = 更短）。power 是整体速度倍率（含道具加成与甜区微调）。
+glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
+	float power, int tier, float aimErrX, float depthDelta, int quality = 1);
+
+// 发球专用轨迹解算：先落在发球方自己半场，再越过球网落到对方半场
+// 参数：
+//   from  —— glm::vec3，出球点（发球瞬间球在手心的世界坐标）
+//   side  —— int，发球方：0 玩家（向 -Z 发）/ 1 AI（向 +Z 发）
+//   zone  —— int，对方半场落点区域：0 左 / 1 中 / 2 右（以发球方视角为准）
+//   power —— float，力度倍率（发球档位与道具力量加成；略微加深第二落点）
+// 返回值：glm::vec3，球的初速度（m/s）
+// 说明：发球必须符合真实乒乓球规则——第一次弹跳落在发球方自己的台面，
+//       弹起后过网，第二次弹跳落在对方台面；两跳都保证在台内并留出过网余量。
+glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power);
+
 // 落点（只算不飞，调试与自检用）
 glm::vec3 shotTarget(int side, int action, int zone, float power);
 
