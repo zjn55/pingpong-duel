@@ -66,17 +66,23 @@ static const float AI_WEAK_TIMING_TABLE[5] = { 0.22f, 0.16f, 0.10f, 0.05f, 0.0f 
 // 击球力度已经改成连续值，不再按这三个区间分档。
 const float SHOT_SWEET_WINDOW = 0.040f;
 const float SHOT_NORMAL_WINDOW = 0.160f;
-const float SHOT_POWER_WINDOW = 0.200f;		// 偏差达到 ±200ms 时力度降到最低 0.90
+const float SHOT_POWER_WINDOW = 0.200f;		// 归一化时机误差用的最大范围（±200ms）
+static const float SHOT_POWER_BASE_WINDOW = 0.100f;	// 偏差 ±100ms 时力度恰好 = 原版 1.00
+static const float SHOT_POWER_CURVE_K = 1.3862944f;	// ln(4)：让 100ms 处曲线值为 1.00
 
-// 时机偏差 → 连续力度倍率：0ms = 1.30（原正常力度的 130%），
-// 随 |偏差| 线性下降，±200ms 及更差 = 0.90（原正常力度的 90%）。
+// 时机偏差 → 连续力度倍率：
+//   0ms（完美）       = 1.30（原正常力度的 130%）
+//   ±100ms（普通时机）= 1.00（和原版无档位击球一样）
+//   偏差越大，连续平滑衰减，±160ms ≈ 0.91，±200ms 及更差 ≈ 0.90
 // 参数：timingOffset —— float，秒，正 = 偏早 / 负 = 偏晚
 // 返回：float，0.90~1.30 之间任意连续值
 float shotPowerForTiming(float timingOffset)
 {
-	float t = fabsf(timingOffset) / SHOT_POWER_WINDOW;
-	if (t > 1.0f) t = 1.0f;
-	return 1.30f - 0.40f * t;
+	float t = fabsf(timingOffset) / SHOT_POWER_BASE_WINDOW;
+	float p = 0.90f + 0.40f * expf(-SHOT_POWER_CURVE_K * t * t);
+	if (p < 0.90f) p = 0.90f;
+	if (p > 1.30f) p = 1.30f;
+	return p;
 }
 
 // 旧反馈用三档标签（HUD 兼容，不参与击球力度计算）
@@ -1328,8 +1334,8 @@ bool sideSwingAuto(int side, int zone)
 //   3) 出球点直接用球当前的位置，绝不挪动球。
 // ---------------------------------------------------------------------------
 // 把「按下时机偏差」换算成连续球速倍率、左右误差与纵深误差
-// 说明：力度 = 1.30 - 0.40 * min(|偏差|/200ms, 1)，在 0.90~1.30 间连续取值；
-//       越准时误差越小，越勉强误差越大，中间没有分档跳变。
+// 说明：以原版正常击球为基准（普通时机 ±100ms 力度 = 1.00），
+//       越靠近最佳时机越强（最高 1.30），偏差越大越弱（最低 0.90），全程连续无分档跳变。
 // 参数：ps        —— const PlayerState&，含 pendingTiming / powerMul
 //       power     —— float&，输出最终速度倍率（含道具力量加成）
 //       timingPower —— float&，输出纯时机力度（0.90~1.30，用于拖尾 / 音效）
@@ -1341,20 +1347,27 @@ static void shotModifiers(const PlayerState& ps, float& power, float& timingPowe
 	float& aimErrX, float& depthDelta, float& timingNorm, int& quality)
 {
 	float off = ps.pendingTiming;				// 正 = 偏早，负 = 偏晚
-	float t = fabsf(off) / SHOT_POWER_WINDOW;
+	float a = fabsf(off);
+	float t = a / SHOT_POWER_WINDOW;
 	if (t > 1.0f) t = 1.0f;
 	timingNorm = t;
 	timingPower = shotPowerForTiming(off);
 	power = ps.powerMul * timingPower;
 	quality = shotTimingQuality(off);
 
-	// 连续误差：t=0 时系数 1（误差极小），t=1 时系数 5（勉强回球偏短/偏长出界）
-	float errScale = 1.0f + 4.0f * t * t;
-	depthDelta = -off * errScale + 0.02f + 0.06f * t;
+	// 以 ±100ms 为原版基准：以内是甜区加成，以外是失误惩罚，连续过渡
+	float sweet = 1.0f - timingNorm * 2.0f;		// 0ms→1，100ms→0
+	if (sweet < 0.0f) sweet = 0.0f;
+	float weak = timingNorm * 2.0f - 1.0f;		// 100ms→0，200ms→1
+	if (weak < 0.0f) weak = 0.0f;
+
+	// 纵深：普通时机保持原有的小幅偏差幅度，越勉强误差放大得越快（但连续）
+	depthDelta = -off * (1.0f + 4.0f * weak * weak) + 0.02f * sweet;
 	if (depthDelta < -0.65f) depthDelta = -0.65f;
 	if (depthDelta > 0.65f) depthDelta = 0.65f;
 
-	float lateral = 0.018f + 0.102f * t;		// 0.018（完美）~ 0.12（最差）连续变化
+	// 左右误差：完美时机 0.018m，普通时机约 0.04m，最差 0.12m，连续变化
+	float lateral = 0.04f * (1.0f - 0.55f * sweet) * (1.0f + 2.0f * weak);
 	aimErrX = (rand01() * 2.0f - 1.0f) * lateral;
 }
 

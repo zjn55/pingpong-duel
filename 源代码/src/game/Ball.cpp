@@ -299,7 +299,6 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
 	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
 	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
-	depth += (action == 0) ? 0.04f : ((action == 2) ? -0.02f : 0.0f);
 	if (depth > 1.26f) depth = 1.26f;			// 质量再好也先落在台内
 	if (depth < 0.20f) depth = 0.20f;
 	depth += depthDelta;
@@ -319,17 +318,15 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	float wz = (side == 0) ? -depth : depth;
 	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
 
-	// 弧线：高球随连续时机质量平滑升降；正常球/扣杀随力度更快更平（三者速度向量明显不同）
+	// 弧线：timingNorm 0.5（偏差 100ms）对应原版无档位弧顶；
+	// 0（最佳）时高球更高，1（最差）时高球明显压低；正常球/扣杀随力度更快更平。
 	float apex;
 	if (action == 0) {
-		// timingNorm 0（完美）→ 1.28m；0.5（一般）→ 原正常高球 1.10m；1（最差）→ 0.64m
 		float sweet = 1.0f - timingNorm * 2.0f;
 		if (sweet < 0.0f) sweet = 0.0f;
-		float weak = (timingNorm - 0.5f) * 2.0f;
+		float weak = timingNorm * 2.0f - 1.0f;
 		if (weak < 0.0f) weak = 0.0f;
-		float h = ACTION_APEX[0]
-			+ sweet * (1.28f - ACTION_APEX[0])
-			+ weak * (0.64f - ACTION_APEX[0]);
+		float h = ACTION_APEX[0] + sweet * 0.18f - weak * 0.46f;
 		apex = TABLE_HEIGHT + h;
 	}
 	else if (action == 2) {
