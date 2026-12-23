@@ -545,9 +545,9 @@ void printHelp()
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
 	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
 	std::cout << "【音效】    击球「啪」、球落台、脚步、回合开始提示音" << std::endl;
-	std::cout << "【联机】    局域网：一方「创建房间」显示 IP，另一方填这个 IP 进" << std::endl;
-	std::cout << "            异地：「服务器联机」——先双击 服务器\\启动中继.bat，两人都填同一个服务器地址，" << std::endl;
-	std::cout << "            一方创建房间拿到 6 位房间号，另一方填房间号进；地址不互通时先做组网/隧道" << std::endl;
+	std::cout << "【联机】    局域网：主菜单「联机对战」进大厅，同网段自动发现 / 跨网段填对方 IP 直连" << std::endl;
+	std::cout << "            异地：主菜单「服务器联机」——房主双击「一键开房.bat」，脚本自动写地址并打开游戏；" << std::endl;
+	std::cout << "            客机把房主发来的地址复制到剪贴板，打开「服务器联机」会自动填好，再填 6 位房间号进房" << std::endl;
 	std::cout << "            赛末按 Enter = 提议「再来一局」，对方按 Y 同意才一起开下一场" << std::endl;
 	std::cout << "            （谁都不能单边重开；对面退出会立刻显示「对方已离开」并回主菜单）" << std::endl;
 	std::cout << "【规则】    11 分制，必须领先 2 分；每 2 分换发球，10:10 后每 1 分换发球" << std::endl;
@@ -1340,6 +1340,10 @@ int main(int argc, char** argv)
 			menuPage = (MenuPage)(p + 1);			// MP_NONE=0，所以 +1 对上 MP_MAIN
 			autoMode = true;
 		}
+		if (a == "--srvpage") {				// 一键开房脚本带这个参数：直接进「服务器联机」页
+			menuPage = MP_NET;
+			menuNetTab(1);
+		}
 		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~4
 			aiLevel = atoi(argv[i + 1]);
 			if (aiLevel < 0) aiLevel = 0;
@@ -1626,7 +1630,7 @@ int main(int argc, char** argv)
 		tutorialIntroShow();
 		std::cout << "[自检] 开场对话已弹出" << std::endl;
 	}
-	else if (!tutorialSeen() && !autoMode && !autoGame && netAutoArgs == 0 && !netAutoBot) {
+	else if (!tutorialSeen() && !autoMode && !autoGame && netAutoArgs == 0 && !netAutoBot && menuPage == MP_MAIN) {
 		tutorialIntroShow();
 	}
 

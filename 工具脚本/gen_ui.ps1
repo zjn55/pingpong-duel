@@ -215,6 +215,8 @@ New-UiText "对方离开了，已回到主菜单" "m_rm_back.png" 24
 # 两个输入框：服务器地址（房主把 ngrok 地址念给对方）+ 6 位房间号。
 New-UiText "服务器联机" "m_srv_title.png" 48
 New-UiText "服务器地址" "m_srv_addr.png" 26
+New-UiText "自动读取" "m_srv_auto.png" 20
+New-UiText "未读取到服务器地址 · 请先双击一键开房" "m_srv_auto_none.png" 22
 New-UiText "房间号" "m_srv_code.png" 26
 New-UiText "创建房间" "m_srv_host.png" 32
 New-UiText "进入房间" "m_srv_join.png" 32
