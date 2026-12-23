@@ -381,8 +381,11 @@ glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
 	if (d2Want > 1.16f) d2Want = 1.16f;
 
 	const float d1Start = randRange(0.62f, 0.90f);	// 第一跳（自己半场）深度
-	// 发球的理想弧顶：比出球点高约 16cm（比以前贴网低平的弧线高一点点，但仍不算高球）
-	const float apexWant = from.y + 0.16f;
+	// 发球弧顶：比出球点高约 11cm（保留一点弧线，但比之前低一点给速度让路）
+	const float apexWant = from.y + 0.11f;
+	// 第一段目标前进速度（m/s）：原解算没有速度偏好，会挑到很慢的高弧线解；
+	// 这里明确偏向更快的发球（道具力量加成也会同步提高目标速度）。
+	const float speedWant = 3.4f * power;
 	glm::vec3 bestV(0.0f, 2.0f, dirZ * 3.0f);
 	bool found = false;
 	float bestScore = 1e9f;
@@ -431,10 +434,11 @@ glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
 			float yn = yT + u * tn - 0.5f * g * tn * tn;
 			if (yn < netY + 0.06f) continue;
 
-			// 评分：第二跳落点最重要，其次横向落点；再轻微偏向更高一点的弧顶
+			// 评分：第二跳落点最重要，其次横向落点；兼顾一点弧顶高度，并偏好更快的出球速度
 			float apexY = from.y + ((vy0 > 0.0f) ? (vy0 * vy0) / (2.0f * g) : 0.0f);
 			float score = fabsf(d2 - d2Want) * 2.0f + fabsf(x2 - xWant)
-				+ fabsf(apexY - apexWant) * 3.0f;
+				+ fabsf(apexY - apexWant) * 1.0f
+				+ fabsf(preSpeedZ - speedWant) * 0.8f;
 			if (score < bestScore) {
 				bestScore = score;
 				float vx = (x1 - from.x) / t1;
