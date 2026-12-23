@@ -116,9 +116,9 @@ cmake --build build --config Release
 │  ├─ net/             联机：协议、UDP 直连、TCP 中继、锁步与快照
 │  └─ audio/           软件混音（waveOut）
 服务器/relay_server.py 中继服务器（Python 3，标准库，无第三方依赖）
-工具脚本/               贴图与音效生成脚本（PowerShell）
+工具脚本/               贴图与音效生成脚本（PowerShell / Python）
 tests/                  联机端到端自检脚本
 打包.ps1                一键生成可分发目录 + zip
 ```
 
-音效由 `工具脚本/` 里的脚本合成，锣声等少量素材取自 CC0 音源；中文与数字贴图用脚本预渲染成 PNG，运行时按 2D 图元贴到屏幕上；PNG/JPG 解码使用 stb_image（Public Domain，可选 MIT）。
+音效由 `工具脚本/` 里的脚本合成（球拍击球与落台声见 `gen_ball_sfx.py`，其余界面 / 提示音见 `gen_sfx.ps1`），锣声等少量素材取自 CC0 音源；中文与数字贴图用脚本预渲染成 PNG，运行时按 2D 图元贴到屏幕上；PNG/JPG 解码使用 stb_image（Public Domain，可选 MIT）。
