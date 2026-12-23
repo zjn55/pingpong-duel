@@ -81,8 +81,9 @@ void ballHoldAt(const glm::vec3& handPos)
 //   from   —— glm::vec3，出球点（就是击球瞬间球所在的位置，绝不改写它）
 //   vel    —— glm::vec3，初速度（m/s）
 //   hitter —— int，这一拍是谁打的（0 玩家 / 1 AI）
+//   tier   —— int，击球档位（0 轻 / 1 中 / 2 重），决定用哪一档击球音效
 // ---------------------------------------------------------------------------
-void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter)
+void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, int tier)
 {
 	ball.pos = from;
 	ball.vel = vel;
@@ -93,8 +94,11 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter)
 	ball.bouncedOn[1] = false;
 	ball.lastBounceSide = -1;
 	ball.lifeTime = 0.0f;
-	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间
-	audioPlay("hit", 0.75f);
+	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间；
+	// 三档用三种不同的击球声：轻档闷而轻、中档清脆、重档更亮更响
+	if (tier <= 0)      audioPlay("hit_light", 0.62f);
+	else if (tier >= 2) audioPlay("hit_heavy", 0.95f);
+	else                audioPlay("hit_mid", 0.78f);
 	syncBallNode();
 }
 

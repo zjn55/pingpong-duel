@@ -1369,7 +1369,7 @@ static void resolveHit(int side)
 		// 道具「力量 +30%」：发球也吃这个倍率；发球固定用发球专用轨迹（先弹己方台面，再过网弹对方台面）
 		glm::vec3 v = solveServe(from, side, ps.pendingZone,
 			ps.powerMul * tierBasePower(tier));
-		ballLaunch(from, v, side);
+		ballLaunch(from, v, side, tier);
 		ps.lastShotTier = tier;
 		ps.lastShotQuality = 0;
 		ps.lastShotOffset = 0.0f;
@@ -1437,7 +1437,7 @@ static void resolveHit(int side)
 	shotModifiers(ps, shotPower, aimErrX, depthDelta, quality, tier);
 	glm::vec3 v = solveShotTiered(from, side, ps.pendingAction, ps.pendingZone,
 		shotPower, tier, aimErrX, depthDelta, quality);
-	ballLaunch(from, v, side);
+	ballLaunch(from, v, side, tier);
 	ps.lastShotTier = tier;
 	ps.lastShotQuality = quality;
 	ps.lastShotOffset = ps.pendingTiming;

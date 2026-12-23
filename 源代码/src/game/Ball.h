@@ -42,7 +42,8 @@ extern const float ACTION_DEPTH[3][2];	// 每种动作的落点纵深范围（�
 void ballInit(SceneNode* node);
 void ballReset();										// 收起来（不显示）
 void ballHoldAt(const glm::vec3& handPos);				// 发球前握在手里，跟随手
-void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter);	// 给速度起飞
+// 参数：tier —— int，击球档位（0 轻 / 1 中 / 2 重），决定播放哪一档击球音效
+void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, int tier = 1);	// 给速度起飞
 void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 
 // ---- 轨迹解算 ----
