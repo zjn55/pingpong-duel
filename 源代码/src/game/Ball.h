@@ -53,6 +53,12 @@ void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 //   power  —— 力度系数（目前固定 1.0，越大落点越深、弧线略微压低）
 glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power);
 
+// 三档力度 + 甜区误差版：tier 0 轻 / 1 中 / 2 重；
+// aimErrX 是左右偏差（米，世界坐标），depthDelta 是纵深偏差（米，正 = 更深/更长，
+// 负 = 更短）。power 是整体速度倍率（含道具加成与甜区微调）。
+glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
+	float power, int tier, float aimErrX, float depthDelta);
+
 // 落点（只算不飞，调试与自检用）
 glm::vec3 shotTarget(int side, int action, int zone, float power);
 

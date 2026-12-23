@@ -118,8 +118,9 @@ bool netTakePeerGone();
 // ---- 输入 ----
 // 单机时由 key_callback 直接调 playerServe / playerSwing；
 // 联机时按键先进这两个队列，再由锁步器按 tick 派发（保证两边一致）。
-void netPushServe(int zone);			// zone 0..2（R/F/V）
-void netPushSwing(int idx);				// idx 1..9（动作*3+落点区+1）
+void netPushServe(int zone, int tier = 1);	// zone 0..2；tier 0 轻 / 1 中 / 2 重
+// 击球：tier 0..2；timingCode 0 甜 / 1 正常偏早 / 2 正常偏晚 / 3 勉强偏早 / 4 勉强偏晚
+void netPushSwing(int tier, int zone, int action, int timingCode);
 
 // ---- 自检用（命令行 --host/--join 时自动跑机器人）----
 void netSetBot(bool on);				// 打开机器人：按固定节奏跑，用来验连通与同步
