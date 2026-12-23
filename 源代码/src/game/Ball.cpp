@@ -370,13 +370,16 @@ glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
 	if (d2Want > 1.16f) d2Want = 1.16f;
 
 	const float d1Start = randRange(0.62f, 0.90f);	// 第一跳（自己半场）深度
+	// 发球的理想弧顶：比出球点高约 16cm（比以前贴网低平的弧线高一点点，但仍不算高球）
+	const float apexWant = from.y + 0.16f;
 	glm::vec3 bestV(0.0f, 2.0f, dirZ * 3.0f);
 	bool found = false;
 	float bestScore = 1e9f;
 
 	// 站位偏到台外时，第一跳需要更靠近球网才能既回自己台又落对方台；
 	// 依次把第一跳深度往网前挪一点，再搜索合适的第一段飞行时间 t1。
-	for (int attempt = 0; attempt < 4 && !found; attempt++) {
+	// 所有候选解一起评分（不再找到第一个就停），以便在落点合理的前提下挑一个弧线更高的。
+	for (int attempt = 0; attempt < 4; attempt++) {
 		float d1 = d1Start - attempt * 0.12f;
 		if (d1 < 0.42f) break;
 		float z1 = -dirZ * d1;						// 第一跳世界 z（发球方自己半场）
@@ -417,7 +420,10 @@ glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
 			float yn = yT + u * tn - 0.5f * g * tn * tn;
 			if (yn < netY + 0.06f) continue;
 
-			float score = fabsf(d2 - d2Want) * 2.0f + fabsf(x2 - xWant);
+			// 评分：第二跳落点最重要，其次横向落点；再轻微偏向更高一点的弧顶
+			float apexY = from.y + ((vy0 > 0.0f) ? (vy0 * vy0) / (2.0f * g) : 0.0f);
+			float score = fabsf(d2 - d2Want) * 2.0f + fabsf(x2 - xWant)
+				+ fabsf(apexY - apexWant) * 3.0f;
 			if (score < bestScore) {
 				bestScore = score;
 				float vx = (x1 - from.x) / t1;
