@@ -44,6 +44,7 @@
 #include "ui/Tutorial.h"
 #include "audio/Audio.h"
 #include "net/NetGame.h"
+#include "net/ServerHost.h"
 #include "net/LanLobby.h"
 
 // ---------------------------------------------------------------------------
@@ -462,7 +463,7 @@ void display()
 	// ---- 新手教程：停球时球外面那圈向里收缩的红色光圈（世界空间，带透明混合）----
 	tutorialDraw3D();
 
-	// 击球甜区不再在场景里画光圈，避免挡视野；只保留时机提示音与击球后的文字/拖尾反馈。
+	// 击球甜区不再在场景里画光圈，避免挡视野；只保留击球后的文字/拖尾反馈。
 
 	// ---- 屏幕提示层 ----
 	drawHud();
@@ -515,7 +516,7 @@ void printHelp()
 {
 	std::cout << "================ 乒乓对决 ================" << std::endl;
 	std::cout << "【主菜单】  鼠标点「单机」→ 选 AI 强度（入门/简单/普通/困难）→ 开局" << std::endl;
-	std::cout << "            「联机」→ 建立房间（自己是主机）/ 点 IP 框改地址后加入房间" << std::endl;
+	std::cout << "            「联机」→ 选择 局域网联机 / 远程联机；远程页点「创建房间」自动在后台启动中继与隧道" << std::endl;
 	std::cout << "              IP 框：点一下就能打字（第一笔输入直接替换旧地址）" << std::endl;
 	std::cout << "                      Backspace 逐位删，Delete 清空，回车连接" << std::endl;
 	std::cout << "              端口固定 45678，两端必须在同一个局域网；连上后按 Enter 开局" << std::endl;
@@ -528,11 +529,11 @@ void printHelp()
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
 	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
-	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏" << std::endl;
+	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏；单机对局按 P 暂停 / 继续" << std::endl;
 	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
 	std::cout << "            拍面圆环收拢到内圈时按下 = 甜区（重档，最准最快）；中圈正常 = 中档；太早 / 太晚 = 轻档且容易失误" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
-	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
+	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
 	std::cout << "【联机大厅】主菜单点「联机对战」→ 进入大厅入口页：同网段点「自动发现」，跨网段填对方 IP 点「直接连接」" << std::endl;
 	std::cout << "            同网段自动发现的人会出现在同一座球馆；只填一端的 IP 也能互通（对方会自动单播回包）" << std::endl;
@@ -545,9 +546,11 @@ void printHelp()
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
 	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
 	std::cout << "【音效】    击球「啪」、球落台、脚步、回合开始提示音" << std::endl;
-	std::cout << "【联机】    局域网：主菜单「联机对战」进大厅，同网段自动发现 / 跨网段填对方 IP 直连" << std::endl;
-	std::cout << "            异地：主菜单「服务器联机」——房主双击「一键开房.bat」，脚本自动写地址并打开游戏；" << std::endl;
-	std::cout << "            客机把房主发来的地址复制到剪贴板，打开「服务器联机」会自动填好，再填 6 位房间号进房" << std::endl;
+	std::cout << "【联机】    主菜单「联机对战」→ 先选「局域网联机」或「远程联机」" << std::endl;
+	std::cout << "            局域网：自动发现同网段队友，或填对方 IP 直连（UDP 45682）" << std::endl;
+	std::cout << "            远程（异地）：房主在游戏内点「创建房间」，自动后台启动中继 + cpolar 隧道并显示公网地址；" << std::endl;
+	std::cout << "            客机复制房主发来的地址到剪贴板，进「远程联机」自动填好，再填 6 位房间号进房" << std::endl;
+	std::cout << "            本机未安装 Python / cpolar 或未配置 cpolar authtoken 时，「创建房间」会禁用" << std::endl;
 	std::cout << "            赛末按 Enter = 提议「再来一局」，对方按 Y 同意才一起开下一场" << std::endl;
 	std::cout << "            （谁都不能单边重开；对面退出会立刻显示「对方已离开」并回主菜单）" << std::endl;
 	std::cout << "【规则】    11 分制，必须领先 2 分；每 2 分换发球，10:10 后每 1 分换发球" << std::endl;
@@ -625,7 +628,7 @@ static int timingCodeFor(float offset, bool valid)
 //       按下时机只决定击球质量：越靠近最佳时机力度越大，在 0.90~1.30 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
-//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J 猜正、L 猜反。
+//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J = 左、L = 右。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
 // ---------------------------------------------------------------------------
@@ -636,10 +639,15 @@ static void keyboardHitNow(int zone)
 	if (ls < 0) return;
 	if (match.pointPause > 0.0f) return;
 
-	// 道具赛开局猜球：J（左）= 猜正面，L（右）= 猜反面，K 不参与
-	if (match.coinPhase == 1) {
-		if (zone == 0) coinGuessFace(0);
-		else if (zone == 2) coinGuessFace(1);
+	// 猜球阶段：J（左）= 选左边 / L（右）= 选右边（藏球方选放哪边，猜球方猜哪边）
+	if (match.coinPhase == 1 || match.coinPhase == 2) {
+		int ls = netInMatch() ? netLocalPlaySide() : 0;
+		if (ls < 0 || zone == 1) return;			// K 不参与
+		bool myTurn = (match.coinPhase == 1) ? (ls == match.coinHider) : (ls == match.coinGuesser);
+		if (!myTurn) return;
+		int choice = (zone == 0) ? 0 : 1;
+		if (netInMatch() && !netIsHost()) netPushServe(zone, 1);	// 客机把选择报给主机
+		else coinAction(ls, choice);
 		return;
 	}
 	bool guest = netInMatch() && !netIsHost();
@@ -703,9 +711,25 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		return;
 	}
 
-	// ---- 单机对局暂停浮层：只认 Esc / Tab（都 = 结束对局回球馆），其它按键一律吃掉 ----
+	// ---- 单机对局暂停浮层：P 继续游戏；Esc / Tab = 结束对局回球馆；其它按键一律吃掉 ----
 	if (pauseActive()) {
+		if (key == GLFW_KEY_P) {
+			pauseResume();
+			clearKeyStates();
+			audioPlay("bounce", 0.45f);
+			std::cout << "[提示] 继续比赛" << std::endl;
+			return;
+		}
 		if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_TAB) singleMatchReturnToHall();
+		return;
+	}
+
+	// ---- 单机对局中按 P：暂停 / 继续（与右上角「暂停」按钮一致；联机与教程不可用）----
+	if (key == GLFW_KEY_P && gameState == GS_PLAYING && !netInMatch() && !tutorialActive()) {
+		pauseEnter();
+		clearKeyStates();
+		audioPlay("bounce", 0.45f);
+		std::cout << "[提示] 已暂停" << std::endl;
 		return;
 	}
 
@@ -1259,6 +1283,7 @@ int main(int argc, char** argv)
 	bool lanEnterPreview = false;	// --lan-enter：自检直接进联机大厅（广播自动发现）
 	bool lanDirectPreview = false;	// --lan-direct IP：自检直接进联机大厅并单播直连该 IP
 	std::string lanDirectIP;
+	bool srvHostTest = false;		// --srvhost-test：自检游戏内启动中继 + cpolar
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -1333,16 +1358,22 @@ int main(int argc, char** argv)
 			autoMode = true;
 			helpPreview = true;
 		}
-		if (a == "--menu" && i + 1 < argc) {		// 出图用：0 主页 / 1 难度 / 2 设置 / 3 联机 / 4 外观 / 5 服务器联机 / 6 联机大厅入口
+		if (a == "--menu" && i + 1 < argc) {		// 出图用：0 主页 / 1 难度 / 2 设置 / 3 联机 / 4 外观 / 5 远程页 / 6 联机大厅入口 / 7 联机选择页
 			int p = atoi(argv[i + 1]);
 			if (p < 0) p = 0;
-			if (p > 6) p = 6;
+			if (p > 7) p = 7;
 			menuPage = (MenuPage)(p + 1);			// MP_NONE=0，所以 +1 对上 MP_MAIN
 			autoMode = true;
 		}
-		if (a == "--srvpage") {				// 一键开房脚本带这个参数：直接进「服务器联机」页
+		if (a == "--srvpage") {				// 一键开房脚本带这个参数：直接进「远程联机」页
 			menuPage = MP_NET;
 			menuNetTab(1);
+		}
+		if (a == "--srvhost-test") {		// 自检：进远程页并直接触发游戏内开房
+			autoMode = true;
+			menuPage = MP_NET;
+			menuNetTab(1);
+			srvHostTest = true;
 		}
 		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~4
 			aiLevel = atoi(argv[i + 1]);
@@ -1519,6 +1550,10 @@ int main(int argc, char** argv)
 
 	// 出图用：--netwait 先开一个房间，这样联机页会停在「等待对手」并显示「取消房间」
 	if (netWaitPreview) netBeginHost();
+	if (srvHostTest) {
+		std::cout << "[自检] 游戏内开房环境：" << (serverHostConfigured() ? "已配置" : serverHostConfigError()) << std::endl;
+		serverHostBegin();
+	}
 	if (helpPreview) menuShowHelp();		// 放在 init 之后，免得被菜单初始化覆盖掉
 
 	// 动作预览：只摆姿势不跑玩法，方便截图检查（跳过主菜单，直接摆到 1 号球台上看）
@@ -1668,6 +1703,18 @@ int main(int argc, char** argv)
 		if (dt > 0.05f) dt = 0.05f;
 		if (autoMode) dt = 1.0f / 60.0f;
 
+		if (srvHostTest) {
+			static int lastHostState = -1;
+			int hs = serverHostState();
+			if (hs != lastHostState) {
+				lastHostState = hs;
+				std::cout << "[自检] ServerHost 状态=" << hs;
+				if (hs == 3) std::cout << " 地址=" << serverHostAddr();
+				if (hs == 4) std::cout << " 错误=" << serverHostError();
+				std::cout << std::endl;
+			}
+		}
+
 		// ---- 联机：菜单里也要轮询（握手、收开局通知都靠它）----
 		netPoll(dt);
 		// ---- 联机大厅：收发广播、推进邀请/握手（不管在球馆还是练球都在跑）----
@@ -1690,6 +1737,7 @@ int main(int argc, char** argv)
 		// （收到 BYE 才知道；等待重赛时对面直接关窗就是这条路径）
 		if (netTakePeerGone()) {
 			netShutdown();
+			serverHostShutdown();
 			if (lanLobbyActive()) {
 				// 联机大厅：对方离开对局 → 自己回联机大厅球馆继续等（大厅不掉线）
 				lanLobbyReturnToHall();
@@ -1869,57 +1917,14 @@ int main(int argc, char** argv)
 		// 新手教程：只判断「这一步做到了没有」，不参与玩法（暂停时同样冻结）
 		if (!pauseActive()) tutorialUpdate(dt);
 
-		// ---- 甜区提示音：球快进正常窗 / 甜窗时各响一声，每个来球只响一次 ----
-		{
-			static int cueLastHitter = -2;
-			static bool cueNormal = false;
-			static bool cueSweet = false;
-			if (gameState == GS_PLAYING && !pauseActive() && !tutorialActive()
-				&& match.coinPhase == 0 && match.pickPhase == 0 && !match.over) {
-				int ls = netInMatch() ? netLocalPlaySide() : 0;
-				if (ls >= 0) {
-					bool valid = false;
-					float left = matchSweetTimeLeft(ls, valid);
-					if (valid) {
-						if (cueLastHitter != ball.lastHitter) {
-							cueLastHitter = ball.lastHitter;
-							cueNormal = false;
-							cueSweet = false;
-						}
-						if (left > SHOT_NORMAL_WINDOW + 0.04f) {
-							cueNormal = false;
-							cueSweet = false;
-						}
-						float a = fabsf(left);
-						if (a <= SHOT_NORMAL_WINDOW && !cueNormal) {
-							cueNormal = true;
-							audioPlay("cue_norm", 0.32f);
-						}
-						if (a <= SHOT_SWEET_WINDOW && !cueSweet) {
-							cueSweet = true;
-							audioPlay("cue_sweet", 0.55f);
-						}
-					}
-					else {
-						cueLastHitter = ball.lastHitter;
-						cueNormal = false;
-						cueSweet = false;
-					}
-				}
-			}
-			else {
-				cueLastHitter = -2;
-				cueNormal = false;
-				cueSweet = false;
-			}
-		}
-
+		
 		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
 		if (debugRally >= 0) match.rally = debugRally;
 
 		// 出图用：--netcancel 跑到第 60 帧就模拟一次「取消房间」
 		if (netCancelPreview && frameCount == 60) {
 			netShutdown();
+			serverHostShutdown();
 			netCancelPreview = false;
 			std::cout << "[自检] 已模拟点「取消房间」，状态码=" << netStatusCode() << std::endl;
 		}
@@ -2013,6 +2018,7 @@ int main(int argc, char** argv)
 	// 不用干等 4 秒的心跳超时（心跳只是进程被强杀时的兜底）
 	lanLobbyLeave();					// 联机大厅：广播一句「我走了」并关掉大厅 socket
 	netShutdown();
+	serverHostShutdown();			// 关掉游戏内启动的中继 / cpolar 子进程
 
 	cleanData();
 	glfwTerminate();

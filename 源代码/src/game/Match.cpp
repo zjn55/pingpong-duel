@@ -267,10 +267,11 @@ static int   rallyPrevHitter = -1;		// 上一帧的 lastHitter，用来发现「
 // ---------------------------------------------------------------------------
 // ===========================================================================
 // 道具赛
-//   每局（大比分）结束、两个人从长椅走回来之后，进入「发球选道具」：
-//   对面台面上摆三块彩色板子，玩家把球发到哪一块上，就选到哪一个道具。
+//   每局（大比分）结束、两个人从长椅走回来后，进入「发球选道具」：
+//   球网上面悬着三个彩色道具，玩家发一球，球碰到哪个就拿哪个。
 //     左（红）= 球拍变大     中（黄）= 对手变小     右（蓝）= 力量 +30%
-//   双方各选一个，手上最多存 1 个，按空格释放；效果持续到本局结束。
+//   单机：玩家发一球、AI 随机拿一个；联机：双方各发一球。
+//   手上最多存 1 个，按空格释放；效果持续到本局结束。
 // ===========================================================================
 
 // 这些函数定义在文件后面（选道具的代码在中间），这里先声明一下，省得挪代码
@@ -278,6 +279,7 @@ static void resetBothForNextRound();
 static void resolveHit(int side);
 static void applyContactIK(int side, float dt);
 static bool ballOutOfPlay();
+static void syncPerson(int side, float dt);
 
 const char* itemName(int kind)
 {
@@ -290,11 +292,12 @@ const char* itemName(int kind)
 }
 
 static const int   ITEM_OF_PAD[3] = { ITEM_BIG_PADDLE, ITEM_SHRINK_FOE, ITEM_POWER };
-static const float ITEM_PICK_TIME = 12.0f;		// 最多给 12 秒选（超时随机送一个，不卡流程）
-static const float ITEM_PICK_SHOW = 1.8f;		// 选到之后展示 1.8 秒再开下一局
+static const float ITEM_PICK_TIME = 8.0f;		// 选道具倒计时 8 秒（超时随机送一个，不卡流程）
+static const float ITEM_PICK_SHOW = 1.5f;		// 选到之后展示 1.5 秒再开下一局
+static const float ITEM_HIT_RADIUS = 0.30f;		// 球心到悬浮道具中心多近算「击中」
+static const float COIN_TIME = 6.0f;			// 猜球每步倒计时 6 秒
+static const float COIN_SHOW = 2.2f;			// 猜球结果展示 2.2 秒
 static const int   ITEM_EFFECT_TURNS = 2;		// 释放后只吃 2 个得分回合，第 3 分之前就没了
-
-static float pickPrevZ = 0.0f;					// 上一帧球的 z（判「穿过墙平面」用）
 
 // 选道具阶段也要让人物能走位，这几条移动函数定义在文件后面，先声明一下
 static void updatePlayerMove(float dt);
@@ -304,41 +307,6 @@ static void updateSlide(int side, float dt);
 // 有人放出道具就 +1，快照打包时看它变没变，变了就给客机塞一个「道具音效」事件
 static int itemSfxCounter = 0;
 int itemUseSfxCount() { return itemSfxCounter; }
-
-// ---------------------------------------------------------------------------
-// 球穿过道具墙时的横坐标 → 穿进了哪一格
-// 参数：x —— float，球穿过墙平面那一帧的世界 x
-// 返回值：int，0 左 / 1 中 / 2 右
-// 说明：分界点 0.26 是照着 Ball.cpp 的 shotTarget 取的：中间那档落点 x ∈ [-0.24, 0.24]，
-//       两侧从 ±0.28 起，所以 0.26 正好卡在缝里，R/F/V 各自只会穿进对应那一格。
-// ---------------------------------------------------------------------------
-static int padOfX(float x)
-{
-	if (x < -0.20f) return 0;
-	if (x >  0.20f) return 2;
-	return 1;
-}
-
-// ---------------------------------------------------------------------------
-// 球穿过墙、但落点落在「已经被先手选走的那一格」或者干脆打飞了的时候，
-// 从还活着的格子里挑一个最近的（按球穿墙时的 x 跟每格中心的距离）
-// 参数：x —— float，球穿过墙平面那一帧的世界 x；broken —— int，已经碎掉的格（-1 表示没碎）
-// 返回值：int，0 / 1 / 2，保证不是 broken
-// 说明：以前是「把球捡回来重发」，打歪一次就要重来一遍，很烦。
-//       现在只要你把球打出去了就直接算数，打偏了也给最近的格，省得卡在选道具这一步。
-// ---------------------------------------------------------------------------
-static int nearestAlivePad(float x, int broken)
-{
-	static const float CX[3] = { -0.39f, 0.0f, 0.39f };
-	int best = -1;
-	float bestD = 1e9f;
-	for (int i = 0; i < 3; i++) {
-		if (i == broken) continue;
-		float d = fabsf(x - CX[i]);
-		if (d < bestD) { bestD = d; best = i; }
-	}
-	return (best < 0) ? 1 : best;
-}
 
 // ---------------------------------------------------------------------------
 // 把道具效果套到球拍的视觉上：拍面等比放大 / 缩小
@@ -428,19 +396,37 @@ static void resetPickBall(int side)
 	ball.bouncedOn[0] = false;
 	ball.bouncedOn[1] = false;
 	ballHoldAt(handWorldPos(side));
+	if (ballNode != NULL) ballNode->visible = 1;
 	PlayerState& ps = stateOf(side);
 	ps.swing = 0.0f;
 	ps.hitPending = false;
 	ps.pendingServe = false;
 	match.pickZone = -1;
-	pickPrevZ = ball.pos.z;			// 重新记一下起点，别让上一球的 z 残留
 }
 
 // ---------------------------------------------------------------------------
-// 进入「选道具」阶段
-// 参数：firstSide —— int，谁先选（输的人先选；开局是后发球的人先选）
-// 说明：两人轮流，一轮只有一颗球。先选的人选完，那一格墙就碎掉，
-//       后选的人只能在剩下两格里挑。
+// 悬浮道具的动画：绕 y 轴慢转 + 上下轻轻浮动
+// 参数：dt —— float，本帧时间（秒）
+// ---------------------------------------------------------------------------
+static float itemFloatT = 0.0f;
+static void updateItemFloatAnim(float dt)
+{
+	itemFloatT += dt;
+	for (int i = 0; i < 3; i++) {
+		SceneNode* pad = itemPad[i];
+		if (pad == NULL) continue;
+		pad->position = glm::vec3(ITEM_FLOAT_X[i],
+			ITEM_FLOAT_Y + sinf(itemFloatT * 2.2f + i * 2.1f) * 0.035f,
+			ITEM_FLOAT_Z);
+		pad->rotation = glm::vec3(35.0f, itemFloatT * 80.0f + i * 55.0f, 45.0f);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 进入「发球选道具」阶段
+// 参数：firstSide —— int，联机时谁先发球选（单机忽略，固定玩家发一球）
+// 说明：球网上方悬着三个道具，玩家发一球，球碰到哪个就拿哪个；
+//       单机只玩家发一发、AI 随机拿一个；联机双方各发一发（不再轮流碎板/长时间展示）。
 // ---------------------------------------------------------------------------
 static void startItemPick(int firstSide)
 {
@@ -448,15 +434,14 @@ static void startItemPick(int firstSide)
 	match.pickClock = ITEM_PICK_TIME;
 	match.pickZone = -1;
 	match.pickFirst = (firstSide == 1) ? 1 : 0;
-	match.pickTurn = match.pickFirst;
+	match.pickTurn = netMode ? match.pickFirst : 0;		// 单机：只玩家发一球
 	match.pickBroken = -1;
 	match.pickBreakT = 0.0f;
 	match.pickGot[0] = -1;
 	match.pickGot[1] = -1;
 	match.pickShow = true;
 
-	// 上一局赢的人这次选到的道具效果减半（防止赢家越滚越强）；
-	// 整场开局第一次选的时候 roundWinner 还是 -1，双方都是全效
+	// 上一局赢的人这次选到的道具效果减半（防止赢家越滚越强）
 	match.pickHalfOf[0] = (match.roundWinner == 0);
 	match.pickHalfOf[1] = (match.roundWinner == 1);
 	match.pickHalfMine = match.pickHalfOf[0];
@@ -464,23 +449,66 @@ static void startItemPick(int firstSide)
 	match.pickMine = -1;
 	match.pickFoe = -1;
 	showItemPads(true);
-
-	// 三格恢复成一样的淡，选中之后再把那一格点亮
-	for (int i = 0; i < 3; i++)
-		if (itemPad[i] != NULL) {
-			itemPad[i]->visible = 1;
-			itemPad[i]->alpha = 0.065f;
+	itemFloatT = 0.0f;
+	for (int i = 0; i < 3; i++) {
+		SceneNode* pad = itemPad[i];
+		if (pad != NULL) {
+			pad->visible = 1;
+			pad->alpha = 0.95f;
+			pad->position = glm::vec3(ITEM_FLOAT_X[i], ITEM_FLOAT_Y, ITEM_FLOAT_Z);
+			pad->rotation = glm::vec3(35.0f, i * 55.0f, 45.0f);
 		}
+	}
 
 	resetBothForNextRound();
 	match.serveSide = match.pickTurn;
+	if (ballNode != NULL) ballNode->visible = 1;
 	matchResetBall();
 	match.serveClock = 9999.0f;			// 选道具期间不判发球超时
 	resetPickBall(match.pickTurn);
 
-	std::cout << "[道具] 开始选道具（先选=" << (match.pickFirst == 0 ? "近端" : "远端")
-		<< " 0侧减半=" << (match.pickHalfOf[0] ? 1 : 0)
+	std::cout << "[道具] 开始选道具（发球方=" << (match.pickTurn == 0 ? "近端" : "远端")
+		<< " 限时=" << ITEM_PICK_TIME << "s 0侧减半=" << (match.pickHalfOf[0] ? 1 : 0)
 		<< " 1侧减半=" << (match.pickHalfOf[1] ? 1 : 0) << "）" << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// 某一侧选定了某一格道具：发道具、切下一侧（联机）或直接进展示（单机）
+// 参数：t —— int，选的人（0 / 1）；z —— int，击中的道具格（0 左 / 1 中 / 2 右）
+// ---------------------------------------------------------------------------
+static void commitPickSelection(int t, int z)
+{
+	t = (t == 1) ? 1 : 0;
+	if (z < 0 || z > 2) z = 1;
+	match.pickGot[t] = ITEM_OF_PAD[z];
+	match.pickZone = z;
+	audioPlay("round", 0.6f);
+	std::cout << "[道具] " << (t == 0 ? "近端" : "远端") << "击中第 " << z << " 个道具，选到："
+		<< itemName(match.pickGot[t]) << std::endl;
+	ball.active = false;
+	ball.vel = glm::vec3(0.0f);
+	if (ballNode != NULL) ballNode->visible = 0;
+
+	if (netMode && t == match.pickFirst && match.pickGot[1 - t] < 0) {
+		// 联机：先发的人选完，换对面也发一球选自己的（还是一样的三个悬浮道具）
+		int other = 1 - t;
+		match.pickTurn = other;
+		match.pickClock = ITEM_PICK_TIME;
+		match.pickZone = -1;
+		match.serveSide = other;
+		if (ballNode != NULL) ballNode->visible = 1;
+		resetPickBall(other);
+		std::cout << "[道具] 换 " << (other == 0 ? "近端" : "远端") << " 发球选道具" << std::endl;
+		return;
+	}
+	if (match.pickGot[1] < 0) {
+		// 单机：AI 不单独发球，直接随机拿一个道具
+		int rz = (int)(rand01() * 3.0f) % 3;
+		if (rz < 0) rz = -rz;
+		match.pickGot[1] = ITEM_OF_PAD[rz];
+	}
+	match.pickPhase = 2;
+	match.pickClock = ITEM_PICK_SHOW;
 }
 
 // ---------------------------------------------------------------------------
@@ -508,38 +536,29 @@ static void finishItemPick()
 	match.pickPhase = 0;
 	match.pickClock = 0.0f;
 	match.pickShow = false;
+	match.pickTurn = 0;
+	match.pickZone = -1;
 	showItemPads(false);
 
 	match.serveSide = match.firstServer;	// 恢复正式的发球权（上一局负方先发）
 	resetBothForNextRound();
+	if (ballNode != NULL) ballNode->visible = 1;
 	matchResetBall();
 }
 
 // ---------------------------------------------------------------------------
 // 选道具阶段的每帧推进
 // 参数：dt —— float，本帧时间（秒）
-// 说明：这一段不跑 AI、不算分，只演发球、判球穿到哪一格。
-//       先选的人选掉的那一格会碎掉（alpha 渐隐 + 隐藏），后手只能二选一。
+// 说明：玩家照常可以 WASD 走位（人物真的会动）；发球后球碰到哪个悬浮道具就拿哪个；
+//       没碰到就回手里重发，8 秒内没选到就随机给一个。
 // ---------------------------------------------------------------------------
 static void updateItemPick(float dt)
 {
 	int t = (match.pickTurn == 1) ? 1 : 0;
-	PlayerState& ps = stateOf(t);
-	PersonRig& rig = rigOf(t);
 
-	// 碎墙动画：选中那一格在 0.25 秒内淡出，然后彻底不显示
-	if (match.pickBroken >= 0) {
-		match.pickBreakT += dt * 4.0f;
-		if (match.pickBreakT > 1.0f) match.pickBreakT = 1.0f;
-		SceneNode* pad = itemPad[match.pickBroken];
-		if (pad != NULL) {
-			pad->alpha = 0.26f * (1.0f - match.pickBreakT);
-			if (match.pickBreakT >= 1.0f) pad->visible = 0;
-		}
-	}
+	updateItemFloatAnim(dt);
 
-	// 选道具这一段玩家照样能走位（只是不跑 AI、不算分）：
-	// 想打哪一格就把身体挪到合适的位置，打歪了是自己走位的问题
+	// 选道具这一段玩家照样能走位（只是不跑 AI、不算分）
 	if (netMode) {
 		updateNetMove(dt);
 		updateSlide(0, dt);
@@ -551,6 +570,8 @@ static void updateItemPick(float dt)
 	}
 
 	// 发球挥拍照常演，球到击球点就从手里飞出去
+	PlayerState& ps = stateOf(t);
+	PersonRig& rig = rigOf(t);
 	if (ps.swing > 0.0f) {
 		animateSwing(rig, ps.swing, ps.swingType, dt);
 		applyContactIK(t, dt);
@@ -561,70 +582,48 @@ static void updateItemPick(float dt)
 
 	if (ball.held) ballHoldAt(handWorldPos(t));
 
-	// 球在飞：穿过道具墙那一帧，看 x 落在哪一格
+	// 球在飞：每帧检查有没有真的碰到悬浮道具
 	if (ball.active) {
-		float prevZ = pickPrevZ;
 		ballStep(dt);
-		if (match.pickZone < 0 && prevZ > ITEM_WALL_Z && ball.pos.z <= ITEM_WALL_Z) {
-			int z = padOfX(ball.pos.x);
-			// 打到已经碎掉的那一格：不重发，顺延到最近的一个还在的格
-			if (z == match.pickBroken) z = nearestAlivePad(ball.pos.x, match.pickBroken);
-			match.pickZone = z;
+		if (match.pickZone < 0) {
+			// 取最近的一个：三个道具靠得较近时不会因为遍历顺序误判成左边
+			float best = ITEM_HIT_RADIUS + 0.0001f;
+			int bestI = -1;
+			for (int i = 0; i < 3; i++) {
+				glm::vec3 c = (itemPad[i] != NULL) ? itemPad[i]->position
+					: glm::vec3(ITEM_FLOAT_X[i], ITEM_FLOAT_Y, ITEM_FLOAT_Z);
+				float d = glm::length(ball.pos - c);
+				if (d <= best) { best = d; bestI = i; }
+			}
+			if (bestI >= 0) match.pickZone = bestI;
 		}
-		pickPrevZ = ball.pos.z;
-		// 球提前飞出界（根本没摸到墙，比如直接打飞）：也算数，给最近的一个活格，
-		// 不再把球捡回来重发 —— 打歪了就是打歪了
-		if (match.pickZone < 0 && ballOutOfPlay()) {
-			match.pickZone = nearestAlivePad(ball.pos.x, match.pickBroken);
-			std::cout << "[道具] 球没穿墙就出界了，按打歪处理" << std::endl;
+		// 一发打歪了（飞出界 / 已飞过对面球台 / 掉到地上）：还回手里重发，倒计时继续
+		if (match.pickZone < 0 && match.pickPhase == 1) {
+			bool flewPast = (t == 0) ? (ball.pos.z < -1.6f) : (ball.pos.z > 1.6f);
+			if (ballOutOfPlay() || flewPast || ball.pos.y < 0.15f) {
+				resetPickBall(t);
+			}
 		}
 	}
 
-	match.pickClock -= dt;
+	// 每帧把人物位置同步给渲染节点（之前这里漏了，才会出现「人不动、球动」）
+	syncPerson(0, dt);
+	syncPerson(1, dt);
 
 	if (match.pickPhase == 1) {
+		match.pickClock -= dt;
 		if (match.pickZone >= 0) {
-			int z = match.pickZone;
-			match.pickGot[t] = ITEM_OF_PAD[z];
-			audioPlay("round", 0.6f);
-			std::cout << "[道具] " << (t == 0 ? "近端" : "远端") << "选到："
-				<< itemName(match.pickGot[t]) << "（第 " << z << " 格）" << std::endl;
-
-			ball.active = false;
-			ball.vel = glm::vec3(0.0f);
-
-			if (t == match.pickFirst && match.pickBroken < 0) {
-				// 先选的人选完了 → 这一格墙碎掉，换后手
-				match.pickBroken = z;
-				match.pickBreakT = 0.0f;
-				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.26f;
-
-				int other = 1 - t;
-				match.pickTurn = other;
-				match.pickClock = ITEM_PICK_TIME;
-				match.pickZone = -1;
-				match.serveSide = other;
-				matchResetBall();
-				match.serveClock = 9999.0f;
-				resetPickBall(other);
-				std::cout << "[道具] 第 " << z << " 格墙已碎，换 "
-					<< (other == 0 ? "近端" : "远端") << " 选（只剩两格）" << std::endl;
-			}
-			else {
-				// 后手也选完了 → 展示结果
-				match.pickPhase = 2;
-				match.pickClock = ITEM_PICK_SHOW;
-				if (itemPad[z] != NULL) itemPad[z]->alpha = 0.26f;
-			}
+			commitPickSelection(t, match.pickZone);
 		}
 		else if (match.pickClock <= 0.0f) {
-			// 12 秒都没打到台上：在还活着的格里随机送一个，别把流程卡死
+			// 8 秒没击中任何道具：随机送一个，别把流程卡死
 			int z = (int)(rand01() * 3.0f) % 3;
-			if (z == match.pickBroken) z = (z + 1) % 3;
-			match.pickZone = z;
+			if (z < 0) z = -z;
+			commitPickSelection(t, z);
 		}
 	}
 	else if (match.pickPhase == 2) {
+		match.pickClock -= dt;
 		if (match.pickClock <= 0.0f) finishItemPick();
 	}
 }
@@ -711,59 +710,137 @@ int  itemPickZone()   { return match.pickZone; }
 int  coinPhaseNow()   { return match.coinPhase; }
 
 // ---------------------------------------------------------------------------
-// 开局猜球：定谁先发球
-// 说明：和真实比赛开球一个道理——掷一下，猜中的人先发。这里掷的结果先存着，
-//       等玩家按 J（正）/ L（反）表态；不按就 6 秒后由电脑替你随机猜一个。
+// 开局猜球：随机决定谁当「猜球方」，另一人把球藏到球台下面左边或右边，
+// 藏好后猜球方猜哪边，猜中的人先发球。
+//   coinPhase = 1：等藏球方选左/右
+//   coinPhase = 2：等猜球方猜左/右
+//   coinPhase = 3：展示结果（把球从球台下面亮出来）
 // ---------------------------------------------------------------------------
+static glm::vec3 coinBallPos()
+{
+	return glm::vec3((match.coinSide == 0) ? -0.48f : 0.48f, TABLE_HEIGHT - 0.16f, 0.35f);
+}
+
+static void submitCoinGuess(int choice)
+{
+	match.coinGuess = (choice == 1) ? 1 : 0;
+	bool right = (match.coinGuess == match.coinSide);
+	match.coinServFirst = right ? match.coinGuesser : (1 - match.coinGuesser);
+	match.coinPlayerWon = (match.coinServFirst == 0);
+	match.coinPhase = 3;
+	match.coinClock = COIN_SHOW;
+	audioPlay("round", 0.55f);
+	std::cout << "[猜球] " << (match.coinGuesser == 0 ? "近端" : "远端") << "猜"
+		<< (match.coinGuess == 0 ? "左" : "右") << "，球在" << (match.coinSide == 0 ? "左" : "右")
+		<< " → " << (match.coinServFirst == 0 ? "近端" : "远端") << "先发球" << std::endl;
+}
+
 static void startCoinToss()
 {
 	match.coinPhase = 1;
-	match.coinClock = 6.0f;
-	match.coinFace = (rand01() < 0.5f) ? 0 : 1;
+	match.coinClock = COIN_TIME;
+	match.coinGuesser = (rand01() < 0.5f) ? 0 : 1;	// 谁猜球随机
+	match.coinHider = 1 - match.coinGuesser;
+	match.coinSide = -1;
 	match.coinGuess = -1;
 	match.coinServFirst = 0;
 	match.coinPlayerWon = false;
-	std::cout << "[猜球] 掷出：" << (match.coinFace == 0 ? "正面" : "反面")
-		<< "（J 猜正面 / L 猜反面）" << std::endl;
+	ball.active = false;
+	ball.held = false;
+	ball.vel = glm::vec3(0.0f);
+	if (ballNode != NULL) ballNode->visible = 0;
+
+	// 单机：AI 藏球时直接随机选好一边，轮到玩家猜
+	if (!netMode && match.coinHider == 1) {
+		match.coinSide = (rand01() < 0.5f) ? 0 : 1;
+		match.coinPhase = 2;
+		match.coinClock = COIN_TIME;
+	}
+	std::cout << "[猜球] 猜球方=" << (match.coinGuesser == 0 ? "近端" : "远端")
+		<< "，藏球方=" << (match.coinHider == 0 ? "近端" : "远端") << std::endl;
 }
 
-// 猜球阶段玩家表态
-// 参数：face —— int，0 猜正 / 1 猜反
-// 返回：bool，true = 这次按键被猜球流程吃掉了
-bool coinGuessFace(int face)
+// ---------------------------------------------------------------------------
+// 猜球阶段输入：藏球方选左/右，猜球方猜左/右
+// 参数：side —— int，操作方（0 近端 / 1 远端）；choice —— int，0 左 / 1 右（-1 忽略）
+// 返回：bool，true = 输入被猜球流程接受
+// ---------------------------------------------------------------------------
+bool coinAction(int side, int choice)
 {
-	if (match.coinPhase != 1) return false;
-	match.coinGuess = (face == 1) ? 1 : 0;
-	match.coinPlayerWon = (match.coinGuess == match.coinFace);
-	match.coinServFirst = match.coinPlayerWon ? 0 : 1;
-	match.coinPhase = 2;
-	match.coinClock = 2.2f;
-	audioPlay("round", 0.55f);
-	std::cout << "[猜球] 你猜" << (match.coinGuess == 0 ? "正" : "反") << "，"
-		<< (match.coinPlayerWon ? "猜中了，你先发球" : "没猜中，对方先发球") << std::endl;
+	if (match.coinPhase != 1 && match.coinPhase != 2) return false;
+	if (choice < 0) return false;
+	side = (side == 1) ? 1 : 0;
+	choice = (choice == 1) ? 1 : 0;
+
+	if (match.coinPhase == 1) {
+		if (side != match.coinHider) return false;
+		match.coinSide = choice;
+		match.coinClock = COIN_TIME;
+		match.coinPhase = 2;
+		audioPlay("bounce", 0.45f);
+		if (ballNode != NULL) {					// 藏球方自己能看到球放到了哪边
+			ballNode->visible = 1;
+			ballNode->position = coinBallPos();
+		}
+		// 单机：猜球方是 AI 时直接随机猜一个
+		if (!netMode && match.coinGuesser == 1) {
+			submitCoinGuess((rand01() < 0.5f) ? 0 : 1);
+		}
+		return true;
+	}
+	if (side != match.coinGuesser) return false;
+	submitCoinGuess(choice);
 	return true;
 }
 
+// ---------------------------------------------------------------------------
 // 猜球阶段的每帧推进（放在 matchUpdate 最前面）
+// 参数：dt —— float，本帧时间（秒）
+// ---------------------------------------------------------------------------
 static void updateCoinToss(float dt)
 {
-	match.coinClock -= dt;
+	int localSide = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
 	if (match.coinPhase == 1) {
+		match.coinClock -= dt;
 		if (match.coinClock <= 0.0f) {
-			// 超时没猜：电脑替你随机猜一个，别把人卡在这一屏
-			coinGuessFace((rand01() < 0.5f) ? 0 : 1);
+			// 藏球方超时没选：随机藏一边，交给猜球方（猜球方是 AI 就顺手猜完）
+			match.coinSide = (rand01() < 0.5f) ? 0 : 1;
+			match.coinClock = COIN_TIME;
+			match.coinPhase = 2;
+			if (!netMode && match.coinGuesser == 1)
+				submitCoinGuess((rand01() < 0.5f) ? 0 : 1);
 		}
 	}
 	else if (match.coinPhase == 2) {
+		match.coinClock -= dt;
+		if (match.coinClock <= 0.0f) {
+			// 猜球方超时没猜：随机猜一个，别把人卡在这一屏
+			submitCoinGuess((rand01() < 0.5f) ? 0 : 1);
+		}
+	}
+	else if (match.coinPhase == 3) {
+		match.coinClock -= dt;
 		if (match.coinClock <= 0.0f) {
 			match.coinPhase = 0;
 			match.firstServer = match.coinServFirst;
 			match.serveSide = match.coinServFirst;
+			if (ballNode != NULL) ballNode->visible = 1;
 			matchResetBall();
 			// 后发球的人先选道具（用户定的规则）
 			startItemPick(1 - match.coinServFirst);
+			return;
 		}
 	}
+
+	// 球在球台下面：藏球方和结果展示时看得见，猜球方猜之前看不见
+	if (ballNode != NULL && match.coinSide >= 0) {
+		bool localIsHider = (localSide == match.coinHider);
+		bool show = localIsHider || match.coinPhase == 3;
+		ballNode->visible = show ? 1 : 0;
+		if (show) ballNode->position = coinBallPos();
+	}
+	syncPerson(0, dt);
+	syncPerson(1, dt);
 }
 float itemPickClock() { return match.pickClock; }
 const char* itemHeldName() { return itemName(playerState.itemHeld); }
@@ -1513,9 +1590,9 @@ static void serveSwing(int side, int zone, int tier)
 // ---------------------------------------------------------------------------
 void playerServe(int zone)
 {
-	// 猜球阶段：R 猜正，F / V 猜反（这时候球还在手里，不是真发球）
-	if (match.coinPhase == 1) {
-		coinGuessFace(zone == 0 ? 0 : 1);
+	// 猜球阶段：J 选左边，L 选右边（藏球方选放哪边 / 猜球方猜哪边）
+	if (match.coinPhase == 1 || match.coinPhase == 2) {
+		coinAction(0, zone == 0 ? 0 : (zone == 2 ? 1 : -1));
 		return;
 	}
 	sideServe(0, zone);
@@ -2211,6 +2288,7 @@ void matchResetBall()
 	match.servePoint = false;
 	match.serveClock = SERVE_TIME;			// 发球时限重新开始倒数
 	match.serveTimeout = false;
+	if (ballNode != NULL) ballNode->visible = 1;
 	rallyNetPassed = false;
 	rallyPrevZ = ball.pos.z;
 	rallyPrevHitter = -1;

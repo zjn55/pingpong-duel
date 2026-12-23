@@ -1639,7 +1639,10 @@ static void applyRemoteInputs()
 			if (in.serve) {
 				int z = 0, t = 1;
 				decodeServeInput(in.serve, z, t);
-				sideServe(side, z, t);
+				if (match.coinPhase == 1 || match.coinPhase == 2)
+					coinAction(side, z == 0 ? 0 : (z == 2 ? 1 : -1));
+				else
+					sideServe(side, z, t);
 			}
 			if (in.swing) {
 				int act = 1, z = 1, tier = 1, tc = 0;
@@ -1693,7 +1696,10 @@ static void applyUdpTickInput()
 	if (gUdpLastIn.serve) {
 		int z = 0, t = 1;
 		decodeServeInput(gUdpLastIn.serve, z, t);
-		sideServe(1, z, t);
+		if (match.coinPhase == 1 || match.coinPhase == 2)
+			coinAction(1, z == 0 ? 0 : (z == 2 ? 1 : -1));
+		else
+			sideServe(1, z, t);
 		gUdpLastIn.serve = 0;
 	}
 	if (gUdpLastIn.swing) {
@@ -1759,6 +1765,10 @@ static void sendSnapshot(float dt)
 	p.coinPhase = (uint8_t)match.coinPhase;
 	p.coinServFirst = (uint8_t)match.coinServFirst;
 	p.coinClock = match.coinClock;
+	p.coinGuesser = (int8_t)match.coinGuesser;
+	p.coinHider = (int8_t)match.coinHider;
+	p.coinSide = (int8_t)match.coinSide;
+	p.coinGuess = (int8_t)match.coinGuess;
 	p.pickPhase = (uint8_t)match.pickPhase;
 	p.pickTurn = (uint8_t)match.pickTurn;
 	p.pickFirst = (uint8_t)match.pickFirst;
@@ -1882,6 +1892,10 @@ static void applySnapshot(const NetSnapshotPkt& p)
 	match.coinPhase = p.coinPhase;
 	match.coinServFirst = p.coinServFirst;
 	match.coinClock = p.coinClock;
+	match.coinGuesser = p.coinGuesser;
+	match.coinHider = p.coinHider;
+	match.coinSide = p.coinSide;
+	match.coinGuess = p.coinGuess;
 	match.pickPhase = p.pickPhase;
 	match.pickTurn = p.pickTurn;
 	match.pickFirst = p.pickFirst;

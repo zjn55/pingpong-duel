@@ -1025,8 +1025,8 @@ static const char* itemTexName(int kind)
 // ---------------------------------------------------------------------------
 static void drawCoinHud(float cx, float hs)
 {
-	float pw = 520.0f * hs, ph = 220.0f * hs;
-	float px = cx - pw * 0.5f, py = HEIGHT * 0.30f;
+	float pw = 640.0f * hs, ph = 236.0f * hs;
+	float px = cx - pw * 0.5f, py = HEIGHT * 0.26f;
 
 	// 这块整体走「普通 alpha 混合」：贴图是 -Alpha 生成的（白笔画 + 透明底），
 	// 以前用加色混合画，笔画的亮度全被背景吃掉，压在球台 / 记分牌上就发灰看不清。
@@ -1037,24 +1037,39 @@ static void drawCoinHud(float cx, float hs)
 	hudDrawRect(px, py, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
 	hudDrawRect(px, py + ph - 2.0f * hs, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
 
-	drawHudCenter("m_coin_title", cx, py + 24.0f * hs, 42.0f * hs);
+	drawHudCenter("m_coin_title", cx, py + 20.0f * hs, 40.0f * hs);
 
-	if (match.coinPhase == 1) {
-		drawHudCenter("m_coin_tip", cx, py + 100.0f * hs, 30.0f * hs);
-		// 倒计时的细条：6 秒猜完，越少越短
-		float w = 320.0f * hs;
+	int localSide = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+
+	if (match.coinPhase == 1 || match.coinPhase == 2) {
+		// 当前轮到自己 / 对方：藏球方先选左/右，猜球方再猜左/右
+		const char* tip;
+		if (match.coinPhase == 1) {
+			tip = (localSide == match.coinHider) ? "m_coin_tip_hide" : "m_coin_wait_hide";
+		}
+		else {
+			tip = (localSide == match.coinGuesser) ? "m_coin_tip" : "m_coin_wait_guess";
+		}
+		drawHudCenter(tip, cx, py + 88.0f * hs, 26.0f * hs);
+		// 倒计时细条：6 秒内完成，越少越短
+		float w = 400.0f * hs;
 		float k = match.coinClock / 6.0f;
 		if (k < 0.0f) k = 0.0f;
 		if (k > 1.0f) k = 1.0f;
-		hudDrawRect(cx - w * 0.5f, py + 162.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
-		hudDrawRect(cx - w * 0.5f, py + 162.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+		hudDrawRect(cx - w * 0.5f, py + 154.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
+		hudDrawRect(cx - w * 0.5f, py + 154.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+		int sec = (int)ceilf(match.coinClock);
+		if (sec < 0) sec = 0;
+		drawHudNumberSolid(sec, cx + w * 0.5f + 16.0f * hs, py + 144.0f * hs, 26.0f * hs,
+			0.85f, 0.96f, 1.0f, 0.95f);
 	}
 	else {
-		// 联机时「我」可能是 1 号位，输赢要按本机在哪一侧算
-		int myS = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
-		bool won = (match.coinServFirst == myS);
-		drawHudCenter(won ? "m_coin_win" : "m_coin_lose",
-			cx, py + 106.0f * hs, 34.0f * hs);
+		// 结果：谁先发球 + 球藏在哪边
+		bool localWon = (match.coinServFirst == localSide);
+		drawHudCenter(localWon ? "m_coin_win" : "m_coin_lose",
+			cx, py + 84.0f * hs, 34.0f * hs);
+		if (match.coinSide == 0) drawHudCenter("m_coin_side_l", cx, py + 142.0f * hs, 24.0f * hs);
+		else if (match.coinSide == 1) drawHudCenter("m_coin_side_r", cx, py + 142.0f * hs, 24.0f * hs);
 	}
 
 	hudSetAdditive(true);
@@ -1077,25 +1092,40 @@ static void drawItemPickHud(float cx, float hs)
 	hudDrawRect(cx - 300.0f * hs, top, 600.0f * hs, 52.0f * hs, 0.02f, 0.04f, 0.07f, 0.86f);
 	drawHudCenter("m_pick_title", cx, top + 9.0f * hs, 33.0f * hs);
 
-	// 轮到谁了：先选的人把那一格打碎之后，后手只剩两格
+	// 轮到谁了：单机只有玩家发一球；联机双方按顺序各发一球
 	if (match.pickPhase == 1) {
-		const char* turnTex = (match.pickTurn == 0) ? "m_pick_you" : "m_pick_foe_turn";
-		// 这两行字正好压在道具墙上，得自带一块底板，不然被墙的颜色糊掉
-		float th = 25.0f * hs;
+		int localS = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+		bool myPick = (match.pickTurn == localS);
+		const char* turnTex = myPick ? "m_pick_you" : "m_pick_foe_turn";
+		// 这两行字正好压在悬浮道具上方，得自带一块底板，不然被道具颜色糊掉
+		float th = 24.0f * hs;
 		float tw = hudWidth(turnTex, th);
-		hudDrawRect(cx - tw * 0.5f - 14.0f * hs, top + 56.0f * hs, tw + 28.0f * hs, th + 10.0f * hs,
+		hudDrawRect(cx - tw * 0.5f - 14.0f * hs, top + 50.0f * hs, tw + 28.0f * hs, th + 9.0f * hs,
 			0.02f, 0.04f, 0.07f, 0.88f);
-		drawHudCenter(turnTex, cx, top + 60.0f * hs, th);
+		drawHudCenter(turnTex, cx, top + 53.0f * hs, th);
 
-		// 这一阶段人可以走位，得告诉他球从哪来、按哪个键打哪格
+		// 提示：WASD 走位、用 J/K/L 发球去撞上方悬浮道具
 		float th2 = 20.0f * hs;
 		float tw2 = hudWidth("m_pick_tip", th2);
-		hudDrawRect(cx - tw2 * 0.5f - 12.0f * hs, top + 92.0f * hs, tw2 + 24.0f * hs, th2 + 10.0f * hs,
+		hudDrawRect(cx - tw2 * 0.5f - 12.0f * hs, top + 79.0f * hs, tw2 + 24.0f * hs, th2 + 9.0f * hs,
 			0.02f, 0.04f, 0.07f, 0.82f);
-		drawHudCenter("m_pick_tip", cx, top + 96.0f * hs, th2);
+		drawHudCenter("m_pick_tip", cx, top + 82.0f * hs, th2);
+
+		// 选择限时：进度条 + 剩余秒数
+		float bw = 320.0f * hs;
+		float by = top + 116.0f * hs;
+		float k = match.pickClock / 8.0f;
+		if (k < 0.0f) k = 0.0f;
+		if (k > 1.0f) k = 1.0f;
+		hudDrawRect(cx - bw * 0.5f, by, bw, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.92f);
+		hudDrawRect(cx - bw * 0.5f, by, bw * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+		int sec = (int)ceilf(match.pickClock);
+		if (sec < 0) sec = 0;
+		drawHudNumberSolid(sec, cx + bw * 0.5f + 16.0f * hs, by - 10.0f * hs, 26.0f * hs,
+			0.85f, 0.96f, 1.0f, 0.95f);
 	}
 
-	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与那面墙的三格一一对应
+	// 三列：左（红）/ 中（黄）/ 右（蓝），颜色与球网上方三个悬浮道具一一对应
 	static const char* NAME_TEX[3] = { "m_item_big", "m_item_small", "m_item_power" };
 	static const char* SIDE_TEX[3] = { "m_item_l", "m_item_m", "m_item_r" };
 	static const float COL[3][3] = {
@@ -1113,27 +1143,20 @@ static void drawItemPickHud(float cx, float hs)
 	hudSetAdditive(false);
 	for (int i = 0; i < 3; i++) {
 		float bx = cx + (float)(i - 1) * 172.0f * hs;
-		bool broken = (i == match.pickBroken);
 		float x = bx - colW * 0.5f;
 
-		// 底板：选中那一格把底色提亮一点，其余是统一深底
+		// 底板：选中的那一格把底色提亮一点，其余是统一深底
 		if (match.pickPhase == 2 && match.pickZone == i)
 			hudDrawRect(x, y0, colW, colH, 0.10f, 0.24f, 0.30f, 0.95f);
 		else
 			hudDrawRect(x, y0, colW, colH, 0.03f, 0.06f, 0.10f, 0.93f);
 
-		// 顶部 4px 彩色条：跟 3D 那面墙的三格一个颜色，一眼对得上
+		// 顶部 4px 彩色条：跟球网上方三个悬浮道具的颜色一一对应
 		hudDrawRect(x, y0, colW, 4.0f * hs, COL[i][0], COL[i][1], COL[i][2], 0.95f);
 
 		drawHudCenter(NAME_TEX[i], bx, y0 + 13.0f * hs, 21.0f * hs);
-		// 左 / 中 / 右 放名字下面：压在上面时会被彩色条衬得看不见
+		// 左 / 中 / 右 放名字下面
 		drawHudCenter(SIDE_TEX[i], bx, y0 + 40.0f * hs, 14.0f * hs);
-
-		if (broken) {
-			// 已经被人选走：整块压暗 + 一行小字，说明这格没了
-			hudDrawRect(x, y0, colW, colH, 0.01f, 0.02f, 0.03f, 0.62f);
-			drawHudCenter("m_pick_broken", bx, y0 + 22.0f * hs, 15.0f * hs);
-		}
 	}
 
 	// 阶段 2：把「你选到 / 对手选到」写出来（放在墙和球台之间那块空白）

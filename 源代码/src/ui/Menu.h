@@ -21,7 +21,7 @@
 //   menuKey(key)              键盘，返回 true = 这个键被菜单吃掉了
 // ===========================================================================
 
-enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER, MP_LAN_JOIN };
+enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER, MP_LAN_JOIN, MP_NET_CHOOSE };
 extern MenuPage menuPage;
 
 void menuOpen();								// 开菜单（主页面）

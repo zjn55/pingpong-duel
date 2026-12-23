@@ -69,32 +69,34 @@ struct MatchState
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
 
-	// ---- 道具赛：每局结束后的「发球选道具」----
-	// pickPhase：0 = 没在选；1 = 等玩家发球去砸道具；2 = 已经选到、正在展示
+	// ---- 道具赛：每次大比分结束后发一球选道具 ----
+	// pickPhase：0 = 没在选；1 = 等本轮选的人发球打悬浮道具；2 = 展示结果
 	int pickPhase = 0;
 	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 当前这一球穿进了哪一格（0 左 / 1 中 / 2 右 / -1 还没穿）
+	int pickZone = -1;			// 当前这一球击中的道具格（0 左 / 1 中 / 2 右 / -1 还没击中）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
 	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
 	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
 	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
-	bool pickShow = false;		// 三格道具墙是否要显示
+	bool pickShow = false;		// 悬浮道具是否要显示
 
-	// ---- 轮流选：先 0 侧再 1 侧（两人对局，谁都躲不掉）----
-	int pickTurn = 0;					// 现在轮到哪一侧选（0 / 1）
-	int pickFirst = 0;					// 这一轮谁先选（输的人先选；开局是后发球的人先选）
-	int pickBroken = -1;				// 被先选走、已经碎掉的那一格（后手只能二选一）
-	float pickBreakT = 0.0f;			// 碎墙动画进度 0→1（1 = 已经收干净）
+	// ---- 发球选道具：单机只玩家发一发，AI 随机拿；联机双方各发一发 ----
+	int pickTurn = 0;					// 现在轮到哪一侧发球（0 / 1）
+	int pickFirst = 0;					// 这一轮谁先选（0 / 1）
+	int pickBroken = -1;				// 保留字段（不再碎板，恒为 -1）
+	float pickBreakT = 0.0f;			// 保留字段
 	int pickGot[2] = { -1, -1 };		// 两侧各自选到的道具
 	bool pickHalfOf[2] = { false, false };	// 两侧这次是不是减半
 
-	// ---- 开局猜球：定谁先发球（和真实比赛开球一样，猜正反）----
-	int coinPhase = 0;					// 0 不用猜 / 1 等玩家猜 / 2 展示结果
+	// ---- 开局猜球：一人把球藏到球台下左边/右边，另一人猜（谁猜随机）----
+	int coinPhase = 0;					// 0 不用猜 / 1 等藏球方选左右 / 2 等猜球方猜左右 / 3 展示结果
 	float coinClock = 0.0f;				// 阶段倒计时
-	int coinFace = -1;					// 掷出来的面：0 正 / 1 反
-	int coinGuess = -1;					// 玩家猜的面
-	int coinServFirst = 0;				// 猜球结果：谁先发球（0 玩家 / 1 对手）
-	bool coinPlayerWon = false;			// 玩家猜中了没（HUD 显示用）
+	int coinGuesser = 0;				// 随机决定的猜球方（0 / 1）
+	int coinHider = 1;					// 藏球方 = 1 - coinGuesser
+	int coinSide = -1;					// 球藏在哪边：0 左 / 1 右 / -1 还没藏
+	int coinGuess = -1;					// 猜球方猜的边：0 左 / 1 右
+	int coinServFirst = 0;				// 猜球结果：谁先发球（0 / 1）
+	bool coinPlayerWon = false;			// 0 号位（主控/房主）拿到先发球了吗（HUD 显示用）
 };
 extern MatchState match;
 
@@ -219,8 +221,9 @@ int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
 int  itemPickFirst();						// 这一轮谁先选（0 / 1）
 int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）
 int  itemPickZone();						// 这一球穿到了哪一格（-1 = 还在飞）
-int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 猜 / 2 展示结果
-bool coinGuessFace(int face);				// 猜球阶段玩家猜「正 / 反」（face 0 正 / 1 反）
+int  coinPhaseNow();						// 猜球阶段：0 没有 / 1 等藏球 / 2 等猜 / 3 展示结果
+// 猜球阶段输入（联机/单机都走这里）：side —— 0/1 操作方；choice —— 0 左 / 1 右（-1 忽略）
+bool coinAction(int side, int choice);
 float itemPickClock();						// 当前阶段剩余秒数
 const char* itemHeldName();					// 玩家手上道具的名字（没有返回空串）
 int  itemEffectTurnsLeft();					// 玩家身上道具效果还剩几个得分回合（0 = 没有）
