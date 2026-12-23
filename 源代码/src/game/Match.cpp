@@ -31,7 +31,8 @@ const float REACH_RADIUS = 0.50f;		// 玩家拍子能碰到的半径（贴着拍
 
 static const float SLIDE_MAX = 0.28f;		// 自动够球时身体最多侧移多少米（不许瞬移）
 static const float PLAYER_Z_MIN = 0.95f;
-static const float PLAYER_Z_MAX = 3.80f;		// 往后多退快 1 米：退台空间更大（相机退到 3.8+1.65 仍在馆墙内）
+static const float PLAYER_Z_MAX = 6.00f;		// 退台空间再加大：可退到身后更远处接高球（相机退到 6+1.65 仍在馆墙与后排球台通道内）
+static const float BALL_Z_OUT = PLAYER_Z_MAX + 1.00f;	// 球飞过玩家身后 1 米才判出界，避免后退接球时球先被吹死
 static const float AI_Z = -2.10f;
 static const float AI_Z_MIN = -2.85f;		// AI 最后退到这里（再退就要撞到长椅了）
 static const float AI_Z_MAX = -1.68f;		// AI 最前只到球台端边外一点点（1.37 + 0.28 半径）
@@ -1365,9 +1366,9 @@ static void resolveHit(int side)
 		if (progress < 0.42f) return;
 		glm::vec3 from = ball.pos;
 		int tier = (ps.pendingTier < 0) ? 0 : ((ps.pendingTier > 2) ? 2 : ps.pendingTier);
-		// 道具「力量 +30%」：发球也吃这个倍率；发球默认中档，轨道固定
-		glm::vec3 v = solveShotTiered(from, side, ps.pendingAction, ps.pendingZone,
-			ps.powerMul * tierBasePower(tier), tier, 0.0f, 0.0f);
+		// 道具「力量 +30%」：发球也吃这个倍率；发球固定用发球专用轨迹（先弹己方台面，再过网弹对方台面）
+		glm::vec3 v = solveServe(from, side, ps.pendingZone,
+			ps.powerMul * tierBasePower(tier));
 		ballLaunch(from, v, side);
 		ps.lastShotTier = tier;
 		ps.lastShotQuality = 0;
@@ -2217,7 +2218,7 @@ void matchResetBall()
 static bool ballOutOfPlay()
 {
 	if (fabsf(ball.pos.x) > 2.6f) return true;
-	if (fabsf(ball.pos.z) > 3.8f) return true;
+	if (fabsf(ball.pos.z) > BALL_Z_OUT) return true;
 	if (ball.pos.y > ROOM_HEIGHT - 0.1f) return true;
 	return false;
 }
@@ -2484,7 +2485,18 @@ void matchUpdate(float dt)
 	if (!ball.active && !ball.held && ball.lifeTime > 0.05f && !match.over && match.pointPause <= 0.0f) {
 		// 球有没有落到击球方的对方台面？落了 → 对方没接到，击球方得分
 		int hitter = ball.lastHitter;
-		int scorer = ball.bouncedOn[1 - hitter] ? hitter : (1 - hitter);
+		int scorer;
+		bool serveUntouched = (hitter == match.pointServer && !match.rallyOppHit);
+		if (serveUntouched) {
+			// 发球规则：必须先弹发球方自己半场，再弹接发球方半场；
+			// 只弹自己半场就出界（发球失误/下网）或两跳都缺一项 → 接发球方得分
+			bool ownBounce = ball.bouncedOn[match.pointServer];
+			bool oppBounce = ball.bouncedOn[1 - match.pointServer];
+			scorer = (ownBounce && oppBounce) ? match.pointServer : (1 - match.pointServer);
+		}
+		else {
+			scorer = ball.bouncedOn[1 - hitter] ? hitter : (1 - hitter);
+		}
 		awardPoint(scorer);
 	}
 
