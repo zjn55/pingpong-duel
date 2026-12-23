@@ -111,7 +111,8 @@ static bool netIPBad = false;		// true = 地址格式不对（状态行显示红
 static float netCursorT = 0.0f;		// 光标闪烁计时（秒）
 
 // 本机地址缓存（联机页显示用）：每 2 秒刷一次，别每帧都去解析主机名
-static char netMyIP[4][32];
+// 带网卡信息：真实 WLAN/以太网排在前面，VMware/Hyper-V/WSL 等虚拟网卡排在后面并标记
+static NetLocalIP netMyIP[8];
 static int  netMyIPCount = 0;
 static float netMyIPTimer = 10.0f;	// 初值给大一点，进页面第一帧就取一次
 
@@ -1073,7 +1074,7 @@ void menuUpdate(float dt, double mx, double my)
 	netMyIPTimer += dt;
 	if (netMyIPTimer > 2.0f) {
 		netMyIPTimer = 0.0f;
-		netMyIPCount = netLocalIPv4(netMyIP, 4);
+		netMyIPCount = netLocalIPv4Info(netMyIP, 8);
 	}
 
 	// 远程房建好了（或已经进房）：自动切到大厅，别让人还盯着输入框等
@@ -1548,11 +1549,24 @@ void menuDraw()
 		float px = panelRect.x;
 		float py = panelRect.y;
 
-		// 本机地址（最多显示 4 条，方便对方挑同网段 / 可达的那条填进来）
+		// 本机可用地址：只显示真实 WLAN / 以太网（虚拟网卡的 .1 地址别人连不到，不列出来误导人）
 		hudSetAdditive(true);
-		drawHudImage("m_myip", px + 50.0f, py + 98.0f, 22.0f);
-		for (int i = 0; i < netMyIPCount && i < 4; i++) {
-			drawGlyphText(netMyIP[i], px + 50.0f, py + 130.0f + i * 25.0f, 22.0f);
+		drawHudImage("m_lan_myip", px + 50.0f, py + 98.0f, 19.0f);
+		{
+			int shown = 0;
+			for (int i = 0; i < netMyIPCount && shown < 4; i++) {
+				if (netMyIP[i].virtualAdapter) continue;
+				drawGlyphText(netMyIP[i].ip, px + 50.0f, py + 130.0f + shown * 25.0f, 22.0f);
+				++shown;
+			}
+			// 极端情况（只开了一张虚拟网卡）：才退回显示虚拟地址，并注明“虚拟”
+			if (shown == 0) {
+				for (int i = 0; i < netMyIPCount && i < 4; i++) {
+					char line[48];
+					snprintf(line, sizeof(line), "%s  (虚拟)", netMyIP[i].ip);
+					drawGlyphText(line, px + 50.0f, py + 130.0f + i * 25.0f, 22.0f);
+				}
+			}
 		}
 
 		// 对方 IP 输入框
@@ -1667,7 +1681,7 @@ void menuDraw()
 				float ix0 = px + pwd - 40.0f - lw - 160.0f;
 				drawHudImage("m_myip", ix0, netScanBtn.y + 9.0f, ih);
 				float ix = ix0 + lw + 12.0f;
-				drawGlyphText(netMyIP[0], ix, netScanBtn.y + 9.0f, ih, true);
+				drawGlyphText(netMyIP[0].ip, ix, netScanBtn.y + 9.0f, ih, true);
 			}
 
 			// 房间列表（最多 4 个）
