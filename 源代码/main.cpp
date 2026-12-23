@@ -421,7 +421,13 @@ void display()
 	{
 		bool trailOn = ball.active && !ball.held &&
 			(gameState == GS_PLAYING || gameState == GS_OVER);
-		updateBallTrail(ball.pos, trailOn);
+		int trailNodes = 6;						// 中档：短拖尾，不挡视野
+		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
+			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
+			if (hs.lastShotTier >= 2) trailNodes = 10;		// 甜区/重档：拖尾更长一些
+			else if (hs.lastShotTier <= 0) trailNodes = 3;	// 轻档：短促拖尾
+		}
+		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
 			glEnable(GL_BLEND);
 			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -450,8 +456,7 @@ void display()
 	// ---- 新手教程：停球时球外面那圈向里收缩的红色光圈（世界空间，带透明混合）----
 	tutorialDraw3D();
 
-	// ---- 击球甜区圆环：来球接近判定盒时收拢，按下时机落在哪一圈就对应哪一档 ----
-	shotDraw3D();
+	// 击球甜区不再在场景里画光圈，避免挡视野；只保留时机提示音与击球后的文字/拖尾反馈。
 
 	// ---- 屏幕提示层 ----
 	drawHud();

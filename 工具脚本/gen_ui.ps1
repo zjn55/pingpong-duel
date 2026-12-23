@@ -56,7 +56,7 @@ New-UiText "回合准备" "ready.png"
 New-UiText "我方获胜" "winYou.png" 72 4 -Alpha
 New-UiText "对方获胜" "winAI.png" 72 4 -Alpha
 New-UiText "按 Enter 开始比赛" "idle.png" 44
-New-UiText "WASD 移动 · J/K/L 左/中/右击球（圆环合拢时按下更重更准）· 空格 道具" "help.png" 28
+New-UiText "WASD 移动 · J/K/L 左/中/右击球（球靠近球拍时按下更重更准）· 空格 道具" "help.png" 28
 New-UiText "力度" "powerLabel.png" 44
 New-UiText ":" "colon.png" 56 4 -Alpha
 New-UiText "谁先到 11 分且领先 2 分获胜 · 每 2 分发球换人" "rule.png" 32
@@ -181,7 +181,7 @@ New-UiText "U I O 打左边 ・ J K L 打中间 ・ M , . 打右边" "m_hkB.png"
 New-UiText "Shift + 方向键微调 ・ Backspace 复位相机" "m_hkC.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkD.png" 24
 New-UiText "WASD 移动 ・ J / K / L 击球：打向左侧 / 中间 / 右侧" "m_hkE.png" 24
-New-UiText "圆环收拢时按下 = 甜区（重档最准最快）・ 偏早偏晚变轻" "m_hkF.png" 24
+New-UiText "球靠近球拍时按下 = 甜区（重档最准最快）・偏早偏晚变轻" "m_hkF.png" 24
 New-UiText "J / K / L 也用来发球 ・ 猜球：J 猜正 L 猜反 ・ 空格 释放道具" "m_hkG.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab / Esc 返回球馆" "m_hkH.png" 24
 New-UiText "Enter 开局 ・ 空格 道具 / 选台 ・ 右上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24

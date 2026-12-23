@@ -24,8 +24,6 @@ SceneNode* ballNode = NULL;
 const float ACTION_APEX[3] = { 1.10f, 0.55f, 0.32f };
 // 落点纵深（离球网多远）：扣杀最短最陡，高球可以打深
 const float ACTION_DEPTH[3][2] = { { 0.70f, 1.15f }, { 0.55f, 1.00f }, { 0.30f, 0.70f } };
-// 三档力度的落点纵深带：轻档前中台 / 中档中后场 / 重档接近底线（台面半长 1.37 米）
-static const float TIER_DEPTH[3][2] = { { 0.48f, 0.80f }, { 0.82f, 1.10f }, { 1.06f, 1.27f } };
 
 // ---------------------------------------------------------------------------
 // 把物理位置同步到渲染节点（唯一允许写 ballNode->position 的地方，除建场景外）
@@ -278,22 +276,24 @@ glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float
 }
 
 glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
-	float power, int tier, float aimErrX, float depthDelta)
+	float power, int tier, float aimErrX, float depthDelta, int quality)
 {
 	if (tier < 0) tier = 0;
 	if (tier > 2) tier = 2;
+	(void)tier;
 	if (action < 0) action = 0;
 	if (action > 2) action = 2;
+	if (quality < 0) quality = 0;
+	if (quality > 2) quality = 2;
 
-	// 纵深：三档决定基础落点带；高球略深、扣杀略浅；power 只做轻微修正
-	float depth = randRange(TIER_DEPTH[tier][0], TIER_DEPTH[tier][1]);
-	if (action == 0) depth += 0.06f;
-	else if (action == 2) depth -= 0.06f;
-	depth += (power - 1.0f) * 0.18f;
-	if (depth > 1.33f) depth = 1.33f;			// 基础落点先夹在台内
-	if (depth < 0.38f) depth = 0.38f;
-	depth += depthDelta;						// 松手时机的纵深厚薄误差可以把它推出台外
-	if (depth < 0.16f) depth = 0.16f;
+	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
+	// 再由质量力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
+	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
+	depth += (action == 0) ? 0.04f : ((action == 2) ? -0.02f : 0.0f);
+	if (depth > 1.26f) depth = 1.26f;			// 质量再好也先落在台内
+	if (depth < 0.20f) depth = 0.20f;
+	depth += depthDelta;
+	if (depth < 0.12f) depth = 0.12f;
 	if (depth > 1.85f) depth = 1.85f;			// 允许偏晚时打出底线判出界
 
 	// 横向：沿用左/中/右区域，再叠加甜区/时机误差与左右偏差
@@ -309,7 +309,20 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	float wz = (side == 0) ? -depth : depth;
 	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
 
-	float apex = TABLE_HEIGHT + ACTION_APEX[action] - (power - 1.0f) * 0.45f;
+	// 弧线：高球随质量更高；正常球/扣杀随质量更快更平（三者的速度向量明显不同）
+	float apex;
+	if (action == 0) {
+		float h = ACTION_APEX[0];
+		if (quality == 0)      h = 1.28f;			// 甜区放高球：更高
+		else if (quality == 2) h = 0.64f;			// 勉强回球：只比正常球略高，不突然变完整高球
+		apex = TABLE_HEIGHT + h;
+	}
+	else if (action == 2) {
+		apex = TABLE_HEIGHT + ACTION_APEX[2] - (power - 1.0f) * 0.28f;	// 扣杀：低平下压
+	}
+	else {
+		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
+	}
 	return solveShotToTarget(from, T, apex);
 }
 // ---------------------------------------------------------------------------

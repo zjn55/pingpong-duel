@@ -62,8 +62,8 @@ static const float AI_SWEET_TABLE[5] = { 0.08f, 0.18f, 0.32f, 0.52f, 0.80f };	//
 static const float AI_WEAK_TIMING_TABLE[5] = { 0.22f, 0.16f, 0.10f, 0.05f, 0.0f };	// 时机勉强概率
 
 // 玩家按下时机窗口（秒）：内圈甜区 → 重档，中圈正常 → 中档，外圈勉强 → 轻档
-const float SHOT_SWEET_WINDOW = 0.040f;
-const float SHOT_NORMAL_WINDOW = 0.100f;
+const float SHOT_SWEET_WINDOW = 0.040f;		// ±40ms：重档（占 ±200ms 参考区间的 20%）
+const float SHOT_NORMAL_WINDOW = 0.160f;		// ±40~160ms：中档（占 60%）；超过 ±160ms：轻档（占 20%）
 
 int shotTimingQuality(float timingOffset)
 {
@@ -1074,16 +1074,25 @@ bool ballInReach(int side, const glm::vec3& bp, int action, float grow)
 // 参数：side —— int，0 近端 / 1 远端；valid —— 输出，false = 当前没有可接的来球
 // 返回：float，秒；玩家按下时的偏差 = 这个值（>0 偏早 → 球偏短，<0 偏晚 → 球偏长）
 //
-// 说明：按下 J/K/L 立刻起挥拍，所以「最佳按下时机」就是白球刚进自家判定盒的时刻。
-//       球还没进盒：用和物理一致的 1/120 秒步长往前预推，找首次进盒的时间；
-//       球已经在盒里：沿同一套物理往回推，算出它是多久前进盒的（负值），
-//       这样在盒里按得太久也会正确判成「偏晚」，不会一直算成甜区。
+// 说明：按下 J/K/L 立刻起挥拍，「最佳按下时机」是球靠近球拍、经过判定盒中心平面的那一刻。
+//       球还没到：用和物理一致的 1/120 秒步长往前预推，找到达中心平面的时间；
+//       球已经过了中心平面但还在盒里：沿同一套物理往回推，算出是多久前过的（负值），
+//       这样在盒里按得太晚也会正确判成「偏晚」，不会一直算成甜区。
 // ---------------------------------------------------------------------------
-static bool shotAnyReachAt(int side, const glm::vec3& p)
+// 用「按当前球高自动选出的那个动作」的判定盒来算时机，和原来自动选动作、看到球进框就按的手感一致
+static bool shotTimingReachAt(int side, const glm::vec3& p)
 {
-	return ballInReach(side, p, 0, 1.0f)
-		|| ballInReach(side, p, 1, 1.0f)
-		|| ballInReach(side, p, 2, 1.0f);
+	int act = autoSwingActionForHeight(p.y);
+	return ballInReach(side, p, act, 1.0f);
+}
+
+// 甜区中心：球到达判定盒中心高度/平面（也就是球真正靠近球拍的那一刻），
+// 而不是刚擦到判定盒外沿；没有光圈提示时，玩家看着球靠近球拍按下就能落在甜区附近。
+static bool shotSweetPast(int side, const glm::vec3& p)
+{
+	int act = autoSwingActionForHeight(p.y);
+	float cz = reachBoxCenter(side, act).z;
+	return (side == 0) ? (p.z >= cz) : (p.z <= cz);
 }
 
 float matchSweetTimeLeft(int side, bool& valid)
@@ -1108,8 +1117,9 @@ float matchSweetTimeLeft(int side, bool& valid)
 	const float step = 1.0f / 120.0f;
 	const float maxT = 1.15f;
 
-	// 1) 球已经在我方判定盒里：反推它是多久前进来的，返回负的偏差
-	if (ball.bouncedOn[side] && shotAnyReachAt(side, ball.pos)) {
+	// 1) 球已经在我方判定盒里、并且已经过了甜区中心平面：反推它是多久前过的，返回负的偏差
+	if (ball.bouncedOn[side] && shotTimingReachAt(side, ball.pos)
+		&& shotSweetPast(side, ball.pos)) {
 		glm::vec3 q = ball.pos;
 		glm::vec3 w = ball.vel;
 		float back = 0.0f;
@@ -1117,18 +1127,18 @@ float matchSweetTimeLeft(int side, bool& valid)
 			w.y += GRAVITY * step;
 			q -= w * step;
 			back += step;
-			if (!shotAnyReachAt(side, q)) {
+			if (!shotSweetPast(side, q)) {
 				valid = true;
 				return -back;
 			}
 			if (q.y < 0.04f) break;
 		}
-		// 一直没出盒（例如教程把球冻在身前）：当作正中心时机
+		// 一直没退回去（例如教程把球冻在身前）：当作正中心时机
 		valid = true;
 		return 0.0f;
 	}
 
-	// 2) 球还没进盒：向前预推，找「先弹我方台面、再进判定盒」的那一刻
+	// 2) 球还没到甜区中心平面：向前预推，找「先弹我方台面、再到达中心平面」的那一刻
 	glm::vec3 p = ball.pos;
 	glm::vec3 v = ball.vel;
 	bool bounced[2] = { ball.bouncedOn[0], ball.bouncedOn[1] };
@@ -1147,9 +1157,12 @@ float matchSweetTimeLeft(int side, bool& valid)
 		else {
 			p = np;
 		}
-		if (bounced[side] && shotAnyReachAt(side, p)) {
-			valid = true;
-			return t;
+		if (bounced[side] && shotSweetPast(side, p)) {
+			if (shotTimingReachAt(side, p)) {
+				valid = true;
+				return t;
+			}
+			break;								// 到平面时已经不在可击球范围，这一球接不到
 		}
 		if (p.y < 0.04f) break;
 	}
@@ -1304,12 +1317,12 @@ bool sideSwingAuto(int side, int zone)
 //   2) 判定用「此刻」的拍面盒子，盒子跟着挥拍动作一起扫过去；
 //   3) 出球点直接用球当前的位置，绝不挪动球。
 // ---------------------------------------------------------------------------
-// 三档基础速度倍率（轻 / 中 / 重）
+// 三档基础速度倍率（轻 / 中 / 重）：轻档也保留足够力度，避免软绵绵回球
 static float tierBasePower(int tier)
 {
-	if (tier <= 0) return 0.85f;
-	if (tier >= 2) return 1.25f;
-	return 1.0f;
+	if (tier <= 0) return 0.92f;
+	if (tier >= 2) return 1.30f;
+	return 1.04f;
 }
 
 // 把「力度档 + 按下时机偏差」换算成最终球速倍率、左右误差与纵深误差
@@ -1319,7 +1332,7 @@ static void shotModifiers(const PlayerState& ps, float& power, float& aimErrX,
 	// 档位永远由按下时机推导：内圈甜区 = 重档，中圈正常 = 中档，外圈勉强 = 轻档
 	tier = shotTierForTiming(ps.pendingTiming);
 	quality = shotTimingQuality(ps.pendingTiming);
-	float qMul = (quality == 0) ? 1.04f : ((quality == 1) ? 1.0f : 0.92f);
+	float qMul = (quality == 0) ? 1.04f : ((quality == 1) ? 1.0f : 0.96f);
 	power = ps.powerMul * tierBasePower(tier) * qMul;
 
 	float off = ps.pendingTiming;				// 正 = 偏早，负 = 偏晚
@@ -1327,7 +1340,7 @@ static void shotModifiers(const PlayerState& ps, float& power, float& aimErrX,
 		depthDelta = -off * 1.0f + ((tier == 2) ? 0.02f : 0.0f);	// 甜区：误差极小
 	}
 	else if (quality == 1) {
-		depthDelta = -off * 2.2f + ((tier == 2) ? 0.04f : 0.0f);	// 正常窗：轻微偏短/偏长
+		depthDelta = -off * 1.5f + ((tier == 2) ? 0.04f : 0.0f);	// 正常窗变宽到 ±160ms，收一点纵深误差免得中档也频频出界
 	}
 	else {
 		depthDelta = -off * 5.0f + ((tier == 2) ? 0.08f : 0.0f);	// 勉强：偏短或偏长出界
@@ -1422,7 +1435,7 @@ static void resolveHit(int side)
 	int quality = 1, tier = 1;
 	shotModifiers(ps, shotPower, aimErrX, depthDelta, quality, tier);
 	glm::vec3 v = solveShotTiered(from, side, ps.pendingAction, ps.pendingZone,
-		shotPower, tier, aimErrX, depthDelta);
+		shotPower, tier, aimErrX, depthDelta, quality);
 	ballLaunch(from, v, side);
 	ps.lastShotTier = tier;
 	ps.lastShotQuality = quality;
@@ -2013,11 +2026,11 @@ static void updateAI(float dt)
 			aiTiming = (rand01() * 2.0f - 1.0f) * 0.025f;					// 甜区
 		}
 		else if (qr > 1.0f - AI_WEAK_TIMING_TABLE[aiIdx()]) {
-			float mag = randRange(0.105f, 0.18f);							// 勉强：偏短或偏长出界
+			float mag = randRange(0.170f, 0.240f);						// 勉强：超过 ±160ms，偏短或偏长出界
 			aiTiming = (rand01() < 0.5f) ? mag : -mag;
 		}
 		else {
-			float mag = randRange(0.045f, 0.095f);							// 正常窗
+			float mag = randRange(0.050f, 0.150f);						// 正常窗 ±40~160ms
 			aiTiming = (rand01() < 0.5f) ? mag : -mag;
 		}
 		int aiTier = shotTierForTiming(aiTiming);
