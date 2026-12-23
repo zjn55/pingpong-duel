@@ -1516,42 +1516,7 @@ void drawHud()
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
-		// ---- 击球时机与档位反馈（只在自己上场时显示，不需要按住蓄力）----
-		if (gameState == GS_PLAYING && match.pickPhase == 0 && match.coinPhase == 0
-			&& !(netInMatch() && !netAmPlaying())
-			&& (!tutorialActive() || tutorialShowHints())) {
-			int mySide2 = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
-			PlayerState& me2 = (mySide2 == 0) ? playerState : aiState;
-			if (me2.shotFeedbackT > 0.0f) {
-				const char* tex = "shotWeak";
-				float r = 0.86f, g = 0.72f, b = 0.58f;
-				if (me2.lastShotQuality == 0) {
-					tex = "shotPerfect"; r = 1.00f; g = 0.90f; b = 0.46f;
-				}
-				else if (me2.lastShotQuality == 1) {
-					if (me2.lastShotOffset >= 0.0f) {
-						tex = "shotEarly"; r = 0.46f; g = 0.88f; b = 1.00f;
-					}
-					else {
-						tex = "shotLate"; r = 1.00f; g = 0.68f; b = 0.30f;
-					}
-				}
-				drawHudTextSolid(tex, cx, HEIGHT - 190.0f * hs, 28.0f * hs, r, g, b);
-
-				// 三档力度标签：甜区 = 重档，正常 = 中档，勉强 = 轻档
-				static const char* const tierTex[3] = { "shotLight", "shotMedium", "shotHeavy" };
-				static const float tierCol[3][3] = {
-					{ 0.55f, 0.93f, 1.00f },		// 轻档：青
-					{ 1.00f, 0.86f, 0.40f },		// 中档：金
-					{ 1.00f, 0.52f, 0.36f }			// 重档：橙红
-				};
-				int tier = me2.lastShotTier;
-				if (tier < 0) tier = 0;
-				if (tier > 2) tier = 2;
-				drawHudTextSolid(tierTex[tier], cx, HEIGHT - 152.0f * hs, 22.0f * hs,
-					tierCol[tier][0], tierCol[tier][1], tierCol[tier][2]);
-			}
-		}
+		// （击球时机 / 甜区 / 档位不再弹提示文字，避免挡视野；手感只通过球速、弧线和拖尾体现）
 
 		// 右上角：相持回合数（≥5 才出来，≥10 冒火）
 		drawRallyBadge(WIDTH * 0.80f, HEIGHT * 0.185f);

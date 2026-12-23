@@ -424,11 +424,11 @@ void display()
 	{
 		bool trailOn = ball.active && !ball.held &&
 			(gameState == GS_PLAYING || gameState == GS_OVER);
-		int trailNodes = 6;						// 中档：短拖尾，不挡视野
+		int trailNodes = 9;						// 中档：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			if (hs.lastShotTier >= 2) trailNodes = 10;		// 甜区/重档：拖尾更长一些
-			else if (hs.lastShotTier <= 0) trailNodes = 3;	// 轻档：短促拖尾
+			if (hs.lastShotTier >= 2) trailNodes = 14;		// 重档：拖尾更长一些
+			else if (hs.lastShotTier <= 0) trailNodes = 5;	// 轻档：短促拖尾
 		}
 		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {

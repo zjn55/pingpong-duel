@@ -323,9 +323,7 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	else {
 		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
 	}
-	// 轻档：力度已经削得比较低，弧线只额外抬一点点（12cm），避免低平球直接下网；
-	// 抬得太多会变成高球，违背「轻档主要是力度低、不是弧线高」的定位。
-	if (tier == 0) apex += 0.12f;
+	// 轻档只削力度，不再额外抬高弧线，避免轻档回球突然变成高球
 	return solveShotToTarget(from, T, apex);
 }
 
