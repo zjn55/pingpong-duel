@@ -421,7 +421,13 @@ void display()
 	{
 		bool trailOn = ball.active && !ball.held &&
 			(gameState == GS_PLAYING || gameState == GS_OVER);
-		updateBallTrail(ball.pos, trailOn);
+		int trailNodes = 6;						// 中档：短拖尾，不挡视野
+		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
+			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
+			if (hs.lastShotTier >= 2) trailNodes = 10;		// 甜区/重档：拖尾更长一些
+			else if (hs.lastShotTier <= 0) trailNodes = 3;	// 轻档：短促拖尾
+		}
+		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
 			glEnable(GL_BLEND);
 			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -449,6 +455,8 @@ void display()
 
 	// ---- 新手教程：停球时球外面那圈向里收缩的红色光圈（世界空间，带透明混合）----
 	tutorialDraw3D();
+
+	// 击球甜区不再在场景里画光圈，避免挡视野；只保留时机提示音与击球后的文字/拖尾反馈。
 
 	// ---- 屏幕提示层 ----
 	drawHud();
@@ -512,10 +520,11 @@ void printHelp()
 	std::cout << "            空格 复位视角，F12 保存截图，Esc 退出（比赛中 Esc 只回主菜单）" << std::endl;
 	std::cout << "【比赛】    Tab 返回球馆；单机对局点右上角「暂停」可继续 / 结束对局回球馆 / 返回菜单" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
-	std::cout << "            J / K / L = 击球：打向左侧 / 中间 / 右侧（轮到自己发球时也是这三个键发球）" << std::endl;
+	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏" << std::endl;
 	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
+	std::cout << "            拍面圆环收拢到内圈时按下 = 甜区（重档，最准最快）；中圈正常 = 中档；太早 / 太晚 = 轻档且容易失误" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
@@ -591,12 +600,24 @@ static void focus_callback(GLFWwindow* window, int focused)
 // ---------------------------------------------------------------------------
 // 键盘回调
 // ---------------------------------------------------------------------------
+// 按下时机 → 联机同步用的时机编码（0 甜 / 1 正常偏早 / 2 正常偏晚 / 3 勉强偏早 / 4 勉强偏晚）
+static int timingCodeFor(float offset, bool valid)
+{
+	if (!valid) return 3;
+	float a = fabsf(offset);
+	if (a <= SHOT_SWEET_WINDOW) return 0;
+	if (a <= SHOT_NORMAL_WINDOW) return (offset >= 0.0f) ? 1 : 2;
+	return (offset >= 0.0f) ? 3 : 4;
+}
+
 // ---------------------------------------------------------------------------
 // 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
-// 说明：落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）取消手动分类，
-//       由 Match.cpp 按来球高度自动挑（sideSwingAuto → 判定窗里每帧跟着球高重挑）。
+// 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
+//       按下时机决定所在甜区档位：内圈甜区 = 重档，中圈正常 = 中档，外圈勉强 = 轻档；
+//       偏早球偏短，偏晚球偏长。
+//       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J 猜正、L 猜反。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
@@ -616,20 +637,47 @@ static void keyboardHitNow(int zone)
 	}
 	bool guest = netInMatch() && !netIsHost();
 
-	// 轮到自己发球：球在手里，这一下是发球（选道具阶段也是发球穿墙，走同一条路）
+	// 轮到自己发球：球在手里，按下立刻发球（发球不判甜区，默认中档）
 	if (match.serveSide == ls && ball.held && !ball.active) {
 		tutorialServeZone(zone);					// 教程第 2 / 3 步：记下这一发选的是哪块
-		if (guest) netPushServe(zone);
-		sideServe(ls, zone);
+		if (guest) netPushServe(zone, 1);
+		sideServe(ls, zone, 1);
 		return;
 	}
 
 	// 教程第 4 步：球停着等击球；还没走到球跟前时这一下被教程吃掉，不空挥
 	if (tutorialHitZone(zone)) return;
 
+	// 教程里保持原来的即时击球，不把甜区判定带进教学
+	if (tutorialActive()) {
+		int act = autoSwingActionForHeight(ball.pos.y);
+		if (guest) netPushSwing(1, zone, act, 0);
+		sideSwingAuto(ls, zone);
+		return;
+	}
+
+	// 按下时机：matchSweetTimeLeft 正 = 球还没进判定盒（偏早），负 = 已经进盒多久（偏晚）
+	bool valid = false;
+	float sweetLeft = matchSweetTimeLeft(ls, valid);
+	float offset = 0.0f;
+	int timingCode = 1;
+	if (valid) {
+		offset = sweetLeft;
+		timingCode = timingCodeFor(offset, true);
+	}
+	else if (ball.active && !ball.held && ball.lastHitter != ls) {
+		offset = 0.22f;				// 来球还太远就按 → 明显偏早
+		timingCode = 3;
+	}
+	else {
+		offset = 0.0f;				// 没来球纯空挥
+		timingCode = 1;
+	}
+	int tier = valid ? shotTierForTiming(offset) : 0;
+
 	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
-	if (guest) netPushSwing(act * 3 + zone + 1);	// 编号 1..9 = 动作*3 + 落点区 + 1
-	sideSwingAuto(ls, zone);
+	if (guest) netPushSwing(tier, zone, act, timingCode);
+	sideSwingAutoTiered(ls, zone, tier, offset);
 }
 
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mode)
@@ -770,8 +818,8 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	}
 
 	// ---- 击球 / 发球：J / K / L = 打向左侧 / 中间 / 右侧（发球同理）----
-	// 击球方式不再手动分类：球低挑高球、中间正常打、球高扣杀，由比赛按球高自动选。
-	// 观战时不响应；猜球 / 选道具阶段也在 keyboardHitNow 里分开处理（猜球 J 正 L 反，选道具照常发球）。
+	// 按下立刻挥拍，不需要蓄力；按下时机决定甜区档位（甜区重档 / 正常中档 / 勉强轻档）。
+	// 猜球 / 新手教程照旧走即时击球。
 	if (gameState == GS_PLAYING
 		&& (key == GLFW_KEY_J || key == GLFW_KEY_K || key == GLFW_KEY_L)) {
 		int zone = (key == GLFW_KEY_J) ? 0 : ((key == GLFW_KEY_L) ? 2 : 1);
@@ -1793,6 +1841,51 @@ int main(int argc, char** argv)
 
 		// 新手教程：只判断「这一步做到了没有」，不参与玩法（暂停时同样冻结）
 		if (!pauseActive()) tutorialUpdate(dt);
+
+		// ---- 甜区提示音：球快进正常窗 / 甜窗时各响一声，每个来球只响一次 ----
+		{
+			static int cueLastHitter = -2;
+			static bool cueNormal = false;
+			static bool cueSweet = false;
+			if (gameState == GS_PLAYING && !pauseActive() && !tutorialActive()
+				&& match.coinPhase == 0 && match.pickPhase == 0 && !match.over) {
+				int ls = netInMatch() ? netLocalPlaySide() : 0;
+				if (ls >= 0) {
+					bool valid = false;
+					float left = matchSweetTimeLeft(ls, valid);
+					if (valid) {
+						if (cueLastHitter != ball.lastHitter) {
+							cueLastHitter = ball.lastHitter;
+							cueNormal = false;
+							cueSweet = false;
+						}
+						if (left > SHOT_NORMAL_WINDOW + 0.04f) {
+							cueNormal = false;
+							cueSweet = false;
+						}
+						float a = fabsf(left);
+						if (a <= SHOT_NORMAL_WINDOW && !cueNormal) {
+							cueNormal = true;
+							audioPlay("cue_norm", 0.32f);
+						}
+						if (a <= SHOT_SWEET_WINDOW && !cueSweet) {
+							cueSweet = true;
+							audioPlay("cue_sweet", 0.55f);
+						}
+					}
+					else {
+						cueLastHitter = ball.lastHitter;
+						cueNormal = false;
+						cueSweet = false;
+					}
+				}
+			}
+			else {
+				cueLastHitter = -2;
+				cueNormal = false;
+				cueSweet = false;
+			}
+		}
 
 		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
 		if (debugRally >= 0) match.rally = debugRally;

@@ -229,13 +229,9 @@ glm::vec3 shotTarget(int side, int action, int zone, float power)
 //   这样球一定在 t 秒后落在 T 点上，落点区域 100% 可控。
 //   最后做一次「过网保险」：若在 z=0 处高度不够，就抬高弧顶重算。
 // ---------------------------------------------------------------------------
-glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power)
+// 给定落点 T 与弧顶高度反解初速度（solveShot / solveShotTiered 共用）
+static glm::vec3 solveShotToTarget(const glm::vec3& from, glm::vec3 T, float apex)
 {
-	glm::vec3 T = shotTarget(side, action, zone, power);
-	float apex = TABLE_HEIGHT + ACTION_APEX[action];
-	// 力度越大，弧顶越低（更冲）
-	apex -= (power - 1.0f) * 0.35f;
-
 	for (int iter = 0; iter < 6; iter++) {
 		float y0 = from.y;
 		float vy;
@@ -268,6 +264,66 @@ glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float
 	if (flat < 1e-4f) flat = 1e-4f;
 	float speed = flat / 0.45f;
 	return glm::vec3(d.x / flat * speed, 1.6f, d.z / flat * speed);
+}
+
+glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power)
+{
+	glm::vec3 T = shotTarget(side, action, zone, power);
+	float apex = TABLE_HEIGHT + ACTION_APEX[action];
+	// 力度越大，弧顶越低（更冲）
+	apex -= (power - 1.0f) * 0.35f;
+	return solveShotToTarget(from, T, apex);
+}
+
+glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
+	float power, int tier, float aimErrX, float depthDelta, int quality)
+{
+	if (tier < 0) tier = 0;
+	if (tier > 2) tier = 2;
+	(void)tier;
+	if (action < 0) action = 0;
+	if (action > 2) action = 2;
+	if (quality < 0) quality = 0;
+	if (quality > 2) quality = 2;
+
+	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
+	// 再由质量力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
+	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
+	depth += (action == 0) ? 0.04f : ((action == 2) ? -0.02f : 0.0f);
+	if (depth > 1.26f) depth = 1.26f;			// 质量再好也先落在台内
+	if (depth < 0.20f) depth = 0.20f;
+	depth += depthDelta;
+	if (depth < 0.12f) depth = 0.12f;
+	if (depth > 1.85f) depth = 1.85f;			// 允许偏晚时打出底线判出界
+
+	// 横向：沿用左/中/右区域，再叠加甜区/时机误差与左右偏差
+	float lx;
+	if (zone == 0)      lx = -randRange(0.28f, 0.60f);
+	else if (zone == 2) lx = randRange(0.28f, 0.60f);
+	else                lx = randRange(-0.24f, 0.24f);
+	float wx = (side == 0) ? lx : -lx;
+	wx += aimErrX;
+	if (wx > 0.95f) wx = 0.95f;					// 允许失误打出边线
+	if (wx < -0.95f) wx = -0.95f;
+
+	float wz = (side == 0) ? -depth : depth;
+	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
+
+	// 弧线：高球随质量更高；正常球/扣杀随质量更快更平（三者的速度向量明显不同）
+	float apex;
+	if (action == 0) {
+		float h = ACTION_APEX[0];
+		if (quality == 0)      h = 1.28f;			// 甜区放高球：更高
+		else if (quality == 2) h = 0.64f;			// 勉强回球：只比正常球略高，不突然变完整高球
+		apex = TABLE_HEIGHT + h;
+	}
+	else if (action == 2) {
+		apex = TABLE_HEIGHT + ACTION_APEX[2] - (power - 1.0f) * 0.28f;	// 扣杀：低平下压
+	}
+	else {
+		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
+	}
+	return solveShotToTarget(from, T, apex);
 }
 // ---------------------------------------------------------------------------
 // 预推：按当前速度往后推 t 秒，返回那时球心的位置（只是算，不动球）
