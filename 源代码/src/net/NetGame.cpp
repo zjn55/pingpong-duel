@@ -174,48 +174,127 @@ bool netSupport()
 // 说明：插了 ZeroTier / Radmin / VMware 这类虚拟网卡时会返回好几条，
 //       房主挑「对方能通的那一条」念出来就行；回环地址会被跳过。
 // ---------------------------------------------------------------------------
-int netLocalIPv4(char out[][32], int maxCount)
+// ---------------------------------------------------------------------------
+// 判断一张网卡是不是虚拟网卡（VMware / VirtualBox / Hyper-V / WSL / 隧道等）
+// 参数：p —— PIP_ADAPTER_ADDRESSES，GetAdaptersAddresses 返回的网卡节点
+// 返回：bool，true = 虚拟网卡（它的 .1 地址通常不能给别的电脑连）
+// ---------------------------------------------------------------------------
+static bool adapterIsVirtual(const PIP_ADAPTER_ADDRESSES p)
+{
+	// 物理网卡只认「以太网」和「Wi-Fi」；PPP / 隧道 / 其它类型一律按虚拟处理
+	if (p->IfType != IF_TYPE_ETHERNET_CSMACD && p->IfType != IF_TYPE_IEEE80211) return true;
+
+	char name[128] = { 0 };
+	if (p->FriendlyName != NULL) {
+		WideCharToMultiByte(CP_UTF8, 0, p->FriendlyName, -1, name, (int)sizeof(name) - 1, NULL, NULL);
+	}
+	char desc[192] = { 0 };
+	if (p->Description != NULL) {
+		WideCharToMultiByte(CP_UTF8, 0, p->Description, -1, desc, (int)sizeof(desc) - 1, NULL, NULL);
+	}
+	// 友好名和硬件描述都转小写后一起匹配（中文系统的友好名可能只是「本地连接* 2」，
+	// 真正能认出来的是描述里的 Microsoft Wi-Fi Direct Virtual Adapter）
+	char low[384] = { 0 };
+	snprintf(low, sizeof(low), "%s | %s", name, desc);
+	for (int i = 0; low[i] != '\0'; i++) {
+		if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
+	}
+	static const char* kVirtualKeys[] = {
+		"vmware", "vmnet", "virtualbox", "vbox", "hyper-v", "vethernet", "wsl",
+		"docker", "loopback", "tap-windows", "tap adapter", "zerotier", "tailscale",
+		"radmin", "wireguard", "openvpn", "wintun", "bluetooth", "蓝牙",
+		"wi-fi direct", "kernel debug", "npcap", "virtual", "internet connection sharing"
+	};
+	for (int k = 0; k < (int)(sizeof(kVirtualKeys) / sizeof(kVirtualKeys[0])); k++) {
+		if (strstr(low, kVirtualKeys[k]) != NULL) return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 取本机所有 IPv4 的详细信息（带网卡名和虚拟网卡标记）
+// 参数：
+//   out      —— NetLocalIP*，输出数组
+//   maxCount —— int，最多装几个
+// 返回：int，实际写入条数
+// 说明：真实 WLAN/以太网排在前面，虚拟网卡排在后面；回环和 169.254 自动地址跳过。
+// ---------------------------------------------------------------------------
+int netLocalIPv4Info(NetLocalIP* out, int maxCount)
 {
 #ifndef NET_DISABLED
 	if (out == NULL || maxCount <= 0) return 0;
 
-	// 逐张网卡问（GetAdaptersAddresses 比「解析本机主机名」稳，虚拟网卡也能列出来）
 	ULONG size = 16 * 1024;
 	PIP_ADAPTER_ADDRESSES aa = (PIP_ADAPTER_ADDRESSES)malloc(size);
 	if (aa == NULL) return 0;
 
 	const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
 	ULONG ret = GetAdaptersAddresses(AF_INET, flags, NULL, aa, &size);
-	if (ret == ERROR_BUFFER_OVERFLOW) {					// 网卡多，缓冲区不够，按它要的大小再来一次
+	if (ret == ERROR_BUFFER_OVERFLOW) {
 		free(aa);
 		aa = (PIP_ADAPTER_ADDRESSES)malloc(size);
 		if (aa == NULL) return 0;
 		ret = GetAdaptersAddresses(AF_INET, flags, NULL, aa, &size);
 	}
 
-	int n = 0;
+	// 先全部收下来（真实 / 虚拟分两堆），最后真实网卡排前面
+	NetLocalIP realList[8];
+	NetLocalIP virtList[8];
+	int realN = 0;
+	int virtN = 0;
 	if (ret == NO_ERROR) {
-		for (PIP_ADAPTER_ADDRESSES p = aa; p != NULL && n < maxCount; p = p->Next) {
-			if (p->OperStatus != IfOperStatusUp) continue;			// 没用上的网卡跳过
-			if (p->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;	// 回环跳过
-			for (PIP_ADAPTER_UNICAST_ADDRESS u = p->FirstUnicastAddress; u != NULL && n < maxCount; u = u->Next) {
+		for (PIP_ADAPTER_ADDRESSES p = aa; p != NULL; p = p->Next) {
+			if (p->OperStatus != IfOperStatusUp) continue;
+			if (p->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+			bool isVirt = adapterIsVirtual(p);
+			char friendly[64] = { 0 };
+			if (p->FriendlyName != NULL) {
+				WideCharToMultiByte(CP_UTF8, 0, p->FriendlyName, -1, friendly, (int)sizeof(friendly) - 1, NULL, NULL);
+			}
+			for (PIP_ADAPTER_UNICAST_ADDRESS u = p->FirstUnicastAddress; u != NULL; u = u->Next) {
 				sockaddr_in* sa = (sockaddr_in*)u->Address.lpSockaddr;
 				if (sa == NULL || sa->sin_family != AF_INET) continue;
 				char ip[32] = { 0 };
 				if (inet_ntop(AF_INET, &sa->sin_addr, ip, sizeof(ip)) == NULL) continue;
-				if (strcmp(ip, "127.0.0.1") == 0) continue;			// 回环对别人没用
-				if (strncmp(ip, "169.254.", 8) == 0) continue;		// 没拿到 DHCP 时的自动地址，基本不通
-				strncpy_s(out[n], 32, ip, _TRUNCATE);
-				++n;
+				if (strcmp(ip, "127.0.0.1") == 0) continue;
+				if (strncmp(ip, "169.254.", 8) == 0) continue;
+				NetLocalIP item;
+				memset(&item, 0, sizeof(item));
+				strncpy_s(item.ip, sizeof(item.ip), ip, _TRUNCATE);
+				strncpy_s(item.name, sizeof(item.name), friendly, _TRUNCATE);
+				item.virtualAdapter = isVirt;
+				if (isVirt) {
+					if (virtN < 8) virtList[virtN++] = item;
+				}
+				else {
+					if (realN < 8) realList[realN++] = item;
+				}
 			}
 		}
 	}
 	free(aa);
+
+	int n = 0;
+	for (int i = 0; i < realN && n < maxCount; i++) out[n++] = realList[i];
+	for (int i = 0; i < virtN && n < maxCount; i++) out[n++] = virtList[i];
 	return n;
 #else
 	(void)out; (void)maxCount;
 	return 0;
 #endif
+}
+
+int netLocalIPv4(char out[][32], int maxCount)
+{
+	if (out == NULL || maxCount <= 0) return 0;
+	NetLocalIP info[12];
+	int n = netLocalIPv4Info(info, 12);
+	int w = 0;
+	for (int i = 0; i < n && w < maxCount; i++) {
+		strncpy_s(out[w], 32, info[i].ip, _TRUNCATE);
+		++w;
+	}
+	return w;
 }
 
 // ---------------------------------------------------------------------------

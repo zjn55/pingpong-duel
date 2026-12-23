@@ -67,6 +67,19 @@ const char* netIPHint();				// 主机建好房间后本机可能的地址提示�
 // 返回 int：实际写入条数（0 = 没取到）
 int  netLocalIPv4(char out[][32], int maxCount);
 
+// 带网卡名的本机 IPv4 信息：用来把 VMware/Hyper-V/WSL 这类虚拟网卡和真实联网网卡区分开
+// 说明：虚拟网卡的 .1 地址（如 192.168.65.1、192.168.28.1）只在本机有效，别的电脑连不到，
+//       界面不能把它们和真实局域网地址混在一起显示，否则用户会填错。
+struct NetLocalIP {
+	char ip[32];			// 点分十进制 IPv4
+	char name[64];			// 网卡友好名（UTF-8，例如 WLAN / 以太网 3 / VMware Network Adapter VMnet1）
+	bool virtualAdapter;	// true = 虚拟网卡 / 隧道 / 非物理网卡；false = 真实 WLAN / 以太网
+};
+
+// 取本机 IPv4 详细信息；返回条数。排序：真实网卡在前，虚拟网卡在后
+// 参数：out —— NetLocalIP*，输出数组；maxCount —— int，out 能装几个
+int  netLocalIPv4Info(NetLocalIP* out, int maxCount);
+
 // ---- 局域网自动发现（UDP 广播）----
 // 建房的人会自动应答；找房的人开一轮扫描，2 秒内把同网段开着的房收进来（最多 10 个）
 void netScanStart(float seconds);		// 开始一轮扫描（清空上一轮结果）

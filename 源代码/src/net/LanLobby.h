@@ -34,6 +34,10 @@ bool lanLobbyEnterWithIP(const char* peerIP);
 // 返回 bool：true = 当前是 IP 直连模式，false = 纯广播自动发现
 bool lanLobbyDirectTarget(char* out, int maxLen);
 
+// 当前是否处于「IP 直连模式，但还没收到对方回包」（大厅里显示更明确的等待提示）
+// 返回 bool：true = 已指定直连目标但队友尚未出现；false = 普通等待 / 已连上 / 未进大厅
+bool lanLobbyDirectWaiting();
+
 // 离开大厅（回主菜单 / 退出程序）：广播一句「我走了」、关会话、清状态
 void lanLobbyLeave();
 
