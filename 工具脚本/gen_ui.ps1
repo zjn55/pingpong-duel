@@ -182,7 +182,7 @@ New-UiText "Shift + 方向键微调 ・ Backspace 复位相机" "m_hkC.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkD.png" 24
 New-UiText "WASD 移动 ・ J / K / L 击球：打向左侧 / 中间 / 右侧" "m_hkE.png" 24
 New-UiText "球靠近球拍时按下 = 甜区（重档最准最快）・偏早偏晚变轻" "m_hkF.png" 24
-New-UiText "J / K / L 也用来发球 ・ 猜球：J 猜正 L 猜反 ・ 空格 释放道具" "m_hkG.png" 24
+New-UiText "J / K / L 发球 ・ 猜球：J 选左 L 选右 ・ 空格 释放道具" "m_hkG.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab / Esc 返回球馆" "m_hkH.png" 24
 New-UiText "Enter 开局 ・ 空格 道具 / 选台 ・ 右上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24
 New-UiText "↑" "m_k_up.png" 28
@@ -214,7 +214,14 @@ New-UiText "对方离开了，已回到主菜单" "m_rm_back.png" 24
 # 跨网/异地只能走「先连服务器、再按房间号配对」，所以单独一页，
 # 两个输入框：服务器地址（房主把 ngrok 地址念给对方）+ 6 位房间号。
 New-UiText "服务器联机" "m_srv_title.png" 48
+New-UiText "远程联机" "m_remote_title.png" 52
+New-UiText "局域网联机" "m_lan_title.png" 52
 New-UiText "服务器地址" "m_srv_addr.png" 26
+New-UiText "自动读取" "m_srv_auto.png" 20
+New-UiText "未读取到服务器地址 · 请复制对方发来的地址" "m_srv_auto_none.png" 22
+New-UiText "本机未配置开房环境 · 只能加入房间" "m_srv_noconfig.png" 24
+New-UiText "正在启动服务器并获取公网地址…" "m_srv_starting.png" 24
+New-UiText "服务器启动失败 · 检查 Python 与 cpolar 登录" "m_srv_start_fail.png" 24
 New-UiText "房间号" "m_srv_code.png" 26
 New-UiText "创建房间" "m_srv_host.png" 32
 New-UiText "进入房间" "m_srv_join.png" 32
@@ -245,14 +252,19 @@ New-UiText "-" "s_dash.png" 34 2 -Alpha
 
 # ---------------- 道具赛 ----------------
 New-UiText "猜球定发球" "m_coin_title.png" 46 4 -Alpha
-New-UiText "J 猜正面    L 猜反面" "m_coin_tip.png" 30 4 -Alpha
-New-UiText "猜中了 · 你先发球" "m_coin_win.png" 34 4 -Alpha
-New-UiText "没猜中 · 对方先发球" "m_coin_lose.png" 34 4 -Alpha
-New-UiText "轮到你选" "m_pick_you.png" 26 4 -Alpha
-New-UiText "对方正在选…" "m_pick_foe_turn.png" 26 4 -Alpha
+New-UiText "对方把球藏在球台下 · J 猜左 / L 猜右" "m_coin_tip.png" 26 4 -Alpha
+New-UiText "把球放到球台下 · J 放左 / L 放右" "m_coin_tip_hide.png" 26 4 -Alpha
+New-UiText "对方正在藏球…" "m_coin_wait_hide.png" 24 4 -Alpha
+New-UiText "对方正在猜…" "m_coin_wait_guess.png" 24 4 -Alpha
+New-UiText "你先发球" "m_coin_win.png" 34 4 -Alpha
+New-UiText "对方先发球" "m_coin_lose.png" 34 4 -Alpha
+New-UiText "球藏在左边" "m_coin_side_l.png" 24 4 -Alpha
+New-UiText "球藏在右边" "m_coin_side_r.png" 24 4 -Alpha
+New-UiText "轮到你发球" "m_pick_you.png" 26 4 -Alpha
+New-UiText "对方正在选道具…" "m_pick_foe_turn.png" 26 4 -Alpha
 New-UiText "已选走" "m_pick_broken.png" 18 4 -Alpha
 New-UiText "发球选道具" "m_pick_title.png" 46 4 -Alpha
-New-UiText "WASD 走位 · 球穿过哪格就拿哪个" "m_pick_tip.png" 26 4 -Alpha
+New-UiText "WASD 走位 · J 左 / K 中 / L 右发球撞道具" "m_pick_tip.png" 20 4 -Alpha
 New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
 New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
 New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
@@ -345,4 +357,4 @@ New-UiText "已暂停" "m_pause_title.png" 44
 New-UiText "继续游戏" "m_pause_continue.png" 26
 New-UiText "结束对局" "m_pause_end.png" 26
 New-UiText "返回菜单" "m_pause_menu.png" 26
-New-UiText "Esc / Tab 直接返回球馆" "m_pause_hint.png" 20
+New-UiText "P 继续 / Esc / Tab 返回球馆" "m_pause_hint.png" 20

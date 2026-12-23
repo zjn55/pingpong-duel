@@ -3,7 +3,7 @@
 //
 // 结构：
 //   1) loadWav()      把 wav 解成「单声道 22050 Hz 16 位」的样本数组
-//   2) 混音线程       每 512 帧填一块缓冲，交给 waveOut 的 4 个块轮流播放
+//   2) 混音线程       每 256 帧填一块缓冲，交给 waveOut 的 3 个块轮流播放
 //   3) voice 表       最多 16 个一次性声音 + 1 个循环声音（脚步）
 // 主音量在混音最后统一乘上去，设置页改的就是它。
 // ===========================================================================
@@ -30,8 +30,8 @@
 // 输出格式：单声道 22050 Hz 16 位（桌面小游戏够用，混音也便宜）
 // ---------------------------------------------------------------------------
 static const int OUT_RATE = 22050;
-static const int BLOCK_FRAMES = 512;			// 每块 512 帧 ≈ 23 毫秒
-static const int BLOCK_COUNT = 4;				// 4 块轮转，抗掉帧
+static const int BLOCK_FRAMES = 256;			// 每块 256 帧 ≈ 11.6 毫秒
+static const int BLOCK_COUNT = 3;				// 3 块轮转：约 35ms 延迟，兼顾手感与稳定
 static const int MAX_VOICES = 16;
 
 // 一个声音的样本（单声道、16 位）
@@ -235,7 +235,7 @@ static DWORD WINAPI mixThread(LPVOID)
 // ---------------------------------------------------------------------------
 bool audioInit(const std::string& dir)
 {
-	const char* names[] = { "hit", "bounce", "step", "round", "gong", "item", "cue_norm", "cue_sweet", NULL };
+	const char* names[] = { "hit", "hit_light", "hit_mid", "hit_heavy", "bounce", "ui", "step", "round", "gong", "item", NULL };
 	for (int i = 0; names[i] != NULL; i++) {
 		Sound s;
 		std::string path = dir + "/" + names[i] + ".wav";

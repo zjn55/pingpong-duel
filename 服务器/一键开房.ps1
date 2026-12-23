@@ -3,8 +3,8 @@
 # 双击 服务器\一键开房.bat 之后，这个脚本会自动做完下面四件事：
 #   1) 在本机启动中继服务器（TCP 45679）
 #   2) 启动 cpolar 公网隧道，把 45679 暴露到公网
-#   3) 从 cpolar 日志里抓出公网地址，复制到剪贴板并大字显示
-#   4) 打开游戏，等你在里面点「联机 → 服务器联机 → 创建房间」
+#   3) 从 cpolar 日志里抓出公网地址，写进游戏目录 server_addr.txt 并复制到剪贴板
+#   4) 打开游戏并直接进入「服务器联机」页（地址自动读取，不用手填）
 # 关掉这个窗口就等于关掉房间（中继和隧道会一起停）。
 # =============================================================================
 
@@ -129,7 +129,23 @@ if (-not $addr) {
     exit 1
 }
 
-# ---------- 4. 汇报地址 ----------
+# ---------- 4. 找游戏、写地址文件 ----------
+$exe = $null
+foreach ($p in @((Join-Path $root 'PingPongDuel.exe'),
+                 (Join-Path $root '可执行文件\PingPongDuel.exe'),
+                 (Join-Path $root 'build\Release\PingPongDuel.exe'))) {
+    if (Test-Path $p) { $exe = $p; break }
+}
+$gameDir = if ($exe) { Split-Path -Parent $exe } else { $root }
+$addrFile = Join-Path $gameDir 'server_addr.txt'
+try {
+    [System.IO.File]::WriteAllText($addrFile, $addr, (New-Object System.Text.UTF8Encoding($false)))
+    Say "  [√] 地址已写入 $addrFile（游戏会自动读取，不用手填）" 'Green'
+} catch {
+    Say "  [!] 写入地址文件失败：$($_.Exception.Message)" 'Yellow'
+}
+
+# ---------- 5. 汇报地址 ----------
 Set-Clipboard -Value $addr -ErrorAction SilentlyContinue
 Say ''
 Say '  ════════════════════════════════════════════════════════' 'Green'
@@ -140,21 +156,16 @@ Say ''
 Say '  ════════════════════════════════════════════════════════' 'Green'
 Say ''
 Say '  接下来这样做：' 'White'
-Say '    1. 游戏里点「联机 → 服务器联机 → 创建房间」' 'White'
-Say '    2. 屏幕上会给你一个 6 位房间号，把它和上面的地址一起发给对方' 'White'
-Say '    3. 对方打开游戏，填同样的地址 + 房间号，点「进入房间」' 'White'
+Say '    1. 游戏会自动打开「服务器联机」页，地址已经读好了，直接点「创建房间」' 'White'
+Say '    2. 屏幕上会出现一个 6 位房间号，把上面的地址和房间号一起发给对方' 'White'
+Say '    3. 对方复制这段文字到剪贴板，打开游戏点「服务器联机」，地址会自动填好；' 'White'
+Say '       再填入 6 位房间号，点「进入房间」' 'White'
 Say ''
 Say '  注意：地址里冒号后面的端口每次开房都会变，必须发最新的那个。' 'DarkGray'
 Say '        这个窗口别关，关了房间就没了。' 'DarkGray'
 Say ''
 
-# ---------- 5. 打开游戏 ----------
-$exe = $null
-foreach ($p in @((Join-Path $root 'PingPongDuel.exe'),
-                 (Join-Path $root '可执行文件\PingPongDuel.exe'),
-                 (Join-Path $root 'build\Release\PingPongDuel.exe'))) {
-    if (Test-Path $p) { $exe = $p; break }
-}
+# ---------- 6. 打开游戏 ----------
 if (-not $exe) {
     Say '  [!] 没找到 PingPongDuel.exe，请自己双击游戏。' 'Yellow'
     $game = $null
@@ -163,8 +174,7 @@ if (-not $exe) {
     $game = $null
 } else {
     Say "  [·] 正在打开游戏：$exe" 'DarkGray'
-    $gameDir = Split-Path -Parent $exe
-    $game = Start-Process -FilePath $exe -WorkingDirectory $gameDir -PassThru
+    $game = Start-Process -FilePath $exe -ArgumentList '--srvpage' -WorkingDirectory $gameDir -PassThru
 }
 
 Say ''
@@ -176,11 +186,19 @@ if (-not $Test) {
     Start-Sleep -Seconds 8
 }
 
-# ---------- 6. 收尾 ----------
+# ---------- 7. 收尾 ----------
 Say ''
 Say '  正在关闭...' 'DarkGray'
 if ($cp   -and -not $cp.HasExited)   { Stop-Process -Id $cp.Id -Force -ErrorAction SilentlyContinue }
 if ($relay -and -not $relay.HasExited) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue }
+# 房间关了就把这次的地址文件清掉，免得下次打开游戏还读到一个已经失效的旧地址
+if ($addrFile -and (Test-Path $addrFile)) {
+    try {
+        if ((Get-Content $addrFile -Raw -ErrorAction SilentlyContinue).Trim() -eq $addr) {
+            Remove-Item $addrFile -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
 if ($game -and -not $game.HasExited) { }   # 游戏不替你关，自己决定
 Say '  房间已关闭。' 'Gray'
 Start-Sleep -Milliseconds 600

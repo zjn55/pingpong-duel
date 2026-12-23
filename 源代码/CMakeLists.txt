@@ -78,6 +78,10 @@ endif(APPLE)
 # 源码中含中文字符串（窗口标题），MSVC 需按 UTF-8 解析源文件，否则标题乱码
 if(MSVC)
 	target_compile_options(PingPongDuel PRIVATE /utf-8)
+	# 用 Windows 图形子系统：双击或一键开房脚本启动时不再额外弹一个黑色控制台窗口，
+	# 只保留一键开房脚本自己那一个终端窗口（stdout 在重定向 / 自检时仍然有效）。
+	set_target_properties(PingPongDuel PROPERTIES WIN32_EXECUTABLE TRUE)
+	target_link_options(PingPongDuel PRIVATE "/ENTRY:mainCRTStartup")
 endif()
 
 # 生成后把着色器与资源复制到可执行文件目录，

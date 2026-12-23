@@ -291,28 +291,23 @@ void buildScene()
 	reachBoxNode = buildReachBox(glm::vec3(0.15f, 1.00f, 1.00f));
 	reachBoxNode2 = buildReachBox(glm::vec3(1.00f, 0.55f, 0.15f));
 
-	// ======================= 道具赛：立起的一面「三格透明墙」=======================
-	// 墙立在球桌正中（z = ITEM_WALL_Z = 0，正好压在球网上方），半透明、不参与碰撞，
-	// 球从这面墙里穿过去；穿过哪一格，就拿那一格的道具。
-	// 三格的横向分界按「球飞到 z=0 时的 x」反算：落点 x ∈ [-0.60,-0.28] / [-0.24,0.24] / [0.28,0.60]，
-	// 而 z=0 只走了全程的一半多一点（≈0.68），换算过来大约是 ±0.19，
-	// 所以分界点取 0.20，中间那格正好罩住 F 的落点，R / V 各自穿进左右两格。
+	// ======================= 道具赛：悬在球网上方的三个道具 =======================
+	// 三个发光的小方块悬在球网正上方（z = 0），高度约在球从网上方飞过的轨迹上。
+	// 选道具时玩家发一球，球真正碰到哪个方块就拿到哪个道具（碰到就消失，不再用透明墙）。
 	static const glm::vec3 PAD_COLOR[3] = {
-		glm::vec3(0.99f, 0.78f, 0.77f),		// 左（很淡的粉红）= 球拍变大
-		glm::vec3(0.99f, 0.94f, 0.80f),		// 中（很淡的米黄）= 对手变小
-		glm::vec3(0.78f, 0.90f, 0.99f)		// 右（很淡的浅蓝）= 力量 +30%
+		glm::vec3(0.96f, 0.26f, 0.22f),		// 左（红）= 球拍变大
+		glm::vec3(0.98f, 0.78f, 0.18f),		// 中（黄）= 对手变小
+		glm::vec3(0.20f, 0.58f, 0.98f)		// 右（蓝）= 力量 +30%
 	};
-	static const float PAD_CX[3] = { -0.39f, 0.0f, 0.39f };		// 每一格的中心
-	static const float PAD_W[3]  = { 0.38f, 0.40f, 0.38f };		// 每一格的宽度（左右各 0.38，中间 0.40）
 	for (int i = 0; i < 3; i++) {
 		char nm[32];
-		sprintf_s(nm, "道具墙%d", i);
+		sprintf_s(nm, "悬浮道具%d", i);
 		itemPad[i] = addMeshNode(nm, arenaRoot,
-			glm::vec3(PAD_CX[i], TABLE_HEIGHT + 0.50f, ITEM_WALL_Z), glm::vec3(0.0f),
-			glm::vec3(PAD_W[i], 0.70f, 0.02f),			// 1×1×1 立方体压成一块竖着的薄板
+			glm::vec3(ITEM_FLOAT_X[i], ITEM_FLOAT_Y, ITEM_FLOAT_Z), glm::vec3(0.0f, 45.0f, 45.0f),
+			glm::vec3(0.20f, 0.20f, 0.20f),				// 悬空小方块（转 45° 像一颗悬浮结晶）
 			newCube(), "",
-			PAD_COLOR[i], 0.0f, 1.0f, 1);				// unlit：不受光照，颜色更干净
-		itemPad[i]->alpha = 0.065f;						// 极淡的一层，只为标出「这里有三格」，不挡视线
+			PAD_COLOR[i], 0.0f, 1.0f, 1);				// unlit：不受光照，颜色更亮更醒目
+		itemPad[i]->alpha = 0.95f;
 		itemPad[i]->castShadow = 0;
 		itemPad[i]->visible = 0;
 	}

@@ -62,6 +62,48 @@ for ($i = 0; $i -lt $n; $i++) {
 }
 Write-Wav "$outDir\hit.wav" $hit
 
+# ---- 1b) 三档击球声：轻档闷而轻 / 中档标准清脆 / 重档更亮更响更有爆发 ----
+# 轻档：球拍轻轻碰球，音高低（260Hz + 120Hz）、噪声少、衰减快，音量也小
+$n = [int]($rate * 0.10)
+$hitLight = New-Object double[] $n
+for ($i = 0; $i -lt $n; $i++) {
+    $t = $i / $rate
+    $noise = ($rnd.NextDouble() * 2.0 - 1.0)
+    $body = [Math]::Sin(2 * [Math]::PI * 260.0 * $t)
+    $bump = [Math]::Sin(2 * [Math]::PI * 120.0 * $t)
+    $env = [Math]::Exp(-$t * 62.0)
+    $hitLight[$i] = (0.28 * $noise + 0.55 * $body + 0.42 * $bump) * $env * 0.70
+}
+Write-Wav "$outDir\hit_light.wav" $hitLight
+
+# 中档：标准「啪」——噪声爆点 + 420Hz 木质感基音 + 150Hz 低频，与原 hit 同一路风格
+$n = [int]($rate * 0.13)
+$hitMid = New-Object double[] $n
+for ($i = 0; $i -lt $n; $i++) {
+    $t = $i / $rate
+    $noise = ($rnd.NextDouble() * 2.0 - 1.0)
+    $body = [Math]::Sin(2 * [Math]::PI * 420.0 * $t)
+    $bump = [Math]::Sin(2 * [Math]::PI * 150.0 * $t)
+    $env = [Math]::Exp(-$t * 45.0)
+    $hitMid[$i] = (0.55 * $noise + 0.45 * $body + 0.30 * $bump) * $env * 0.95
+}
+Write-Wav "$outDir\hit_mid.wav" $hitMid
+
+# 重档：发力抽击——更亮的 620Hz 基音 + 1050Hz 脆音 + 强噪声爆点 + 低频冲击，余振略长
+$n = [int]($rate * 0.17)
+$hitHeavy = New-Object double[] $n
+for ($i = 0; $i -lt $n; $i++) {
+    $t = $i / $rate
+    $noise = ($rnd.NextDouble() * 2.0 - 1.0)
+    $body = [Math]::Sin(2 * [Math]::PI * 620.0 * $t)
+    $bright = [Math]::Sin(2 * [Math]::PI * 1050.0 * $t)
+    $bump = [Math]::Sin(2 * [Math]::PI * 135.0 * $t)
+    $env = [Math]::Exp(-$t * 34.0)
+    $crack = [Math]::Exp(-$t * 150.0)
+    $hitHeavy[$i] = (0.85 * $noise * $crack + 0.50 * $body + 0.28 * $bright + 0.42 * $bump) * $env * 1.05
+}
+Write-Wav "$outDir\hit_heavy.wav" $hitHeavy
+
 # ---- 2) 球落桌「嗒」：高频短促、频率下滑 ----
 $n = [int]($rate * 0.10)
 $bounce = New-Object double[] $n
