@@ -1338,69 +1338,8 @@ static void drawHitKeyHints(float cx, float y, float hs)
 }
 
 // ---------------------------------------------------------------------------
-// 三档蓄力条（屏幕底部）：轻 / 中 / 重三格，当前档位高亮
-// 参数：cx —— 屏幕水平中线；y —— 面板顶部 y；hs —— HUD 缩放
-// 说明：只在蓄力中、来球进入甜区提示范围、或刚打出反馈时显示，平时不占视野。
-// ---------------------------------------------------------------------------
-static void drawShotGauge(float cx, float y, float hs)
-{
-	int mySide = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
-	PlayerState& me = (mySide == 0) ? playerState : aiState;
-
-	bool incoming = false;
-	float left = matchSweetTimeLeft(mySide, incoming);
-	bool show = me.charging
-		|| (incoming && left < 0.42f && left > -0.18f)
-		|| me.shotFeedbackT > 0.0f;
-	if (!show) return;
-
-	int activeTier = me.charging ? shotTierForHold(me.chargeHeld) : me.lastShotTier;
-	if (activeTier < 0) activeTier = 0;
-	if (activeTier > 2) activeTier = 2;
-
-	float panelW = 238.0f * hs;
-	float panelH = 44.0f * hs;
-	float x0 = cx - panelW * 0.5f;
-
-	hudSetAdditive(false);
-	hudDrawRect(x0, y, panelW, panelH, 0.02f, 0.04f, 0.07f, 0.74f);
-	hudDrawRect(x0, y, panelW, 1.5f * hs, 0.45f, 0.82f, 0.95f, 0.55f);
-
-	static const char* const tierTex[3] = { "shotLight", "shotMedium", "shotHeavy" };
-	static const float col[3][3] = {
-		{ 0.35f, 0.88f, 1.00f },		// 轻：青
-		{ 1.00f, 0.82f, 0.28f },		// 中：金
-		{ 1.00f, 0.38f, 0.24f }			// 重：橙红
-	};
-	float segW = 68.0f * hs;
-	float segH = 9.0f * hs;
-	float gap = 7.0f * hs;
-	float sx = cx - (segW * 3.0f + gap * 2.0f) * 0.5f;
-	float segY = y + 26.0f * hs;
-	for (int i = 0; i < 3; i++) {
-		float x = sx + i * (segW + gap);
-		bool lit = (i == activeTier);
-		hudDrawRect(x, segY, segW, segH, 0.10f, 0.13f, 0.17f, 0.95f);
-		if (lit) {
-			float a = me.charging ? 0.98f : 0.62f;
-			hudDrawRect(x, segY, segW, segH, col[i][0], col[i][1], col[i][2], a);
-		}
-	}
-	hudSetAdditive(true);
-
-	float labelH = 13.0f * hs;
-	for (int i = 0; i < 3; i++) {
-		float w = hudWidth(tierTex[i], labelH);
-		float lx = sx + i * (segW + gap) + (segW - w) * 0.5f;
-		bool lit = (i == activeTier);
-		float k = lit ? 1.0f : 0.50f;
-		drawHudImageColored(tierTex[i], lx, y + 6.0f * hs, labelH,
-			col[i][0] * k + (1.0f - k), col[i][1] * k + (1.0f - k), col[i][2] * k + (1.0f - k));
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 世界空间甜区圆环：提前出现、逐渐收拢到拍面附近，命中甜区后再闪一圈金光
+// 世界空间甜区圆环：球过来时提前出现、逐渐收拢到拍面附近；
+// 按下 J/K/L 的瞬间落在哪一圈，就对应哪一档力度（内圈甜区重档 / 中圈正常中档 / 外圈轻档）。
 // 说明：节点不挂在 rootNode 下，由 display() 在主场景之后单独加色绘制，
 //       避免被不透明通道提前画一遍。
 // ---------------------------------------------------------------------------
@@ -1577,11 +1516,10 @@ void drawHud()
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
 
-		// ---- 三档蓄力条 + 松手时机反馈（只在自己上场时显示）----
+		// ---- 击球时机与档位反馈（只在自己上场时显示，不需要按住蓄力）----
 		if (gameState == GS_PLAYING && match.pickPhase == 0 && match.coinPhase == 0
 			&& !(netInMatch() && !netAmPlaying())
 			&& (!tutorialActive() || tutorialShowHints())) {
-			drawShotGauge(cx, HEIGHT - 176.0f * hs, hs);
 			int mySide2 = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
 			PlayerState& me2 = (mySide2 == 0) ? playerState : aiState;
 			if (me2.shotFeedbackT > 0.0f) {
@@ -1598,7 +1536,20 @@ void drawHud()
 						tex = "shotLate"; r = 1.00f; g = 0.68f; b = 0.30f;
 					}
 				}
-				drawHudTextSolid(tex, cx, HEIGHT - 202.0f * hs, 28.0f * hs, r, g, b);
+				drawHudTextSolid(tex, cx, HEIGHT - 190.0f * hs, 28.0f * hs, r, g, b);
+
+				// 三档力度标签：甜区 = 重档，正常 = 中档，勉强 = 轻档
+				static const char* const tierTex[3] = { "shotLight", "shotMedium", "shotHeavy" };
+				static const float tierCol[3][3] = {
+					{ 0.55f, 0.93f, 1.00f },		// 轻档：青
+					{ 1.00f, 0.86f, 0.40f },		// 中档：金
+					{ 1.00f, 0.52f, 0.36f }			// 重档：橙红
+				};
+				int tier = me2.lastShotTier;
+				if (tier < 0) tier = 0;
+				if (tier > 2) tier = 2;
+				drawHudTextSolid(tierTex[tier], cx, HEIGHT - 152.0f * hs, 22.0f * hs,
+					tierCol[tier][0], tierCol[tier][1], tierCol[tier][2]);
 			}
 		}
 

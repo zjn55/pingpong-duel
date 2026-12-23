@@ -57,24 +57,13 @@ static const float AI_REACH_TABLE[5] = { 1.25f, 1.42f, 1.60f, 1.75f, 1.85f };
 static const float AI_REACT_TABLE[5] = { 0.55f, 0.40f, 0.26f, 0.14f, 0.05f };
 static const float AI_AIM_ERR_TABLE[5] = { 0.55f, 0.36f, 0.20f, 0.08f, 0.03f };
 static const float AI_PLAN_TABLE[5] = { 0.25f, 0.25f, 0.22f, 0.18f, 0.10f };
-// ---- 击球时机与三档力度（AI 也吃同一套规则）----
+// ---- 击球时机甜区（AI 与玩家共用同一套时机窗口）----
 static const float AI_SWEET_TABLE[5] = { 0.08f, 0.18f, 0.32f, 0.52f, 0.80f };	// 打中甜区的概率
 static const float AI_WEAK_TIMING_TABLE[5] = { 0.22f, 0.16f, 0.10f, 0.05f, 0.0f };	// 时机勉强概率
-static const float AI_LIGHT_TIER_TABLE[5] = { 0.42f, 0.32f, 0.22f, 0.16f, 0.12f };
-static const float AI_HEAVY_TIER_TABLE[5] = { 0.04f, 0.10f, 0.22f, 0.34f, 0.40f };
 
-// 玩家蓄力时长分档与松开时机窗口（秒）
-const float SHOT_CHARGE_LIGHT_MAX = 0.18f;
-const float SHOT_CHARGE_MEDIUM_MAX = 0.40f;
+// 玩家按下时机窗口（秒）：内圈甜区 → 重档，中圈正常 → 中档，外圈勉强 → 轻档
 const float SHOT_SWEET_WINDOW = 0.040f;
 const float SHOT_NORMAL_WINDOW = 0.100f;
-
-int shotTierForHold(float heldSeconds)
-{
-	if (heldSeconds < SHOT_CHARGE_LIGHT_MAX) return 0;
-	if (heldSeconds < SHOT_CHARGE_MEDIUM_MAX) return 1;
-	return 2;
-}
 
 int shotTimingQuality(float timingOffset)
 {
@@ -82,6 +71,12 @@ int shotTimingQuality(float timingOffset)
 	if (a <= SHOT_SWEET_WINDOW) return 0;
 	if (a <= SHOT_NORMAL_WINDOW) return 1;
 	return 2;
+}
+
+int shotTierForTiming(float timingOffset)
+{
+	// 时机越准档位越高：甜区 = 重档，正常 = 中档，勉强 = 轻档
+	return 2 - shotTimingQuality(timingOffset);
 }
 
 // 取当前强度对应的参数（越界自动夹到 0~4）
@@ -1075,46 +1070,22 @@ bool ballInReach(int side, const glm::vec3& bp, int action, float grow)
 }
 
 // ---------------------------------------------------------------------------
-// 蓄力状态同步（主循环每帧调）：把按住时长和当前档位写给 HUD / 判定逻辑
-// 参数：side —— int，0 玩家 / 1 远端；on —— 是否正在蓄力；
-//       heldSeconds —— 已按住秒数；zone —— 0 左 / 1 中 / 2 右
-// ---------------------------------------------------------------------------
-void matchSetChargeState(int side, bool on, float heldSeconds, int zone)
-{
-	if (side < 0 || side > 1) return;
-	PlayerState& ps = stateOf(side);
-	ps.charging = on;
-	if (on) {
-		ps.chargeHeld = heldSeconds;
-		ps.chargeTier = shotTierForHold(heldSeconds);
-		ps.chargeZone = zone;
-	}
-	else {
-		ps.chargeHeld = 0.0f;
-		ps.chargeTier = 0;
-	}
-}
-
-void matchClearCharge()
-{
-	playerState.charging = false;
-	playerState.chargeHeld = 0.0f;
-	playerState.chargeTier = 0;
-	aiState.charging = false;
-	aiState.chargeHeld = 0.0f;
-	aiState.chargeTier = 0;
-}
-
-// ---------------------------------------------------------------------------
-// 甜区倒计时：距离「最佳松手时机」还剩多少秒（正 = 还早，负 = 已经晚了）
+// 甜区倒计时：距离「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）
 // 参数：side —— int，0 近端 / 1 远端；valid —— 输出，false = 当前没有可接的来球
-// 返回：float，秒；玩家松手时的偏差 = 这个值（>0 偏早 → 球偏短，<0 偏晚 → 球偏长）
+// 返回：float，秒；玩家按下时的偏差 = 这个值（>0 偏早 → 球偏短，<0 偏晚 → 球偏长）
 //
-// 说明：用和物理一致的 1/120 秒步长把球往前推，找「球先在自家台面弹过、
-//       再进入当前拍子判定盒」的那一刻作为接触时刻，再扣掉挥拍到击球点的提前量
-//       （SWING_TIME * SWING_IMPACT_T ≈ 0.19 秒）。所以圆环收拢到闭合时松手，
-//       挥拍刚好在约 0.19 秒后迎上球。
+// 说明：按下 J/K/L 立刻起挥拍，所以「最佳按下时机」就是白球刚进自家判定盒的时刻。
+//       球还没进盒：用和物理一致的 1/120 秒步长往前预推，找首次进盒的时间；
+//       球已经在盒里：沿同一套物理往回推，算出它是多久前进盒的（负值），
+//       这样在盒里按得太久也会正确判成「偏晚」，不会一直算成甜区。
 // ---------------------------------------------------------------------------
+static bool shotAnyReachAt(int side, const glm::vec3& p)
+{
+	return ballInReach(side, p, 0, 1.0f)
+		|| ballInReach(side, p, 1, 1.0f)
+		|| ballInReach(side, p, 2, 1.0f);
+}
+
 float matchSweetTimeLeft(int side, bool& valid)
 {
 	valid = false;
@@ -1137,33 +1108,48 @@ float matchSweetTimeLeft(int side, bool& valid)
 	const float step = 1.0f / 120.0f;
 	const float maxT = 1.15f;
 
+	// 1) 球已经在我方判定盒里：反推它是多久前进来的，返回负的偏差
+	if (ball.bouncedOn[side] && shotAnyReachAt(side, ball.pos)) {
+		glm::vec3 q = ball.pos;
+		glm::vec3 w = ball.vel;
+		float back = 0.0f;
+		for (int i = 0; i < 72; i++) {			// 最多往回算 0.6 秒
+			w.y += GRAVITY * step;
+			q -= w * step;
+			back += step;
+			if (!shotAnyReachAt(side, q)) {
+				valid = true;
+				return -back;
+			}
+			if (q.y < 0.04f) break;
+		}
+		// 一直没出盒（例如教程把球冻在身前）：当作正中心时机
+		valid = true;
+		return 0.0f;
+	}
+
+	// 2) 球还没进盒：向前预推，找「先弹我方台面、再进判定盒」的那一刻
 	glm::vec3 p = ball.pos;
 	glm::vec3 v = ball.vel;
 	bool bounced[2] = { ball.bouncedOn[0], ball.bouncedOn[1] };
 
-	for (float t = 0.0f; t <= maxT + 1e-4f; t += step) {
-		if (t > 0.0f) {
-			v.y -= GRAVITY * step;
-			glm::vec3 np = p + v * step;
-			if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
-				&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
-				p = glm::vec3(np.x, tableTop, np.z);
-				v.y = -v.y * 0.86f;
-				v.x *= 0.99f;
-				v.z *= 0.99f;
-				bounced[(np.z > 0.0f) ? 0 : 1] = true;
-			}
-			else {
-				p = np;
-			}
+	for (float t = step; t <= maxT + 1e-4f; t += step) {
+		v.y -= GRAVITY * step;
+		glm::vec3 np = p + v * step;
+		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
+			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			p = glm::vec3(np.x, tableTop, np.z);
+			v.y = -v.y * 0.86f;
+			v.x *= 0.99f;
+			v.z *= 0.99f;
+			bounced[(np.z > 0.0f) ? 0 : 1] = true;
 		}
-		if (bounced[side]) {
-			if (ballInReach(side, p, 0, 1.0f)
-				|| ballInReach(side, p, 1, 1.0f)
-				|| ballInReach(side, p, 2, 1.0f)) {
-				valid = true;
-				return t - SWING_TIME * SWING_IMPACT_T;
-			}
+		else {
+			p = np;
+		}
+		if (bounced[side] && shotAnyReachAt(side, p)) {
+			valid = true;
+			return t;
 		}
 		if (p.y < 0.04f) break;
 	}
@@ -1196,7 +1182,6 @@ static bool startSwing(int side, int action, int zone, bool leanIn, int tier = 1
 	ps.pendingTiming = timingOffset;
 	ps.pendingServe = false;
 	ps.pendingAuto = false;			// 固定动作（AI / 客机转发 / 自检）；玩家的自动动作在 sideSwingAuto 里再打开
-	ps.charging = false;
 	ps.hitArmed = false;
 
 	// 这一拍的目标点：按「挥拍到击球点那一刻」预推球会飞到哪。
@@ -1327,11 +1312,12 @@ static float tierBasePower(int tier)
 	return 1.0f;
 }
 
-// 把「力度档 + 松手时机偏差」换算成最终球速倍率、左右误差与纵深误差
+// 把「力度档 + 按下时机偏差」换算成最终球速倍率、左右误差与纵深误差
 static void shotModifiers(const PlayerState& ps, float& power, float& aimErrX,
 	float& depthDelta, int& quality, int& tier)
 {
-	tier = (ps.pendingTier < 0) ? 0 : ((ps.pendingTier > 2) ? 2 : ps.pendingTier);
+	// 档位永远由按下时机推导：内圈甜区 = 重档，中圈正常 = 中档，外圈勉强 = 轻档
+	tier = shotTierForTiming(ps.pendingTiming);
 	quality = shotTimingQuality(ps.pendingTiming);
 	float qMul = (quality == 0) ? 1.04f : ((quality == 1) ? 1.0f : 0.92f);
 	power = ps.powerMul * tierBasePower(tier) * qMul;
@@ -1366,7 +1352,7 @@ static void resolveHit(int side)
 		if (progress < 0.42f) return;
 		glm::vec3 from = ball.pos;
 		int tier = (ps.pendingTier < 0) ? 0 : ((ps.pendingTier > 2) ? 2 : ps.pendingTier);
-		// 道具「力量 +30%」：发球也吃这个倍率；蓄力三档也决定发球速度与落点深浅
+		// 道具「力量 +30%」：发球也吃这个倍率；发球默认中档，轨道固定
 		glm::vec3 v = solveShotTiered(from, side, ps.pendingAction, ps.pendingZone,
 			ps.powerMul * tierBasePower(tier), tier, 0.0f, 0.0f);
 		ballLaunch(from, v, side);
@@ -1431,7 +1417,7 @@ static void resolveHit(int side)
 
 	ps.hitPending = false;
 	glm::vec3 from = ball.pos;
-	// 三档力度 + 松手时机甜区：甜区收紧误差并略微提速；偏早偏短、偏晚偏长，重档失误更容易出界
+	// 三档力度由按下时机决定：甜区重档、正常中档、勉强轻档；偏早偏短、偏晚偏长，轻档失误误差更大
 	float shotPower = 1.0f, aimErrX = 0.0f, depthDelta = 0.0f;
 	int quality = 1, tier = 1;
 	shotModifiers(ps, shotPower, aimErrX, depthDelta, quality, tier);
@@ -1477,7 +1463,6 @@ static void serveSwing(int side, int zone, int tier)
 	ps.pendingTiming = 0.0f;
 	ps.pendingServe = true;
 	ps.pendingAuto = false;
-	ps.charging = false;
 
 	// ★发球就站在自己现在的这个位置发：清掉上一拍残留的自动侧移，
 	//   否则发球瞬间会被旧的 slideTo 拽到另一边去（就是「人物瞬移」的原因）
@@ -2020,24 +2005,8 @@ static void updateAI(float dt)
 			}
 		}
 
-		// AI 也按三档力度和时机甜区出手：
-		// 低难度多打安全的中/轻档，高难度会看玩家站位选择轻吊或重扣；甜区命中率也随难度提高
-		int aiTier = 1;
-		float tr = rand01();
-		if (aiIsMaster()) {
-			float pz = playerState.pos.z;
-			if (pz > 2.70f && cy < 0.95f) aiTier = (tr < 0.65f) ? 0 : 1;		// 玩家退台 → 轻挡前中台
-			else if (pz < 1.75f) aiTier = (tr < 0.55f) ? 2 : 1;				// 玩家贴近 → 重扣顶底线
-			else aiTier = (tr < 0.20f) ? 0 : ((tr < 0.70f) ? 2 : 1);
-		}
-		else {
-			float lp = AI_LIGHT_TIER_TABLE[aiIdx()];
-			float hp = AI_HEAVY_TIER_TABLE[aiIdx()];
-			if (tr < lp) aiTier = 0;
-			else if (tr < lp + hp) aiTier = 2;
-			else aiTier = 1;
-		}
-
+		// AI 和玩家共用同一套「按下时机决定甜区档位」：
+		// 甜区命中率随难度提高，打到甜区就是重档，正常是中档，勉强回球是轻档。
 		float aiTiming = 0.0f;
 		float qr = rand01();
 		if (qr < AI_SWEET_TABLE[aiIdx()]) {
@@ -2051,6 +2020,7 @@ static void updateAI(float dt)
 			float mag = randRange(0.045f, 0.095f);							// 正常窗
 			aiTiming = (rand01() < 0.5f) ? mag : -mag;
 		}
+		int aiTier = shotTierForTiming(aiTiming);
 
 		// AI 不是无敌的：按难度有概率反应不过来（当作失误，直接放弃）
 		if (rand01() < aiMiss()) {

@@ -450,7 +450,7 @@ void display()
 	// ---- 新手教程：停球时球外面那圈向里收缩的红色光圈（世界空间，带透明混合）----
 	tutorialDraw3D();
 
-	// ---- 击球甜区圆环：来球接近最佳松手时机时收拢，命中甜区闪金光 ----
+	// ---- 击球甜区圆环：来球接近判定盒时收拢，按下时机落在哪一圈就对应哪一档 ----
 	shotDraw3D();
 
 	// ---- 屏幕提示层 ----
@@ -515,12 +515,11 @@ void printHelp()
 	std::cout << "            空格 复位视角，F12 保存截图，Esc 退出（比赛中 Esc 只回主菜单）" << std::endl;
 	std::cout << "【比赛】    Tab 返回球馆；单机对局点右上角「暂停」可继续 / 结束对局回球馆 / 返回菜单" << std::endl;
 	std::cout << "            W/A/S/D 移动小人（比赛里视角固定，不再用鼠标拖）" << std::endl;
-	std::cout << "            J / K / L = 击球：按住蓄力（轻 / 中 / 重三档），松开时打向左侧 / 中间 / 右侧" << std::endl;
-	std::cout << "            轮到自己发球时也是按住 J / K / L 蓄力，松开按档位发球" << std::endl;
+	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏" << std::endl;
 	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
-	std::cout << "            拍面圆环收拢到内圈时松开 = 甜区：更准、更快、落点更可控" << std::endl;
+	std::cout << "            拍面圆环收拢到内圈时按下 = 甜区（重档，最准最快）；中圈正常 = 中档；太早 / 太晚 = 轻档且容易失误" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
@@ -558,28 +557,6 @@ static void printCamOffset(const char* tag)
 }
 
 // ---------------------------------------------------------------------------
-// 本地蓄力输入状态（按住 J/K/L 蓄力，松开出手）
-// ---------------------------------------------------------------------------
-struct ShotChargeState
-{
-	bool active = false;
-	int key = 0;
-	int zone = 1;
-	double startTime = 0.0;
-};
-static ShotChargeState gShotCharge;
-
-// 取消当前蓄力（切菜单 / 失焦 / 暂停时调用，不发球也不挥拍）
-static void cancelShotCharge()
-{
-	gShotCharge.active = false;
-	gShotCharge.key = 0;
-	gShotCharge.zone = 1;
-	gShotCharge.startTime = 0.0;
-	matchClearCharge();
-}
-
-// ---------------------------------------------------------------------------
 // 清空所有「按住型」按键状态
 //
 // 为什么要这个：keyDown 只在 key_callback 的 RELEASE 里清。
@@ -591,7 +568,6 @@ static void cancelShotCharge()
 static void clearKeyStates()
 {
 	for (int i = 0; i < 512; ++i) keyDown[i] = false;
-	cancelShotCharge();
 }
 
 // ---------------------------------------------------------------------------
@@ -619,12 +595,24 @@ static void focus_callback(GLFWwindow* window, int focused)
 // ---------------------------------------------------------------------------
 // 键盘回调
 // ---------------------------------------------------------------------------
+// 按下时机 → 联机同步用的时机编码（0 甜 / 1 正常偏早 / 2 正常偏晚 / 3 勉强偏早 / 4 勉强偏晚）
+static int timingCodeFor(float offset, bool valid)
+{
+	if (!valid) return 3;
+	float a = fabsf(offset);
+	if (a <= SHOT_SWEET_WINDOW) return 0;
+	if (a <= SHOT_NORMAL_WINDOW) return (offset >= 0.0f) ? 1 : 2;
+	return (offset >= 0.0f) ? 3 : 4;
+}
+
 // ---------------------------------------------------------------------------
 // 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
-// 说明：落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）取消手动分类，
-//       由 Match.cpp 按来球高度自动挑（sideSwingAuto → 判定窗里每帧跟着球高重挑）。
+// 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
+//       按下时机决定所在甜区档位：内圈甜区 = 重档，中圈正常 = 中档，外圈勉强 = 轻档；
+//       偏早球偏短，偏晚球偏长。
+//       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J 猜正、L 猜反。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
@@ -644,7 +632,7 @@ static void keyboardHitNow(int zone)
 	}
 	bool guest = netInMatch() && !netIsHost();
 
-	// 轮到自己发球：球在手里，这一下是发球（选道具阶段也是发球穿墙，走同一条路）
+	// 轮到自己发球：球在手里，按下立刻发球（发球不判甜区，默认中档）
 	if (match.serveSide == ls && ball.held && !ball.active) {
 		tutorialServeZone(zone);					// 教程第 2 / 3 步：记下这一发选的是哪块
 		if (guest) netPushServe(zone, 1);
@@ -655,125 +643,34 @@ static void keyboardHitNow(int zone)
 	// 教程第 4 步：球停着等击球；还没走到球跟前时这一下被教程吃掉，不空挥
 	if (tutorialHitZone(zone)) return;
 
-	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
-	if (guest) netPushSwing(1, zone, act, 0);			// 默认中档 + 甜区
-	sideSwingAuto(ls, zone);
-}
-
-// 松开时机 → 联机同步用的时机编码（0 甜 / 1 正常偏早 / 2 正常偏晚 / 3 勉强偏早 / 4 勉强偏晚）
-static int timingCodeFor(float offset, bool valid)
-{
-	if (!valid) return 3;
-	float a = fabsf(offset);
-	if (a <= SHOT_SWEET_WINDOW) return 0;
-	if (a <= SHOT_NORMAL_WINDOW) return (offset >= 0.0f) ? 1 : 2;
-	return (offset >= 0.0f) ? 3 : 4;
-}
-
-// ---------------------------------------------------------------------------
-// 按下 J/K/L：开始蓄力（不立刻挥拍）
-// 参数：zone —— 0 左 / 1 中 / 2 右；key —— GLFW 键值
-// 说明：猜球与新手教程仍保留「按下即触发」，避免教程流程被打断；
-//       正常对局按住越久档位越高，HUD 蓄力条同步高亮。
-// ---------------------------------------------------------------------------
-static void keyboardBeginCharge(int zone, int key)
-{
-	if (gameState != GS_PLAYING) return;
-	int ls = netInMatch() ? netLocalPlaySide() : 0;
-	if (ls < 0) return;
-	if (match.pointPause > 0.0f) return;
-
-	if (match.coinPhase == 1) {
-		keyboardHitNow(zone);
-		return;
-	}
+	// 教程里保持原来的即时击球，不把甜区判定带进教学
 	if (tutorialActive()) {
-		keyboardHitNow(zone);
-		return;
-	}
-	if (gShotCharge.active) return;
-
-	// 对手还拿着球没发时不让提前蓄力（避免发球前就把重档攒满）
-	if (ball.held && match.serveSide != ls) return;
-
-	gShotCharge.active = true;
-	gShotCharge.key = key;
-	gShotCharge.zone = zone;
-	gShotCharge.startTime = glfwGetTime();
-	matchSetChargeState(ls, true, 0.0f, zone);
-}
-
-// ---------------------------------------------------------------------------
-// 松开 J/K/L：按按住时长决定轻/中/重档，按松手时机判甜区并出手
-// 参数：key —— GLFW 键值（只处理当前正在蓄力的那颗键）
-// ---------------------------------------------------------------------------
-static void keyboardEndCharge(int key)
-{
-	if (!gShotCharge.active || key != gShotCharge.key) return;
-
-	double nowT = glfwGetTime();
-	float held = (float)(nowT - gShotCharge.startTime);
-	int zone = gShotCharge.zone;
-
-	gShotCharge.active = false;
-	gShotCharge.key = 0;
-	gShotCharge.zone = 1;
-	gShotCharge.startTime = 0.0;
-
-	if (gameState != GS_PLAYING || pauseActive()) {
-		matchClearCharge();
-		return;
-	}
-	int ls = netInMatch() ? netLocalPlaySide() : 0;
-	if (ls < 0) {
-		matchClearCharge();
-		return;
-	}
-	if (match.coinPhase > 0 || match.pickPhase > 0) {
-		matchClearCharge();
+		int act = autoSwingActionForHeight(ball.pos.y);
+		if (guest) netPushSwing(1, zone, act, 0);
+		sideSwingAuto(ls, zone);
 		return;
 	}
 
-	int tier = shotTierForHold(held);
-	bool guest = netInMatch() && !netIsHost();
-
-	// 发球：按住时长同样决定发球力度档
-	if (match.serveSide == ls && ball.held && !ball.active) {
-		matchClearCharge();
-		if (tutorialActive()) { keyboardHitNow(zone); return; }
-		tutorialServeZone(zone);
-		if (guest) netPushServe(zone, tier);
-		sideServe(ls, zone, tier);
-		return;
-	}
-
-	matchClearCharge();
-
-	// 教程的击球判定仍走原来的即时路径
-	if (tutorialActive()) {
-		keyboardHitNow(zone);
-		return;
-	}
-
-	// 松手时机：matchSweetTimeLeft 返回正 = 还早、负 = 已经晚了
+	// 按下时机：matchSweetTimeLeft 正 = 球还没进判定盒（偏早），负 = 已经进盒多久（偏晚）
 	bool valid = false;
 	float sweetLeft = matchSweetTimeLeft(ls, valid);
 	float offset = 0.0f;
-	int timingCode = 0;
+	int timingCode = 1;
 	if (valid) {
 		offset = sweetLeft;
 		timingCode = timingCodeFor(offset, true);
 	}
 	else if (ball.active && !ball.held && ball.lastHitter != ls) {
-		offset = 0.22f;				// 来球还太远就松手 → 明显偏早
+		offset = 0.22f;				// 来球还太远就按 → 明显偏早
 		timingCode = 3;
 	}
 	else {
 		offset = 0.0f;				// 没来球纯空挥
 		timingCode = 1;
 	}
+	int tier = valid ? shotTierForTiming(offset) : 0;
 
-	int act = autoSwingActionForHeight(ball.pos.y);
+	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
 	if (guest) netPushSwing(tier, zone, act, timingCode);
 	sideSwingAutoTiered(ls, zone, tier, offset);
 }
@@ -784,13 +681,6 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	if (key >= 0 && key < 512) {
 		if (action == GLFW_PRESS || action == GLFW_REPEAT) keyDown[key] = true;
 		if (action == GLFW_RELEASE) keyDown[key] = false;
-	}
-
-	// J/K/L 松开：结束蓄力并按当前档位与时机出手
-	if (action == GLFW_RELEASE
-		&& (key == GLFW_KEY_J || key == GLFW_KEY_K || key == GLFW_KEY_L)) {
-		if (gameState == GS_PLAYING && !pauseActive()) keyboardEndCharge(key);
-		return;
 	}
 
 	if (action != GLFW_PRESS) {
@@ -923,13 +813,12 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 	}
 
 	// ---- 击球 / 发球：J / K / L = 打向左侧 / 中间 / 右侧（发球同理）----
-	// 按住开始蓄力（三档：轻/中/重），松开出手；松开时机对准甜区可以打得更准更快。
-	// 猜球 / 新手教程仍在 keyboardBeginCharge 里走「按下即触发」。
-	// 观战时不响应；猜球 / 选道具阶段也在 key callback 里分开处理。
+	// 按下立刻挥拍，不需要蓄力；按下时机决定甜区档位（甜区重档 / 正常中档 / 勉强轻档）。
+	// 猜球 / 新手教程照旧走即时击球。
 	if (gameState == GS_PLAYING
 		&& (key == GLFW_KEY_J || key == GLFW_KEY_K || key == GLFW_KEY_L)) {
 		int zone = (key == GLFW_KEY_J) ? 0 : ((key == GLFW_KEY_L) ? 2 : 1);
-		keyboardBeginCharge(zone, key);
+		keyboardHitNow(zone);
 		return;
 	}
 
@@ -1746,20 +1635,6 @@ int main(int argc, char** argv)
 		lastFrameTime = now;
 		if (dt > 0.05f) dt = 0.05f;
 		if (autoMode) dt = 1.0f / 60.0f;
-
-		// ---- 蓄力条同步：按住 J/K/L 时把已按时长与档位写给 HUD ----
-		if (gShotCharge.active) {
-			if (gameState == GS_PLAYING && !pauseActive()) {
-				int ls = netInMatch() ? netLocalPlaySide() : 0;
-				if (ls >= 0) {
-					float held = (float)(now - gShotCharge.startTime);
-					matchSetChargeState(ls, true, held, gShotCharge.zone);
-				}
-			}
-			else {
-				cancelShotCharge();
-			}
-		}
 
 		// ---- 联机：菜单里也要轮询（握手、收开局通知都靠它）----
 		netPoll(dt);
