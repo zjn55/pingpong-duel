@@ -323,8 +323,126 @@ glm::vec3 solveShotTiered(const glm::vec3& from, int side, int action, int zone,
 	else {
 		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
 	}
+	// 轻档：力度已经削得比较低，弧线只额外抬一点点（12cm），避免低平球直接下网；
+	// 抬得太多会变成高球，违背「轻档主要是力度低、不是弧线高」的定位。
+	if (tier == 0) apex += 0.12f;
 	return solveShotToTarget(from, T, apex);
 }
+
+// ---------------------------------------------------------------------------
+// 发球专用轨迹解算：先弹自己半场，再弹对方半场
+// 参数：
+//   from  —— glm::vec3，出球点（发球瞬间手心的位置）
+//   side  —— int，发球方：0 玩家向 -Z 发，1 AI 向 +Z 发
+//   zone  —— int，对方半场落点区：0 左 / 1 中 / 2 右（发球方视角）
+//   power —— float，力度倍率（发球档位和道具力量；会把第二跳目标略微加深）
+// 返回值：glm::vec3，球的初速度（m/s）
+// 说明：按真实乒乓球发球规则，球必须先落在发球方自己半场，弹起后过网，
+//       再落到对方半场。这里用解析抛物线加台面反弹系数反推初速度：
+//       选中第一跳深度 d1 和第一段飞行时间 t1 后，弹起高度/时间都由物理决定，
+//       再反推第二跳深度和横向落点；搜索出两跳都在台内、能过网、最接近目标区的解。
+// ---------------------------------------------------------------------------
+glm::vec3 solveServe(const glm::vec3& from, int side, int zone, float power)
+{
+	if (side < 0) side = 0;
+	if (side > 1) side = 1;
+	if (zone < 0) zone = 0;
+	if (zone > 2) zone = 2;
+
+	const float yT = TABLE_HEIGHT + BALL_RADIUS;		// 球心落台高度
+	const float hx = TABLE_WIDTH * 0.5f;
+	const float hz = TABLE_LENGTH * 0.5f;
+	const float netY = TABLE_HEIGHT + NET_HEIGHT;		// 球网阻挡高度
+	const float g = GRAVITY;
+	const float e = 0.86f;								// 与 ballStep 的台面恢复系数一致
+	const float xLimit = hx - 0.06f;					// 横向留边
+	const float zLimit = hz - 0.05f;					// 纵向留边
+	const float dirZ = (side == 0) ? -1.0f : 1.0f;		// 发球飞向对方的方向
+
+	// 对方半场想打到的横向位置（左 / 中 / 右，以发球方视角）
+	float lx;
+	if (zone == 0)      lx = -randRange(0.32f, 0.60f);
+	else if (zone == 2) lx = randRange(0.32f, 0.60f);
+	else                lx = randRange(-0.26f, 0.26f);
+	const float xWant = (side == 0) ? lx : -lx;
+
+	// 第二跳目标深度：随力度略加深
+	float d2Want = randRange(0.72f, 1.06f) + (power - 1.0f) * 0.25f;
+	if (d2Want < 0.52f) d2Want = 0.52f;
+	if (d2Want > 1.16f) d2Want = 1.16f;
+
+	const float d1Start = randRange(0.62f, 0.90f);	// 第一跳（自己半场）深度
+	glm::vec3 bestV(0.0f, 2.0f, dirZ * 3.0f);
+	bool found = false;
+	float bestScore = 1e9f;
+
+	// 站位偏到台外时，第一跳需要更靠近球网才能既回自己台又落对方台；
+	// 依次把第一跳深度往网前挪一点，再搜索合适的第一段飞行时间 t1。
+	for (int attempt = 0; attempt < 4 && !found; attempt++) {
+		float d1 = d1Start - attempt * 0.12f;
+		if (d1 < 0.42f) break;
+		float z1 = -dirZ * d1;						// 第一跳世界 z（发球方自己半场）
+		float L1 = fabsf(z1 - from.z);				// 到第一跳的纵向距离
+		if (L1 < 0.15f) continue;
+
+		for (float t1 = 0.18f; t1 <= 0.95f + 1e-4f; t1 += 0.01f) {
+			float dy = yT - from.y;
+			float vy0 = dy / t1 + 0.5f * g * t1;			// 保证 t1 后落到第一跳高度
+			float vd = 0.5f * g * t1 - dy / t1;				// 落台瞬间向下的速度大小
+			if (vd <= 0.15f) continue;
+			float u = e * vd;								// 反弹后的向上速度
+			float t2 = 2.0f * u / g;						// 第二段飞行时间（回到台面高度）
+			float k = 0.99f * t2 / t1;						// 第二段/第一段水平位移比例（反弹后 xz 都 ×0.99）
+
+			// 横向：弹起后水平方向不变，x2 = x1 + k*(x1-x0)。
+			// 先求能让两跳都留在台内的 x1 合法区间，再挑最接近目标区的点。
+			float lo = (k * from.x - xLimit) / (1.0f + k);
+			float hi = (k * from.x + xLimit) / (1.0f + k);
+			if (lo < -xLimit) lo = -xLimit;
+			if (hi > xLimit) hi = xLimit;
+			if (lo > hi) continue;
+			float x1Want = (xWant + k * from.x) / (1.0f + k);
+			float x1 = x1Want;
+			if (x1 < lo) x1 = lo;
+			if (x1 > hi) x1 = hi;
+			float x2 = x1 + k * (x1 - from.x);
+			if (fabsf(x2) > xLimit) continue;
+
+			// 纵向：计算第二跳深度 d2 = 反弹后飞行距离 - 第一跳离网距离
+			float preSpeedZ = L1 / t1;
+			float postDist = 0.99f * preSpeedZ * t2;
+			float d2 = postDist - d1;
+			if (d2 < 0.42f || d2 > zLimit) continue;
+
+			// 过网高度：反弹后到 z=0（球网）时至少高出网顶 6cm
+			float tn = d1 / (0.99f * preSpeedZ);
+			float yn = yT + u * tn - 0.5f * g * tn * tn;
+			if (yn < netY + 0.06f) continue;
+
+			float score = fabsf(d2 - d2Want) * 2.0f + fabsf(x2 - xWant);
+			if (score < bestScore) {
+				bestScore = score;
+				float vx = (x1 - from.x) / t1;
+				float vz = dirZ * preSpeedZ;
+				bestV = glm::vec3(vx, vy0, vz);
+				found = true;
+			}
+		}
+	}
+
+	// 极端站位下没搜到完美解：给一个保守的高弧线中路发球兜底，仍然先在己方落台
+	if (!found) {
+		float d1 = 0.55f;
+		float z1 = -dirZ * d1;
+		float t1 = 0.55f;
+		float dy = yT - from.y;
+		float vy0 = dy / t1 + 0.5f * g * t1;
+		float vz = (z1 - from.z) / t1;
+		bestV = glm::vec3((0.0f - from.x) / (t1 * 1.7f), vy0, vz);
+	}
+	return bestV;
+}
+
 // ---------------------------------------------------------------------------
 // 预推：按当前速度往后推 t 秒，返回那时球心的位置（只是算，不动球）
 // 参数：t —— float，往前预测多少秒（<0 当 0）
