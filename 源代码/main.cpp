@@ -528,12 +528,13 @@ void printHelp()
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：J 猜正面 / L 猜反面（道具赛开局）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
-	std::cout << "【联机大厅】主菜单点「联机对战」→ 直接进入球馆（联机大厅），同局域网里也点了联机的人会自动出现在同一座球馆" << std::endl;
+	std::cout << "【联机大厅】主菜单点「联机对战」→ 进入大厅入口页：同网段点「自动发现」，跨网段填对方 IP 点「直接连接」" << std::endl;
+	std::cout << "            同网段自动发现的人会出现在同一座球馆；只填一端的 IP 也能互通（对方会自动单播回包）" << std::endl;
 	std::cout << "            在这里照常 WASD 逛馆；走近球台按空格 → 点「开始比赛」可以先用 AI 练球等队友（Esc 回大厅）" << std::endl;
 	std::cout << "            人齐了：一人在球台面板点下方绿色按钮「邀请对方在这张球台对战」" << std::endl;
 	std::cout << "            另一人走到同一张球台按空格接受（或面板里点「接受对方对战邀请」）→ 自动握手开局（经典模式、三局两胜）" << std::endl;
 	std::cout << "            联机对局里 Esc / Tab = 退出对局回联机大厅；大厅里 Esc = 取消邀请 / 离开大厅回主菜单" << std::endl;
-	std::cout << "            大厅靠 UDP 广播 45682 互相发现（不用填 IP、不用建房），打球走 UDP 45678" << std::endl;
+	std::cout << "            大厅走 UDP 45682（广播 + 可单播直连），打球走 UDP 45678；跨网段直连需允许 Windows 防火墙" << std::endl;
 	std::cout << "            F1 显示/隐藏「击球范围盒」（拍面前方的长方体判定区）" << std::endl;
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
 	std::cout << "            每按一次都会打印「相机相对人物的偏移」，Backspace 复位" << std::endl;
@@ -1250,6 +1251,9 @@ int main(int argc, char** argv)
 	int debugItem = -1;				// --item N：自检时直接发第 N 个道具并用掉
 	int tutorialDebugN = -1;		// --tutorial N：自检时直接摆到新手教程的第 N 步
 	bool testMove = false;			// --test-move：自检「按键卡住 → 回菜单清键 → 人能不能走」
+	bool lanEnterPreview = false;	// --lan-enter：自检直接进联机大厅（广播自动发现）
+	bool lanDirectPreview = false;	// --lan-direct IP：自检直接进联机大厅并单播直连该 IP
+	std::string lanDirectIP;
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -1324,10 +1328,10 @@ int main(int argc, char** argv)
 			autoMode = true;
 			helpPreview = true;
 		}
-		if (a == "--menu" && i + 1 < argc) {		// 出图用：0 主页 / 1 难度 / 2 设置 / 3 联机 / 4 外观 / 5 服务器联机
+		if (a == "--menu" && i + 1 < argc) {		// 出图用：0 主页 / 1 难度 / 2 设置 / 3 联机 / 4 外观 / 5 服务器联机 / 6 联机大厅入口
 			int p = atoi(argv[i + 1]);
 			if (p < 0) p = 0;
-			if (p > 5) p = 5;
+			if (p > 6) p = 6;
 			menuPage = (MenuPage)(p + 1);			// MP_NONE=0，所以 +1 对上 MP_MAIN
 			autoMode = true;
 		}
@@ -1339,6 +1343,15 @@ int main(int argc, char** argv)
 		if (a == "--ip-type" && i + 1 < argc) {	// 出图用：模拟在联机页输入一串 IP
 			menuTypeIP(argv[i + 1]);
 			autoMode = true;
+		}
+		// 联机大厅自检：直接进大厅（--lan-enter）或带对方 IP 直连（--lan-direct IP）
+		if (a == "--lan-enter") { lanEnterPreview = true; autoMode = true; menuPage = MP_NONE; }
+		if (a == "--lan-direct" && i + 1 < argc) {
+			lanDirectPreview = true;
+			lanDirectIP = argv[i + 1];
+			autoMode = true;
+			menuPage = MP_NONE;
+			i++;
 		}
 		// 出图用：直接摆到新手教程的第 N 步（0 欢迎 / 1 走位 / 2 发球 / 3 击球 /
 		//        4 规则 / 5 选道具 / 6 用道具 / 7 完成）
@@ -1581,6 +1594,11 @@ int main(int argc, char** argv)
 	if (netAutoArgs == 2) netBeginJoin(netJoinIP.c_str());
 	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str(), netAutoBo);
 	if (netAutoArgs == 4) netBeginServerJoin(netSrvAddr.c_str(), netSrvCode.c_str());
+	if (lanEnterPreview || lanDirectPreview) {
+		if (lanDirectPreview) lanLobbyEnterWithIP(lanDirectIP.c_str());
+		else                  lanLobbyEnter();
+		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 150;
+	}
 	if (netAutoBot) {
 		netSetBot(true);
 		if (netAutoFrames > 0) netSetAutoExitFrames(netAutoFrames);

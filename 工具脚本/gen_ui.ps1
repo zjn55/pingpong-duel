@@ -323,9 +323,12 @@ New-UiText "先去打" "m_tut_dlg_later.png" 18 4 -Alpha
 New-UiText "新手教程" "m_tut_btn.png" 24 4 -Alpha
 
 # ---- 局域网联机大厅：主菜单「联机对战」沿用 m_online.png；下面是大厅内提示与球台面板按钮 ----
+New-UiText "直接连接" "m_lan_direct.png" 26 4 -Alpha
+New-UiText "自动发现" "m_lan_auto.png" 26 4 -Alpha
+New-UiText "一方填对方 IP 即可互通；跨网段也能连，需允许防火墙" "m_lan_direct_tip.png" 18 4 -Alpha
 New-UiText "邀请对方在这张球台对战" "m_lan_btn.png" 30 4 -Alpha
 New-UiText "接受对方对战邀请" "m_lan_acc.png" 30 4 -Alpha
-New-UiText "联机大厅 · 正在搜索局域网队友… 也可以按空格和 AI 练球等待" "m_lan_wait_peer.png" 24 4 -Alpha
+New-UiText "联机大厅 · 等待队友：同网段自动发现，跨网段从主菜单填对方 IP 直连" "m_lan_wait_peer.png" 22 4 -Alpha
 New-UiText "联机大厅 · 队友已进入球馆：走到同一张球台，按空格可以邀请 / 接受对战" "m_lan_peer_ok.png" 24 4 -Alpha
 New-UiText "对方邀请你在 " "m_lan_inv_pre.png" 26 4 -Alpha
 New-UiText " 号球台对战 · 走过去按空格接受" "m_lan_inv_suf.png" 26 4 -Alpha

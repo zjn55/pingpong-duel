@@ -10,6 +10,7 @@
 //   MP_MAIN                  主菜单：单机 / 联机 / 设置
 //   MP_DIFFICULTY            选 AI 强度（入门 / 简单 / 普通 / 困难 / 大师）
 //   MP_NET                   联机（建立房间 / 加入房间）
+//   MP_LAN_JOIN              联机大厅入口（自动发现 / 输入对方 IP 直连）
 //   MP_LOOKS                 外观（头像 / 球色 / 拖尾色）
 //
 // 对外接口：
@@ -20,7 +21,7 @@
 //   menuKey(key)              键盘，返回 true = 这个键被菜单吃掉了
 // ===========================================================================
 
-enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER };
+enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER, MP_LAN_JOIN };
 extern MenuPage menuPage;
 
 void menuOpen();								// 开菜单（主页面）

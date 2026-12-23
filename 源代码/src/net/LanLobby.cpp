@@ -7,6 +7,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #endif
 
 #include "NetGame.h"
@@ -120,8 +121,24 @@ static void lanWsaUp()
 static sockaddr_in bcastTarget[LAN_MAX_TARGETS];
 static int          bcastCount = 0;
 
+// IP 直连目标 / 自动回复目标（网络字节序，0 = 没有）
+static uint32_t directPeerAddr = 0;		// 进入大厅时用户填的对方 IP
+static uint32_t replyPeerAddr = 0;		// 收到过对方广播后记住的来源 IP，用来单播回包
+static char     directPeerText[32] = "";	// 直连目标的文字形式（日志用）
+
+// 去重后追加一个广播目标
+static void addBcastTarget(const sockaddr_in& to)
+{
+	for (int i = 0; i < bcastCount; i++) {
+		if (bcastTarget[i].sin_addr.s_addr == to.sin_addr.s_addr) return;
+	}
+	if (bcastCount < LAN_MAX_TARGETS) bcastTarget[bcastCount++] = to;
+}
+
 // ---------------------------------------------------------------------------
-// 准备广播目标：255.255.255.255 + 每块网卡的子网广播 + 127.255.255.255（同机双开调试）
+// 准备广播目标：255.255.255.255 + 每块网卡按真实掩码算出的子网广播 + 127.255.255.255
+// 说明：原来按 /24 写死成 x.x.x.255，遇到校园网 /20（172.28.144.0~159.255）会算错，
+//       这里改成用 GetAdaptersAddresses 的 OnLinkPrefixLength 算真实广播地址。
 // ---------------------------------------------------------------------------
 static void buildBroadcastTargets()
 {
@@ -132,25 +149,53 @@ static void buildBroadcastTargets()
 	to.sin_port = htons(LAN_HALL_PORT);
 
 	to.sin_addr.s_addr = INADDR_BROADCAST;
-	bcastTarget[bcastCount++] = to;
+	addBcastTarget(to);
 
-	char ips[4][32] = { {0} };
-	int n = netLocalIPv4(ips, 4);
-	for (int i = 0; i < n && bcastCount < LAN_MAX_TARGETS; i++) {
-		unsigned a1 = 0, b1 = 0, c1 = 0;
-		if (sscanf_s(ips[i], "%u.%u.%u", &a1, &b1, &c1) != 3) continue;
-		char bc[32];
-		sprintf_s(bc, "%u.%u.%u.255", a1, b1, c1);
-		to.sin_addr.s_addr = inet_addr(bc);
-		if (to.sin_addr.s_addr == INADDR_NONE) continue;
-		bcastTarget[bcastCount++] = to;
+	ULONG size = 16 * 1024;
+	PIP_ADAPTER_ADDRESSES aa = (PIP_ADAPTER_ADDRESSES)malloc(size);
+	if (aa != NULL) {
+		const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+		ULONG ret = GetAdaptersAddresses(AF_INET, flags, NULL, aa, &size);
+		if (ret == ERROR_BUFFER_OVERFLOW) {
+			free(aa);
+			aa = (PIP_ADAPTER_ADDRESSES)malloc(size);
+			if (aa != NULL) ret = GetAdaptersAddresses(AF_INET, flags, NULL, aa, &size);
+		}
+		if (aa != NULL && ret == NO_ERROR) {
+			for (PIP_ADAPTER_ADDRESSES p = aa; p != NULL; p = p->Next) {
+				if (p->OperStatus != IfOperStatusUp) continue;
+				if (p->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+				for (PIP_ADAPTER_UNICAST_ADDRESS u = p->FirstUnicastAddress; u != NULL; u = u->Next) {
+					if (u->Address.lpSockaddr == NULL || u->Address.lpSockaddr->sa_family != AF_INET) continue;
+					sockaddr_in* sin = (sockaddr_in*)u->Address.lpSockaddr;
+					uint32_t ip = ntohl(sin->sin_addr.s_addr);
+					unsigned prefix = u->OnLinkPrefixLength;
+					if (prefix == 0 || prefix >= 32) continue;			// /32 没有子网广播
+					uint32_t mask = 0xFFFFFFFFu << (32 - prefix);
+					uint32_t bc = (ip & mask) | ~mask;
+					to.sin_addr.s_addr = htonl(bc);
+					addBcastTarget(to);
+				}
+			}
+		}
+		if (aa != NULL) free(aa);
 	}
 
 	// 回环网段的广播地址：同一台电脑开两个窗口调试时也能互相看见
 	to.sin_addr.s_addr = inet_addr("127.255.255.255");
-	if (to.sin_addr.s_addr != INADDR_NONE && bcastCount < LAN_MAX_TARGETS) {
-		bcastTarget[bcastCount++] = to;
-	}
+	addBcastTarget(to);
+}
+
+// 向指定单播地址发一份包（IP 直连用）
+static void sendToUcast(const void* data, int len, uint32_t addr)
+{
+	if (sock == INVALID_SOCKET || addr == 0) return;
+	sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons(LAN_HALL_PORT);
+	to.sin_addr.s_addr = addr;
+	sendto(sock, (const char*)data, len, 0, (sockaddr*)&to, sizeof(to));
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +229,11 @@ static void sendPresence(int copies)
 			sendto(sock, (const char*)&p, (int)sizeof(p), 0,
 				(sockaddr*)&bcastTarget[i], sizeof(bcastTarget[i]));
 		}
+		// IP 直连：直接单播给指定的对方；对方回包后也直接回到对方来源地址
+		sendToUcast(&p, (int)sizeof(p), directPeerAddr);
+		if (replyPeerAddr != 0 && replyPeerAddr != directPeerAddr) {
+			sendToUcast(&p, (int)sizeof(p), replyPeerAddr);
+		}
 	}
 }
 
@@ -203,6 +253,10 @@ static void sendLeave()
 		for (int i = 0; i < bcastCount; i++) {
 			sendto(sock, (const char*)&p, (int)sizeof(p), 0,
 				(sockaddr*)&bcastTarget[i], sizeof(bcastTarget[i]));
+		}
+		sendToUcast(&p, (int)sizeof(p), directPeerAddr);
+		if (replyPeerAddr != 0 && replyPeerAddr != directPeerAddr) {
+			sendToUcast(&p, (int)sizeof(p), replyPeerAddr);
 		}
 	}
 }
@@ -313,6 +367,13 @@ static void onPresence(const LanPresencePkt& p, const sockaddr_in& from)
 		return;
 	}
 
+	// 只要收到对方有效的在场包，就记住来源地址：之后回包直接单播给他。
+	// 这样跨网段时只需要一方填对方 IP，另一方自动单播回复，不用两边都填。
+	// 只在准备接受这个队友（没队友 / 同一个队友 / 旧队友已超时）时更新，避免被第三人抢走回包地址。
+	if (!peer.present || peer.id == p.playerId || peer.lastSeen >= 2.5f) {
+		replyPeerAddr = from.sin_addr.s_addr;
+	}
+
 	// 只认一个队友：已经有一个在线的队友时，别的 id 的包忽略（1v1 只打一个）
 	if (peer.present && peer.id != p.playerId && peer.lastSeen < 2.5f) return;
 
@@ -377,6 +438,8 @@ static float angDiff(float a, float b)
 
 bool lanLobbyAvailable() { return false; }
 bool lanLobbyEnter() { return false; }
+bool lanLobbyEnterWithIP(const char*) { return false; }
+bool lanLobbyDirectTarget(char* out, int maxLen) { if (out != NULL && maxLen > 0) out[0] = '\0'; return false; }
 void lanLobbyLeave() {}
 bool lanLobbyActive() { return false; }
 void lanLobbyUpdate(float) {}
@@ -406,11 +469,23 @@ bool lanLobbyAvailable()
 }
 
 // ---------------------------------------------------------------------------
-// 进入联机大厅：开广播 socket + 直接进馆
+// 进入联机大厅（内部实现）
+// 参数：peerIP —— const char*，对方 IPv4；NULL 或空串 = 纯广播自动发现
 // ---------------------------------------------------------------------------
-bool lanLobbyEnter()
+static bool enterLobbyInternal(const char* peerIP)
 {
 	if (active) lanLobbyLeave();
+
+	directPeerAddr = 0;
+	replyPeerAddr = 0;
+	directPeerText[0] = '\0';
+	if (peerIP != NULL && peerIP[0] != '\0') {
+		uint32_t addr = inet_addr(peerIP);
+		if (addr != INADDR_NONE && addr != INADDR_ANY) {
+			directPeerAddr = addr;
+			snprintf(directPeerText, sizeof(directPeerText), "%s", peerIP);
+		}
+	}
 
 	// 摇一个本局唯一的玩家 id：进程号 + 开机毫秒数 + 一点随机
 	myId = (uint32_t)GetCurrentProcessId() * 2654435761u
@@ -462,7 +537,40 @@ bool lanLobbyEnter()
 		int n = netLocalIPv4(ips, 4);
 		for (int i = 0; i < n; i++) std::cout << "[联机大厅] 本机地址：" << ips[i] << std::endl;
 	}
+	{
+		std::cout << "[联机大厅] 广播目标：";
+		for (int i = 0; i < bcastCount; i++) {
+			char bs[32] = { 0 };
+			inet_ntop(AF_INET, (const void*)&bcastTarget[i].sin_addr, bs, sizeof(bs));
+			if (i > 0) std::cout << " , ";
+			std::cout << bs;
+		}
+		std::cout << std::endl;
+	}
+	if (directPeerAddr != 0) {
+		std::cout << "[联机大厅] IP 直连目标：" << directPeerText
+			<< "（对方进入联机大厅后会自动被找到）" << std::endl;
+	}
 	return true;
+}
+
+bool lanLobbyEnter()
+{
+	return enterLobbyInternal(NULL);
+}
+
+bool lanLobbyEnterWithIP(const char* peerIP)
+{
+	return enterLobbyInternal(peerIP);
+}
+
+bool lanLobbyDirectTarget(char* out, int maxLen)
+{
+	if (out != NULL && maxLen > 0) {
+		if (directPeerText[0] != '\0') snprintf(out, (size_t)maxLen, "%s", directPeerText);
+		else out[0] = '\0';
+	}
+	return directPeerText[0] != '\0';
 }
 
 // ---------------------------------------------------------------------------
@@ -479,6 +587,9 @@ void lanLobbyLeave()
 	}
 	peer = PeerState();
 	clearInvites();
+	directPeerAddr = 0;
+	replyPeerAddr = 0;
+	directPeerText[0] = '\0';
 	phase = LP_OFF;
 	active = false;
 	std::cout << "[联机大厅] 已离开联机大厅" << std::endl;
