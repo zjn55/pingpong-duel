@@ -23,6 +23,17 @@ bool lanLobbyAvailable();
 // 返回 bool：true = 大厅已开；false = 联机没编进来 / 完全不可用
 bool lanLobbyEnter();
 
+// 直连模式：进入联机大厅，除了同网段广播，还会向对方 IP 发单播（可跨网段）
+// 参数：peerIP —— const char*，对方的 IPv4 地址，例如 "172.28.175.20"
+// 返回 bool：true = 大厅已开；false = 联机没编进来 / 完全不可用
+// 说明：只填一端的 IP 就行 —— 对方只要也在联机大厅里，收到单播后会记住来源地址并单播回复
+bool lanLobbyEnterWithIP(const char* peerIP);
+
+// 取当前直连目标 IP（给界面 / 日志显示用）
+// 参数：out —— char*，写回点分十进制地址；maxLen —— int，out 的缓冲区大小
+// 返回 bool：true = 当前是 IP 直连模式，false = 纯广播自动发现
+bool lanLobbyDirectTarget(char* out, int maxLen);
+
 // 离开大厅（回主菜单 / 退出程序）：广播一句「我走了」、关会话、清状态
 void lanLobbyLeave();
 

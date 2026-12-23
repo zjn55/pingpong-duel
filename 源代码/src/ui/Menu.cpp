@@ -150,6 +150,12 @@ static Rect netWanRefreshBtn;			// 远程：「刷新房间」
 static Rect netWanHostBtn;				// 远程：「创建房间」
 static Rect netWanJoinBtn;				// 远程：「进入房间」
 
+// ---- 联机大厅入口页（自动发现 / 输入对方 IP 直连）----
+static Rect lanJoinIpBox;				// 对方 IP 输入框
+static Rect lanJoinDirectBtn;			// 「直接连接」
+static Rect lanJoinAutoBtn;				// 「自动发现」
+static Rect lanJoinBackBtn;				// 「返回」
+
 // ---------------------------------------------------------------------------
 // 算布局：所有按钮的位置都从当前窗口尺寸推出来，窗口缩放后照常能点
 // ---------------------------------------------------------------------------
@@ -192,6 +198,12 @@ static void layout()
 	}
 	if (menuPage == MP_LOOKS) {					// 外观页：头像 + 身体颜色 + 球色 + 拖尾色，四块内容要够高
 		ph = 560.0f;
+		if (ph > H * 0.94f) ph = H * 0.94f;
+	}
+	if (menuPage == MP_LAN_JOIN) {				// 联机大厅入口：本机地址 + 对方 IP + 两个入口按钮
+		pw = 560.0f;
+		if (pw > W * 0.92f) pw = W * 0.92f;
+		ph = 500.0f;
 		if (ph > H * 0.94f) ph = H * 0.94f;
 	}
 	panelRect.x = cx - pw * 0.5f;
@@ -428,6 +440,31 @@ static void layout()
 		netBtn[3].y = py + ph - 56.0f;
 		netBtn[3].w = 180.0f;
 		netBtn[3].h = 42.0f;
+	}
+
+	// ---- 联机大厅入口页：本机地址 / 对方 IP + 直接连接 / 自动发现 / 返回 ----
+	{
+		float px = panelRect.x;
+		float py = panelRect.y;
+		lanJoinIpBox.x = px + 50.0f;
+		lanJoinIpBox.y = py + 272.0f;
+		lanJoinIpBox.w = pw - 100.0f;
+		lanJoinIpBox.h = 40.0f;
+
+		lanJoinDirectBtn.x = px + 50.0f;
+		lanJoinDirectBtn.y = py + 382.0f;
+		lanJoinDirectBtn.w = (pw - 100.0f - 14.0f) * 0.5f;
+		lanJoinDirectBtn.h = 46.0f;
+
+		lanJoinAutoBtn.x = lanJoinDirectBtn.x + lanJoinDirectBtn.w + 14.0f;
+		lanJoinAutoBtn.y = lanJoinDirectBtn.y;
+		lanJoinAutoBtn.w = lanJoinDirectBtn.w;
+		lanJoinAutoBtn.h = 46.0f;
+
+		lanJoinBackBtn.x = cx - 80.0f;
+		lanJoinBackBtn.y = py + 446.0f;
+		lanJoinBackBtn.w = 160.0f;
+		lanJoinBackBtn.h = 40.0f;
 	}
 
 	// ---- 房间大厅（服务器页只剩大厅：输入都搬去联机中心的「远程」tab 了）----
@@ -1053,7 +1090,7 @@ void menuUpdate(float dt, double mx, double my)
 // ---------------------------------------------------------------------------
 void menuTypeIP(const char* s)
 {
-	menuPage = MP_NET;
+	if (menuPage != MP_LAN_JOIN) menuPage = MP_NET;	// 从大厅入口页自检时保留在当前页
 	netIPFocus = true;			// 等价于点了一下输入框
 	netIPFresh = true;
 	netIPBad = false;
@@ -1503,6 +1540,47 @@ void menuDraw()
 		drawButton(setBtn[11], "m_tut_replay", 24.0f, false);
 
 		drawButton(setBtn[8], "m_back", 24.0f, false);
+	}
+	else if (menuPage == MP_LAN_JOIN) {
+		// ================= 联机大厅入口：自动发现 / 输入对方 IP 直连 =================
+		drawTitle("m_net_title", NULL);
+
+		float px = panelRect.x;
+		float py = panelRect.y;
+
+		// 本机地址（最多显示 4 条，方便对方挑同网段 / 可达的那条填进来）
+		hudSetAdditive(true);
+		drawHudImage("m_myip", px + 50.0f, py + 98.0f, 22.0f);
+		for (int i = 0; i < netMyIPCount && i < 4; i++) {
+			drawGlyphText(netMyIP[i], px + 50.0f, py + 130.0f + i * 25.0f, 22.0f);
+		}
+
+		// 对方 IP 输入框
+		hudSetAdditive(true);
+		drawHudImage("m_ip", lanJoinIpBox.x, lanJoinIpBox.y - 26.0f, 22.0f);
+		drawInputBox(lanJoinIpBox, netIPFocus, netIP, netIPFresh, true);
+
+		// 说明与错误提示
+		{
+			float th = 17.0f;
+			float tw = hudWidth("m_lan_direct_tip", th);
+			float maxW = panelRect.w - 100.0f;
+			if (tw > maxW && tw > 0.0f) {
+				th *= maxW / tw;
+				tw = maxW;
+			}
+			hudSetAdditive(true);
+			drawHudImage("m_lan_direct_tip", px + 50.0f, py + 322.0f, th);
+		}
+		if (netIPBad) {
+			hudSetAdditive(true);
+			drawHudImage("m_ip_bad", px + 50.0f, py + 348.0f, 19.0f);
+		}
+
+		// 两个入口按钮：直接连接（主按钮）/ 自动发现（同网段广播）/ 返回
+		drawButton(lanJoinDirectBtn, "m_lan_direct", 24.0f, true);
+		drawButton(lanJoinAutoBtn, "m_lan_auto", 24.0f, false);
+		drawButton(lanJoinBackBtn, "m_back", 20.0f, false);
 	}
 	else if (menuPage == MP_NET) {
 		// ================= 联机中心 =================
@@ -1993,6 +2071,10 @@ bool menuHitAny(double x, double y)
 	else if (menuPage == MP_SETTINGS) {
 		for (int i = 0; i < 12; i++) if (setBtn[i].has(x, y)) return true;
 	}
+	else if (menuPage == MP_LAN_JOIN) {
+		// 联机大厅入口页整页都吃掉，点空白处别让相机跟着飘
+		return true;
+	}
 	else if (menuPage == MP_NET) {
 		// 联机中心整页都吃掉：点空白处也别让相机跟着飘
 		return true;
@@ -2006,6 +2088,26 @@ bool menuHitAny(double x, double y)
 		return true;
 	}
 	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 从「联机大厅入口页」真正进大厅
+// 参数：direct —— bool，true = 带上 netIP 里的对方 IP 单播直连；false = 纯广播自动发现
+// ---------------------------------------------------------------------------
+static void enterLanLobbyPage(bool direct)
+{
+	fromHall = false;
+	pendingTable = -1;
+	helpOpen = false;
+	netIPFocus = false;
+	menuPage = MP_NONE;
+	if (!lanLobbyAvailable()) {
+		hallWalkEnter();				// 没编联机：至少让人进馆
+		menuShowNotice("m_toast", 3.0f);
+		return;
+	}
+	if (direct) lanLobbyEnterWithIP(netIP);
+	else        lanLobbyEnter();
 }
 
 // ---------------------------------------------------------------------------
@@ -2052,19 +2154,16 @@ bool menuClick(double x, double y)
 			hallWalkEnter();
 			return true;
 		}
-		if (mainBtn[1].has(x, y)) {			// 联机对战：直接进联机大厅（进馆 + 局域网自动找队友）
+		if (mainBtn[1].has(x, y)) {			// 联机对战：先进大厅入口页（自动发现 / IP 直连）
 			audioPlay("bounce", 0.5f);
 			fromHall = false;
 			pendingTable = -1;
 			helpOpen = false;
-			menuPage = MP_NONE;
-			if (!lanLobbyAvailable()) {
-				hallWalkEnter();			// 没编联机：至少让人进馆
-				menuShowNotice("m_toast", 3.0f);
-			}
-			else {
-				lanLobbyEnter();
-			}
+			menuPage = MP_LAN_JOIN;
+			netIP[0] = '\0';				// 新页面默认空着，避免手滑直接连到 127.0.0.1
+			netIPFocus = false;
+			netIPFresh = false;
+			netIPBad = false;
 			return true;
 		}
 		if (mainBtn[2].has(x, y)) { menuPage = MP_SETTINGS; return true; }
@@ -2152,6 +2251,45 @@ bool menuClick(double x, double y)
 		if (setBtn[8].has(x, y)) { menuPage = MP_MAIN; return true; }
 
 		return true;			// 设置页里点哪儿都算菜单自己处理
+	}
+	else if (menuPage == MP_LAN_JOIN) {
+		if (lanJoinIpBox.has(x, y)) {			// 点输入框 = 编辑（第一笔整体替换旧内容）
+			netIPFocus = true;
+			netIPFresh = true;
+			netIPBad = false;
+			netCursorT = 0.0f;
+			audioPlay("bounce", 0.3f);
+			return true;
+		}
+		if (lanJoinDirectBtn.has(x, y)) {		// 直接连接：校验 IP 后单播进大厅
+			if (ipValid(netIP)) {
+				audioPlay("bounce", 0.5f);
+				netIPBad = false;
+				netIPFocus = false;
+				enterLanLobbyPage(true);
+			}
+			else {
+				netIPBad = true;
+				netIPFocus = true;
+				netIPFresh = true;
+				audioPlay("bounce", 0.3f);
+			}
+			return true;
+		}
+		if (lanJoinAutoBtn.has(x, y)) {			// 自动发现：和原来一样广播找同网段队友
+			audioPlay("bounce", 0.5f);
+			netIPBad = false;
+			enterLanLobbyPage(false);
+			return true;
+		}
+		if (lanJoinBackBtn.has(x, y)) {
+			netIPFocus = false;
+			netIPBad = false;
+			audioPlay("bounce", 0.4f);
+			menuPage = MP_MAIN;
+			return true;
+		}
+		return true;
 	}
 	else if (menuPage == MP_NET) {
 		// ---- 左上：模式（点左半经典 / 右半道具）----
@@ -2391,7 +2529,7 @@ bool menuClick(double x, double y)
 // ---------------------------------------------------------------------------
 bool menuPaste()
 {
-	if (menuPage != MP_NET) return false;
+	if (menuPage != MP_NET && menuPage != MP_LAN_JOIN) return false;
 
 	const char* raw = glfwGetClipboardString(gWindow);
 	if (raw == NULL || raw[0] == '\0') return false;
@@ -2399,7 +2537,7 @@ bool menuPaste()
 	char buf[128];
 	int n = 0;
 
-	if (netTab == 0) {
+	if (menuPage == MP_LAN_JOIN || netTab == 0) {
 		// IP 框：只要数字和点，最长 15 位（255.255.255.255）
 		for (const char* p = raw; *p != '\0' && n < 15; ++p)
 			if ((*p >= '0' && *p <= '9') || *p == '.') buf[n++] = *p;
@@ -2442,6 +2580,65 @@ bool menuPaste()
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// 联机大厅入口页的 IP 输入：数字 / 小数点 / Backspace / Delete
+// 参数：key —— int，GLFW 键码
+// 返回：bool，true = 这个键已经被输入框吃掉；false = 不是编辑 IP 的键，交给上层处理
+// ---------------------------------------------------------------------------
+static bool lanIpEditKey(int key)
+{
+	int digit = -1;
+	if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)   digit = key - GLFW_KEY_0;
+	if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9) digit = key - GLFW_KEY_KP_0;
+
+	if (digit >= 0) {
+		if (!netIPFocus || netIPFresh) netIP[0] = '\0';
+		netIPFocus = true;
+		netIPFresh = false;
+		netIPBad = false;
+		size_t n = strlen(netIP);
+		if (n < 15) {
+			netIP[n] = (char)('0' + digit);
+			netIP[n + 1] = '\0';
+		}
+		return true;
+	}
+	if (key == GLFW_KEY_PERIOD || key == GLFW_KEY_KP_DECIMAL ||
+	    key == GLFW_KEY_KP_SUBTRACT || key == GLFW_KEY_KP_DIVIDE) {
+		if (!netIPFocus || netIPFresh) netIP[0] = '\0';
+		netIPFocus = true;
+		netIPFresh = false;
+		netIPBad = false;
+		size_t n = strlen(netIP);
+		if (n < 15) {
+			netIP[n] = '.';
+			netIP[n + 1] = '\0';
+		}
+		return true;
+	}
+	if (key == GLFW_KEY_BACKSPACE) {
+		netIPFocus = true;
+		netIPBad = false;
+		if (netIPFresh) {
+			netIP[0] = '\0';
+			netIPFresh = false;
+		}
+		else {
+			size_t n = strlen(netIP);
+			if (n > 0) netIP[n - 1] = '\0';
+		}
+		return true;
+	}
+	if (key == GLFW_KEY_DELETE) {
+		netIP[0] = '\0';
+		netIPFocus = true;
+		netIPFresh = false;
+		netIPBad = false;
+		return true;
+	}
+	return false;
+}
+
 bool menuKey(int key)
 {
 	if (menuPage == MP_NONE) return false;
@@ -2458,6 +2655,12 @@ bool menuKey(int key)
 		else if (menuPage == MP_SERVER) {
 			dropNetSession();							// 匹配中按 Esc = 中断匹配
 			menuPage = MP_NET;
+		}
+		else if (menuPage == MP_LAN_JOIN) {
+			netIPFocus = false;
+			netIPBad = false;
+			menuPage = MP_MAIN;
+			return true;
 		}
 		else if (menuPage == MP_DIFFICULTY && fromHall) {
 			fromHall = false;							// 从球馆选台弹出来的：Esc 回馆里
@@ -2484,6 +2687,24 @@ bool menuKey(int key)
 		// 对战设置页回车 = 按当前选好的模式 / 强度 / 赛制直接开始比赛
 		menuStartMatch();
 		return true;
+	}
+
+	if (menuPage == MP_LAN_JOIN) {
+		if (lanIpEditKey(key)) return true;
+		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+			if (ipValid(netIP)) {
+				netIPBad = false;
+				netIPFocus = false;
+				enterLanLobbyPage(true);			// 回车 = 直接连接
+			}
+			else {
+				netIPBad = true;
+				netIPFocus = true;
+				netIPFresh = true;
+			}
+			return true;
+		}
+		return true;				// 其它键在大厅入口页也吃掉，别漏到镜头控制
 	}
 
 	// ---- 联机中心：局域网 tab 改 IP，远程 tab 改地址/房间号 ----
