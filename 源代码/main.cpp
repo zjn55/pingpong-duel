@@ -866,6 +866,7 @@ void printHelp()
 	std::cout << "            按下时机连续决定力度（90%~120%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
+	std::cout << "            道具赛选道具：三张卡片轮流选（J/K/L 或点击卡片，选过的卡会变灰并标明归属），双方都选完后开下一局" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
 	std::cout << "【联机大厅】主菜单点「联机对战」→ 选「局域网联机」或「远程联机」；建房/加入后直接进入球馆大厅（最多 6 人）" << std::endl;
 	std::cout << "            左上角显示「房间人数 N / 6」+ 玩家列表（编号 / 昵称，外观页可起昵称），下面直接列出可接受的邀请，点「接受」即可" << std::endl;
@@ -953,6 +954,26 @@ static int timingCodeFor(float offset, bool valid)
 }
 
 // ---------------------------------------------------------------------------
+// 道具赛卡片选道具：本机点选 / 按键选走一张卡（联机客机把选择报给主机）
+// 参数：zone —— int，0 左卡 / 1 中卡 / 2 右卡
+// 说明：只有轮到自己选、且这张卡还没被选走时才生效；联机时由主机统一判定与广播。
+// ---------------------------------------------------------------------------
+static void pickCardNow(int zone)
+{
+	if (gameState != GS_PLAYING || match.pickPhase != 1) return;
+	int ls = netInMatch() ? netLocalPlaySide() : 0;
+	if (ls < 0 || ls != match.pickTurn) return;
+	if (itemPickZoneOwner(zone) >= 0) return;
+	if (netInMatch() && !netIsHost()) {
+		netPushServe(zone, 1);				// 客机：选择随输入帧发给主机
+		audioPlay("bounce", 0.55f);
+	}
+	else {
+		itemPickChoose(ls, zone);
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
@@ -960,7 +981,8 @@ static int timingCodeFor(float offset, bool valid)
 //       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.20 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
-//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J = 左、L = 右。
+//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛选卡片时 J/K/L = 左/中/右卡；
+//       猜球时 J = 左、L = 右。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
 // ---------------------------------------------------------------------------
@@ -970,6 +992,12 @@ static void keyboardHitNow(int zone)
 	int ls = netInMatch() ? netLocalPlaySide() : 0;
 	if (ls < 0) return;
 	if (match.pointPause > 0.0f) return;
+
+	// 道具赛卡片选道具阶段：J/K/L 选左/中/右卡
+	if (match.pickPhase == 1) {
+		pickCardNow(zone);
+		return;
+	}
 
 	// 猜球阶段：J（左）= 选左边 / L（右）= 选右边（藏球方选放哪边，猜球方猜哪边）
 	if (match.coinPhase == 1 || match.coinPhase == 2) {
@@ -1381,6 +1409,16 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		glfwGetCursorPos(window, &rx, &ry);
 		double mx = rx, my = ry;
 		cursorToFramebuffer(window, mx, my);
+
+		// 道具赛卡片选道具：左键点中亮着的卡片 = 选走它（不需要拖视角）
+		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && gameState == GS_PLAYING
+			&& match.pickPhase == 1 && !pauseActive()) {
+			int card = itemPickHitCard((float)mx, (float)my);
+			if (card >= 0) {
+				pickCardNow(card);
+				return;
+			}
+		}
 
 		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && !netInMatch() && !tutorialActive()) {
 			if (pauseActive()) {
@@ -2162,6 +2200,15 @@ int main(int argc, char** argv)
 					ltShotDone = true;
 					saveScreenshotBMP(sp, WIDTH, HEIGHT);
 					std::cout << "[LT] shot saved: " << sp << std::endl;
+				}
+			}
+			// 自检：道具卡片选道具阶段替本机点一张卡（LT_PICK=0/1/2）
+			if (const char* lp = getenv("LT_PICK")) {
+				static bool ltPickDone = false;
+				if (!ltPickDone && match.pickPhase == 1 && ltNow > 0.5 && match.pickTurn == 0) {
+					ltPickDone = true;
+					int z = atoi(lp);
+					itemPickChoose(0, z);
 				}
 			}
 

@@ -26,7 +26,7 @@ extern const float ROUND_END_PAUSE;	// 一局打完停 10 秒
 extern const float SERVE_TIME;		// 发球时限（秒）：超时不发球就判这一分输
 
 // ---- 道具（道具赛）----
-// 只做三种，选法：每局（大比分）结束时玩家发球，球落到对面台面哪一块就选哪个
+// 只做三种，选法：每局（大比分）结束时双方轮流在卡片浮层里各选一张（先手选掉一张，后手从剩下两张里选）
 enum ItemKind
 {
 	ITEM_NONE        = -1,
@@ -69,19 +69,19 @@ struct MatchState
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
 
-	// ---- 道具赛：每次大比分结束后发一球选道具 ----
-	// pickPhase：0 = 没在选；1 = 等本轮选的人发球打悬浮道具；2 = 展示结果
+	// ---- 道具赛：每次大比分结束后双方轮流点卡片选道具 ----
+	// pickPhase：0 = 没在选；1 = 轮到自己 / 对方点卡片（三张卡）；2 = 展示双方结果
 	int pickPhase = 0;
-	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 当前这一球击中的道具格（0 左 / 1 中 / 2 右 / -1 还没击中）
+	float pickClock = 0.0f;		// 阶段 1 是当前这一手倒计时（超时随机选），阶段 2 是展示剩余时间
+	int pickZone = -1;			// 最近一次被选走的卡片格（0 左 / 1 中 / 2 右 / -1 还没选）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
 	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
 	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
 	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
 	bool pickShow = false;		// 悬浮道具是否要显示
 
-	// ---- 发球选道具：单机只玩家发一发，AI 随机拿；联机双方各发一发 ----
-	int pickTurn = 0;					// 现在轮到哪一侧发球（0 / 1）
+	// ---- 卡片轮流选道具：先手选一张，后手从剩下两张里选（单机 AI 自动选）----
+	int pickTurn = 0;					// 现在轮到哪一侧选卡片（0 / 1）
 	int pickFirst = 0;					// 这一轮谁先选（0 / 1）
 	int pickBroken = -1;				// 保留字段（不再碎板，恒为 -1）
 	float pickBreakT = 0.0f;			// 保留字段
@@ -216,8 +216,12 @@ bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);
 // 返回：bool，true = 真的用掉了（手上没道具 / 不在对局中都是 false）
 bool playerUseItem();						// 空格：释放手上的道具
 bool aiUseItemTick(float dt);				// AI 的道具释放节奏（每帧调）
-bool itemPickActive();						// 现在是不是正在「发球选道具」
-int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
+bool itemPickActive();						// 现在是不是正在「卡片选道具」
+int  itemPickPhase();						// 0 没在选 / 1 轮到自己或对方点卡片 / 2 展示双方已选
+// 卡片选道具输入：side —— 0/1 操作方；zone —— 0 左卡 / 1 中卡 / 2 右卡
+// 返回：bool，true = 这次选择被接受（不在选道具阶段 / 没轮到这一侧 / 卡片已被选走都返回 false）
+bool itemPickChoose(int side, int zone);
+int  itemPickZoneOwner(int zone);			// 这张卡被哪一侧选走了：-1 还在 / 0 / 1
 int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
 int  itemPickFirst();						// 这一轮谁先选（0 / 1）
 int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）

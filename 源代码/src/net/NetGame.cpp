@@ -1893,7 +1893,9 @@ static void applyRemoteInputs()
 			if (in.serve) {
 				int z = 0, t = 1;
 				decodeServeInput(in.serve, z, t);
-				if (match.coinPhase == 1 || match.coinPhase == 2)
+				if (match.pickPhase == 1)
+					itemPickChoose(side, z);
+				else if (match.coinPhase == 1 || match.coinPhase == 2)
 					coinAction(side, z == 0 ? 0 : (z == 2 ? 1 : -1));
 				else
 					sideServe(side, z, t);
@@ -1950,7 +1952,9 @@ static void applyUdpTickInput()
 	if (gUdpLastIn.serve) {
 		int z = 0, t = 1;
 		decodeServeInput(gUdpLastIn.serve, z, t);
-		if (match.coinPhase == 1 || match.coinPhase == 2)
+		if (match.pickPhase == 1)
+			itemPickChoose(1, z);
+		else if (match.coinPhase == 1 || match.coinPhase == 2)
 			coinAction(1, z == 0 ? 0 : (z == 2 ? 1 : -1));
 		else
 			sideServe(1, z, t);

@@ -260,14 +260,25 @@ New-UiText "你先发球" "m_coin_win.png" 34 4 -Alpha
 New-UiText "对方先发球" "m_coin_lose.png" 34 4 -Alpha
 New-UiText "球藏在左边" "m_coin_side_l.png" 24 4 -Alpha
 New-UiText "球藏在右边" "m_coin_side_r.png" 24 4 -Alpha
-New-UiText "轮到你发球" "m_pick_you.png" 26 4 -Alpha
+New-UiText "轮到你选道具" "m_pick_you.png" 26 4 -Alpha
 New-UiText "对方正在选道具…" "m_pick_foe_turn.png" 26 4 -Alpha
+New-UiText "等待场上玩家选道具…" "m_pick_watch.png" 24 4 -Alpha
 New-UiText "已选走" "m_pick_broken.png" 18 4 -Alpha
-New-UiText "发球选道具" "m_pick_title.png" 46 4 -Alpha
-New-UiText "WASD 走位 · J 左 / K 中 / L 右发球撞道具" "m_pick_tip.png" 20 4 -Alpha
+New-UiText "选择道具" "m_pick_title.png" 46 4 -Alpha
+New-UiText "J / K / L 或点击卡片选择" "m_pick_tip.png" 20 4 -Alpha
+New-UiText "亮着的卡片可点选 · 选过的卡会变灰并标明归属" "m_pick_card_tip.png" 19 4 -Alpha
+New-UiText "双方已选好，准备开打…" "m_pick_done.png" 24 4 -Alpha
+New-UiText "你已选走" "m_card_taken_me.png" 22 4 -Alpha
+New-UiText "对手已选走" "m_card_taken_foe.png" 22 4 -Alpha
+New-UiText "按 J 选" "m_card_key_j.png" 18 4 -Alpha
+New-UiText "按 K 选" "m_card_key_k.png" 18 4 -Alpha
+New-UiText "按 L 选" "m_card_key_l.png" 18 4 -Alpha
 New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
 New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
 New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
+New-UiText "自己的球拍 +50%" "m_item_big_desc.png" 22 4 -Alpha
+New-UiText "对手球拍 -50%" "m_item_small_desc.png" 22 4 -Alpha
+New-UiText "击球力度 +30%" "m_item_power_desc.png" 22 4 -Alpha
 New-UiText "你选到" "m_item_got.png" 40 4 -Alpha
 New-UiText "对手选到" "m_item_foe.png" 32 4 -Alpha
 New-UiText "空格释放" "m_item_space.png" 26 4 -Alpha
