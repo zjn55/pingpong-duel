@@ -530,8 +530,8 @@ void printHelp()
 	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏；单机对局按 P 暂停 / 继续" << std::endl;
-	std::cout << "            击球方式不用选：球低自动挑高球 / 不高不低正常打 / 球高自动扣杀" << std::endl;
-	std::cout << "            拍面圆环收拢到内圈时按下 = 甜区（重档，最准最快）；中圈正常 = 中档；太早 / 太晚 = 轻档且容易失误" << std::endl;
+	std::cout << "            击球方式不用选：来球够高自动扣杀，其余正常击球（贴台低球也能正常平打）" << std::endl;
+	std::cout << "            按下时机连续决定力度（90%~130%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
@@ -665,7 +665,7 @@ static void keyboardHitNow(int zone)
 
 	// 教程里保持原来的即时击球，不把甜区判定带进教学
 	if (tutorialActive()) {
-		int act = autoSwingActionForHeight(ball.pos.y);
+		int act = autoSwingActionForCurrentBall(ls);
 		if (guest) netPushSwing(1, zone, act, 0);
 		sideSwingAuto(ls, zone);
 		return;
@@ -689,7 +689,7 @@ static void keyboardHitNow(int zone)
 		timingCode = 1;
 	}
 
-	int act = autoSwingActionForHeight(ball.pos.y);	// 报给主机的动作编号按此刻球高取
+	int act = autoSwingActionForCurrentBall(ls);	// 报给主机的动作编号与本地自动选动作保持同一套判定
 	if (guest) netPushSwing(1, zone, act, timingCode);
 	sideSwingAutoTiered(ls, zone, 1, offset);
 }

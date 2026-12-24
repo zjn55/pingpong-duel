@@ -204,8 +204,9 @@ float matchSweetTimeLeft(int side, bool& valid);
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 玩家按 J / K / L 击球：落点 zone 由按键决定，击球方式取消手动分类，
-// 按来球高度自动选（低的挑高球 / 中间正常打 / 高的扣杀），而且整个判定窗里会跟着球高动态重挑。
-int autoSwingActionForHeight(float ballY);	// 单看球高选动作（0 高球 / 1 正常 / 2 扣杀）
+// 按球飞到击球点的高度自动选（高的扣杀 / 其余正常打），时机只决定连续力度、不改变动作。
+int autoSwingActionForHeight(float ballY);	// 按球到达击球平面的高度选动作（1 正常 / 2 扣杀）
+int autoSwingActionForCurrentBall(int side);	// 按球自然飞到击球平面的高度选这一拍动作（与按键时机无关）
 bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
 // 带时机偏差的自动挥拍入口（玩家按下 / AI / 联机转发走这里）；tier 仅为旧联机字节兼容保留，不参与力度
 bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);

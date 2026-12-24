@@ -52,15 +52,17 @@ static const float REACH_FORWARD = 0.22f;		// 判定盒整体往身前挪这么�
 //   重算：隔多久重新算一次预判落点（越小越跟得住球）
 //   aiLevel 定义在 core/Globals.h，0 入门 / 1 简单 / 2 普通 / 3 困难 / 4 大师
 // ---------------------------------------------------------------------------
-static const float AI_SPEED_TABLE[5] = { 1.15f, 1.55f, 1.90f, 2.30f, 2.90f };
-static const float AI_MISS_TABLE[5] = { 0.58f, 0.42f, 0.28f, 0.15f, 0.03f };
-static const float AI_REACH_TABLE[5] = { 1.25f, 1.42f, 1.60f, 1.75f, 1.85f };
-static const float AI_REACT_TABLE[5] = { 0.55f, 0.40f, 0.26f, 0.14f, 0.05f };
-static const float AI_AIM_ERR_TABLE[5] = { 0.55f, 0.36f, 0.20f, 0.08f, 0.03f };
-static const float AI_PLAN_TABLE[5] = { 0.25f, 0.25f, 0.22f, 0.18f, 0.10f };
+// 五档按 1:2:3:4:5 的强度梯度线性提升：速度、预判范围、甜区率逐档加一截，
+// 失误率、反应延迟、瞄准误差、重算间隔逐档减一截，档与档之间不再忽强忽弱。
+static const float AI_SPEED_TABLE[5] = { 1.20f, 1.60f, 2.00f, 2.40f, 2.80f };
+static const float AI_MISS_TABLE[5] = { 0.46f, 0.35f, 0.24f, 0.13f, 0.02f };
+static const float AI_REACH_TABLE[5] = { 1.18f, 1.34f, 1.50f, 1.66f, 1.82f };
+static const float AI_REACT_TABLE[5] = { 0.50f, 0.40f, 0.30f, 0.20f, 0.10f };
+static const float AI_AIM_ERR_TABLE[5] = { 0.50f, 0.40f, 0.30f, 0.20f, 0.10f };
+static const float AI_PLAN_TABLE[5] = { 0.26f, 0.23f, 0.20f, 0.17f, 0.14f };
 // ---- 击球时机甜区（AI 与玩家共用同一套时机窗口）----
-static const float AI_SWEET_TABLE[5] = { 0.08f, 0.18f, 0.32f, 0.52f, 0.80f };	// 打中甜区的概率
-static const float AI_WEAK_TIMING_TABLE[5] = { 0.22f, 0.16f, 0.10f, 0.05f, 0.0f };	// 时机勉强概率
+static const float AI_SWEET_TABLE[5] = { 0.10f, 0.225f, 0.35f, 0.475f, 0.60f };	// 打中甜区的概率
+static const float AI_WEAK_TIMING_TABLE[5] = { 0.20f, 0.15f, 0.10f, 0.05f, 0.0f };	// 时机勉强概率
 
 // 玩家按下时机窗口（秒）：保留原来的 ±40ms 甜窗 / ±160ms 正常窗，用于联机时机编码和提示音；
 // 击球力度已经改成连续值，不再按这三个区间分档。
@@ -1091,16 +1093,14 @@ glm::vec3 handWorldPos(int side)
 // 实测：球飞到拍面平面时的高度大多在 0.8~1.1 米（刚从台面弹起来的那一段），
 // 所以盒子不能全挂在拍面上，要整体往下让一点，才盖得住真实来球。
 //   放高球：盒子底 0.47 / 顶 0.91，专管贴台面的低球
-//   正常　：盒子底 0.75 / 顶 1.27，管中间段（2026-12-13 抬高：原来顶只到 1.17，
-//          来球从网口过来时高度常在 1.2 上下，卡在边上打不到）
-//   扣杀　：盒子底 1.10 / 顶 1.54，只管高球，低球进不来；
-//          它和正常盒只在上沿重合约 0.17 米，正是「部分重合但不多」
+//   正常　：盒子底约 0.57 / 顶约 1.21，覆盖贴台低球到中高球（低球正常平打，不再自动挑高）
+//   扣杀　：盒子底 1.10 / 顶 1.54，只管高球，低球进不来
 // ---------------------------------------------------------------------------
 glm::vec3 reachCenterOffset(int action)
 {
 	if (action == 0) return glm::vec3(0.0f, -0.26f, 0.0f);	// 放高球：整体下移，只管低球
 	if (action == 2) return glm::vec3(0.0f, -0.05f, 0.0f);	// 扣杀：高位（击球姿势本身就高 0.32 米）
-	return glm::vec3(0.0f, 0.06f, 0.0f);					// 正常击球：抬到拍面略微偏上
+	return glm::vec3(0.0f, -0.06f, 0.0f);					// 正常击球：整体压低，贴台低球也够得到
 }
 
 // 各动作的范围盒子：三个方向的半边长（米）
@@ -1114,7 +1114,7 @@ glm::vec3 reachHalfExtents(int action, bool isPlayer)
 	glm::vec3 h;
 	if (action == 0)      h = glm::vec3(0.42f, 0.22f, 0.42f);	// 放高球：扁，位置低
 	else if (action == 2) h = glm::vec3(0.45f, 0.22f, 0.45f);	// 扣杀：扁，位置高
-	else                  h = glm::vec3(0.45f, 0.26f, 0.45f);	// 正常击球：上半截加高一点
+	else                  h = glm::vec3(0.45f, 0.32f, 0.45f);	// 正常击球：上下都覆盖，贴台低球也能正常打
 	if (!isPlayer) h *= 1.12f;			// AI 的盒子略宽一点（它靠判定窗追球，不靠放大范围蒙）
 	return h;
 }
@@ -1184,9 +1184,62 @@ static bool shotTimingReachAt(int side, const glm::vec3& p)
 // 而不是刚擦到判定盒外沿；没有光圈提示时，玩家看着球靠近球拍按下就能落在甜区附近。
 static bool shotSweetPast(int side, const glm::vec3& p)
 {
-	int act = autoSwingActionForHeight(p.y);
-	float cz = reachBoxCenter(side, act).z;
+	// 三个动作的判定盒只在高度上不同，z 平面完全一样，固定用正常动作取即可
+	float cz = reachBoxCenter(side, 1).z;
 	return (side == 0) ? (p.z >= cz) : (p.z <= cz);
+}
+
+// ---------------------------------------------------------------------------
+// 预测球到达「甜区中心平面」时的高度（与玩家什么时候按键无关）
+// 参数：side —— int，0 玩家 / 1 远端
+// 返回值：float，球穿过击球平面那一刻的球心高度（米）
+// 说明：自动选动作必须看球飞到击球点自然高度，而不是按键/当前高度；
+//       否则按早按晚（时机偏弱）刚好赶上球下落，就会被误判成低球去挑高球。
+// ---------------------------------------------------------------------------
+static float ballHeightAtSweetPlane(int side)
+{
+	if (!ball.active || ball.lastHitter == side) return ball.pos.y;
+
+	const float tableTop = TABLE_HEIGHT + BALL_RADIUS;
+	const float hx = TABLE_WIDTH * 0.5f;
+	const float hz = TABLE_LENGTH * 0.5f;
+	const float step = 1.0f / 120.0f;
+
+	// 球已经过了击球平面：沿同一套物理往回推到刚越过平面的位置
+	if (ball.bouncedOn[side] && shotSweetPast(side, ball.pos)) {
+		glm::vec3 q = ball.pos;
+		glm::vec3 w = ball.vel;
+		for (int i = 0; i < 72; i++) {
+			w.y += GRAVITY * step;
+			q -= w * step;
+			if (!shotSweetPast(side, q)) return q.y;
+			if (q.y < 0.04f) break;
+		}
+		return ball.pos.y;
+	}
+
+	// 球还没到击球平面：按物理往前预推，找到弹过本方台面后第一次穿过平面的位置
+	glm::vec3 p = ball.pos;
+	glm::vec3 v = ball.vel;
+	bool bounced[2] = { ball.bouncedOn[0], ball.bouncedOn[1] };
+	for (float t = step; t <= 1.15f + 1e-4f; t += step) {
+		v.y -= GRAVITY * step;
+		glm::vec3 np = p + v * step;
+		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
+			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			p = glm::vec3(np.x, tableTop, np.z);
+			v.y = -v.y * 0.86f;
+			v.x *= 0.99f;
+			v.z *= 0.99f;
+			bounced[(np.z > 0.0f) ? 0 : 1] = true;
+		}
+		else {
+			p = np;
+		}
+		if (bounced[side] && shotSweetPast(side, p)) return p.y;
+		if (p.y < 0.04f) break;
+	}
+	return predictBallPos(SWING_TIME * SWING_IMPACT_T).y;
 }
 
 float matchSweetTimeLeft(int side, bool& valid)
@@ -1363,28 +1416,32 @@ bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
 }
 
 // ---------------------------------------------------------------------------
-// 按球的此刻高度选击球方式（玩家按 J / K / L 时自动选动作，不再手动分左键/右键/中键）
-// 参数：ballY —— float，球心的世界高度（米）
+// 按球的自然击球高度选击球方式（玩家按 J / K / L 时自动选动作，不再手动分左键/右键/中键）
+// 参数：ballY —— float，球到达甜区平面时的球心高度（米）
 // 返回：int，0 高球 / 1 正常 / 2 扣杀
-// 说明：阈值对准三个判定框实测的覆盖区间——
-//       放高球框 0.47~0.91，正常框 0.75~1.27，扣杀框 1.10~1.54；
-//       原来用 0.88 当低球分界，把本来能用正常框平打的贴台球也强制挑高了；
-//       现在只有在球低到正常框下沿（0.75，贴近台面以下）才用放高球，
-//       0.75~1.10 的贴台/中段来球都用正常击球（低击球点会压低弧线平打），
-//       到达扣杀框下沿（1.10）才自动扣杀。
+// 说明：玩家自动选动作只用「正常击球 / 扣杀」两种，不再自动挑高球：
+//       来球高过扣杀下沿（1.10m）就扣杀，其余全部正常击球（贴台低球也能平打）。
+//       时机只决定连续力度（0.90~1.30），不参与动作选择，避免轻档突然变成高球。
 // ---------------------------------------------------------------------------
 int autoSwingActionForHeight(float ballY)
 {
-	if (ballY < 0.75f) return 0;		// 极低球（正常框够不到）：放高球
 	if (ballY >= 1.10f) return 2;		// 高球：扣杀
-	return 1;							// 贴台到中段：正常击球（含贴台平打）
+	return 1;							// 其余：正常击球（含贴台低球）
+}
+
+// 按「球自然飞到击球平面时的高度」选玩家这一拍的动作（与按键时机无关）
+// 参数：side —— int，0 玩家 / 1 远端
+// 返回值：int，1 正常击球 / 2 扣杀
+int autoSwingActionForCurrentBall(int side)
+{
+	return autoSwingActionForHeight(ballHeightAtSweetPlane(side));
 }
 
 // ---------------------------------------------------------------------------
 // 自动选动作的玩家挥拍入口（J / K / L 走这里）
 // 参数：side —— int，0 玩家 / 1 远端；zone —— int，0 左 / 1 中 / 2 右（由按的键决定）
 // 返回：bool，true = 起挥拍时球已经在框里（松一点的框也会起挥拍，挥空照做）
-// 说明：动作先按「按键这一刻」的球高挑一个，之后判定窗里每帧跟着球高重挑（refreshAutoAction）。
+// 说明：动作在按键这一刻定死（看球飞到击球点的高度），整拍不再跟着高度/时机变来变去。
 // ---------------------------------------------------------------------------
 bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset)
 {
@@ -1393,9 +1450,9 @@ bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset)
 	PlayerState& ps = stateOf(side);
 	if (ps.swing > 0.0f) return false;			// 正在挥拍，不叠加
 
-	int action = autoSwingActionForHeight(ball.pos.y);
+	int action = autoSwingActionForCurrentBall(side);
 	bool ok = tryHitAtTiered(side, ball.pos, action, zone, tier, timingOffset);
-	if (ps.swing > 0.0f) ps.pendingAuto = true;	// tryHitAt 成功起挥拍后打开「自动动作」
+	if (ps.swing > 0.0f) ps.pendingAuto = true;	// 命中时只允许在正常 / 扣杀之间兜底，绝不改成放高球
 	return ok;
 }
 
@@ -1491,18 +1548,14 @@ static void resolveHit(int side)
 	// 判定窗：从 10% 一直开到 80%（约 0.32 秒）。窗外每一帧都拿「此刻」的拍面盒子
 	// 判一次，球哪一帧在盒子里，就哪一帧弹出去——所以「球在框里按下去」一定打得到，
 	// 提前半拍按下去也能追上球；出球点直接用球当前位置，球绝不位移。
-	// 自动选动作的玩家这一拍：跟着「此刻」的球高动态重挑动作
-	// 先按球高挑（原框罩得住就定它；罩不住看三个框里有没有罩得住的），
-	// 都不罩就这一帧打不到，窗还开着就等下一帧。
+	// 自动选动作的玩家这一拍：动作在按键时已经定死（看球飞到击球点的高度）；
+	// 命中瞬间只在「正常击球 / 扣杀」之间做容错兜底，绝不改成放高球。
 	if (ps.pendingAuto) {
 		int byH = autoSwingActionForHeight(ball.pos.y);
 		int act = -1;
 		if (ballInReach(side, ball.pos, byH, grow)) act = byH;
-		else {
-			for (int k = 0; k < 3; k++) {
-				if (ballInReach(side, ball.pos, k, grow)) { act = k; break; }
-			}
-		}
+		else if (ballInReach(side, ball.pos, 1, grow)) act = 1;
+		else if (ballInReach(side, ball.pos, 2, grow)) act = 2;
 		if (act < 0) return;
 		if (act != ps.pendingAction) {
 			ps.pendingAction = act;
@@ -1772,33 +1825,6 @@ static void updateSlide(int side, float dt)
 //   4) 如果手臂摆好了、拍面离球还差一截（真够不着），才把身体朝那个方向
 //      挪一小步：每帧最多 1.5 m/s，整拍累计不超过 0.35 m，绝不瞬移。
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// 每帧挥拍推进前：自动选动作的玩家这一拍，按球此刻高度同步 pendingAction / swingType
-// 参数：side —— int，0 玩家 / 1 AI
-// 说明：放在 animateSwing / applyContactIK / resolveHit 之前调一次，
-//       动作关键帧、手臂锚点、命中框、出球参数这一帧就全用同一个动作。
-//       球还没进 1.7 倍预备框时先沿用上一帧的动作，别乱抖。
-// ---------------------------------------------------------------------------
-static void refreshAutoAction(int side)
-{
-	PlayerState& ps = stateOf(side);
-	if (!ps.pendingAuto || !ps.hitPending || ps.swing <= 0.0f) return;
-	if (!ball.active || ball.lastHitter == side) return;
-
-	int byH = autoSwingActionForHeight(ball.pos.y);
-	int act = ps.pendingAction;
-	if (ballInReach(side, ball.pos, byH, 1.0f)) act = byH;
-	else if (ballInReach(side, ball.pos, byH, 1.7f)) act = byH;
-	else {
-		for (int k = 0; k < 3; k++) {
-			if (ballInReach(side, ball.pos, k, 1.7f)) { act = k; break; }
-		}
-	}
-	if (act != ps.pendingAction) {
-		ps.pendingAction = act;
-		ps.swingType = swingTypeForAction(act);
-	}
-}
 
 static void applyContactIK(int side, float dt)
 {
@@ -1913,7 +1939,7 @@ static void applyContactIK(int side, float dt)
 // AI 预判球路：拿球现在的速度和位置往后积分，找出「球飞到我这一半场、已经弹过台、
 // 高度又正好是拍子好打」的那个点，交给 AI 当跑位目标（前后左右都算）。
 //
-// 参数：aimOut —— glm::vec3&（输出），预判到的击球点，只用到 x / z
+// 参数：aimOut —— glm::vec3&（输出），x = 预判击球点横向位置，z = 对应的 AI 站位（已夹在活动范围内）
 // 返回：bool —— true 表示算到了一个能打的点；false 表示这一拍威胁不到我
 //               （球压根没过来、或者飞出去太远了）
 //
@@ -1921,8 +1947,9 @@ static void applyContactIK(int side, float dt)
 //   1. 积分用 1/120 秒步长、最多 4 秒，重力和台面弹性跟 Ball::ballStep 是同一套，
 //      所以「弹台之后高高弹起」这种球也能算准；
 //   2. 只看不写——球的位置一点都不会被这个函数改动；
-//   3. 挑点规则：弹台之后 1.6 秒内的样本里，取「离胸口高度 1.0 米最近」的那个，
-//      同时给时间加一点小惩罚，让 AI 优先选早一点的球，而不是傻等最后一下。
+//   3. 挑点规则：弹台之后 1.6 秒内的样本里，只保留「AI 站得过去且球在身前够得着」的点，
+//      再取高度最接近胸口（1.02 米）的；高球会等它落到可击高度再上去/后退接，
+//      同时给时间一点小惩罚，让 AI 优先选早一点的球，而不是傻等最后一下。
 // ---------------------------------------------------------------------------
 static bool aiPlanAim(glm::vec3& aimOut)
 {
@@ -1965,12 +1992,25 @@ static bool aiPlanAim(glm::vec3& aimOut)
 		if (p.z > -0.15f || p.z < -3.0f) continue;	// 不在我这半场
 		if (fabsf(p.x) > 2.4f) continue;			// 偏得太远，跑过去也没用
 
-		// 打分：越接近胸口高度（1.0 米）越好；贴台面太低的球基本打不了，重罚
-		float score = fabsf(p.y - 1.00f) + 0.25f * (t - bounceT);
+		// 先看这个击球点 AI 能不能站过去：AI 要站在球后面约 0.32 米，
+		// 站进场地允许范围（AI_Z_MIN~AI_Z_MAX）以后，球还得在身前够得着。
+		// 以前只找「高度接近 1 米」的点，会选到球贴着网、AI 根本站不过去的位置，
+		// 结果高球弹起来后 AI 站着不动也不后退；现在站不到的候选直接跳过。
+		float rawStandZ = p.z - 0.32f;
+		float standZ = clampf(rawStandZ, AI_Z_MIN, AI_Z_MAX);
+		float gap = p.z - standZ;					// 球在 AI 身前多远（正 = 在前方）
+		if (gap < 0.10f || gap > 0.70f) continue;
+		float outZ = fabsf(rawStandZ - standZ);		// 站出边界的距离，越小越容易跑到
+
+		// 打分：越接近胸口高度（1.02 米）越好；太高（扣杀框也够不到）等它落下来；
+		// 贴台面太低重罚；给时间一点小惩罚，优先选早一点能打的点。
+		float score = fabsf(p.y - 1.02f) + 0.20f * (t - bounceT) + outZ * 2.2f;
+		if (p.y > 1.48f) score += (p.y - 1.48f) * 3.0f;
 		if (p.y < tableTop + 0.08f) score += 2.0f;
 		if (score < bestScore) {
 			bestScore = score;
 			best = p;
+			best.z = standZ;							// 直接存这个击球点对应的站位（球点 z - 0.32，夹在活动范围内）
 			found = true;
 		}
 	}
@@ -2016,9 +2056,9 @@ static void updateAI(float dt)
 	if (aiState.aiAimTimer <= 0.0f) {
 		glm::vec3 aim;
 		if (aiPlanAim(aim)) {
-			// 预判点 + 这一拍的固定误差（按难度），再夹到 AI 活动范围内
+			// 规划结果已经是 AI 的站位（含前后），再叠加这一拍按难度给的固定误差并夹回活动范围
 			float ax = aim.x + aiState.aiErrX;
-			float az = aim.z - 0.32f + aiState.aiErrZ;		// 站到球稍微靠后一点
+			float az = aim.z + aiState.aiErrZ;
 			aiState.aiAim = glm::vec3(clampf(ax, -X_LIMIT, X_LIMIT), 0.0f,
 									  clampf(az, AI_Z_MIN, AI_Z_MAX));
 			aiState.aiAimValid = true;
@@ -2043,7 +2083,7 @@ static void updateAI(float dt)
 		}
 
 		float stepX = sp * dt;
-		float stepZ = sp * 0.9f * dt;							// 前后略慢一点，看着像在倒小碎步
+		float stepZ = sp * dt;									// 前后和左右同速：高球要退得回去、短球要上得去
 		glm::vec3 np = aiState.pos;
 		np.x += clampf(tgt.x - np.x, -stepX, stepX);
 		np.z += clampf(tgt.z - np.z, -stepZ, stepZ);
@@ -2057,12 +2097,11 @@ static void updateAI(float dt)
 	// AI 每一拍都会判成低球去挑，看起来就是从头到尾只会放高球。
 	// 所以先用 predictBallPos 推出挥拍命中那一瞬间球的高度，再决定用哪种动作。
 	glm::vec3 contact = predictBallPos(SWING_TIME * SWING_IMPACT_T);
-	float cy = contact.y;
+	float cy = (ball.pos.y > contact.y) ? ball.pos.y : contact.y;	// 当前/击球点哪个更高按哪个选，别把高球漏成平打
 
 	int aiAction = 1;
-	if (cy >= 1.05f) {
-		// 球到击球点还够高：四成扣杀、六成平击，别让它从头到尾只会一种球
-		aiAction = (rand01() < 0.40f) ? 2 : 1;
+	if (cy >= 1.10f) {
+		aiAction = 2;									// 高球到扣杀高度：直接扣杀
 	}
 	else if (cy < TABLE_HEIGHT + 0.10f && ball.vel.y < 0.0f) {
 		aiAction = 0;									// 贴着台面还在往下掉 → 只能挑起来
@@ -2072,10 +2111,10 @@ static void updateAI(float dt)
 	}
 
 	// 够不着就按「进攻优先」换一种挥拍方式：扣杀 → 正常 → 高球
-	// （以前是 正常→高球→扣杀，结果球一高就退成挑球，越打越软）
+	// （每个档位都会换，避免高球来了还死认一种动作挥空；档位差异由速度/反应/范围/失误决定）
 	bool canNow = ballInReach(1, ball.pos, aiAction, aiReachGrow());
 	bool canSoon = ballInReach(1, contact, aiAction, aiReachGrow() * 0.85f);
-	if (aiIsMaster() && !canNow && !canSoon) {
+	if (!canNow && !canSoon) {
 		const int alt[3] = { 2, 1, 0 };
 		for (int i = 0; i < 3; i++) {
 			if (alt[i] == aiAction) continue;
@@ -2493,13 +2532,11 @@ void matchUpdate(float dt)
 	// ---- 4) 挥拍推进 + 到击球点触球 ----
 	// animateSwing 先摆关键帧，applyContactIK 再把拍面拉到球上（有接触点时才做）
 	if (playerState.swing > 0.0f) {
-		refreshAutoAction(0);
 		animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
 		applyContactIK(0, dt);
 		resolveHit(0);
 	}
 	if (aiState.swing > 0.0f) {
-		refreshAutoAction(1);
 		animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 		applyContactIK(1, dt);
 		resolveHit(1);
