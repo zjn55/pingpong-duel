@@ -1717,6 +1717,16 @@ int main(int argc, char** argv)
 
 		// ---- 联机：菜单里也要轮询（握手、收开局通知都靠它）----
 		netPoll(dt);
+		serverHostPump();				// 远程房主：进了等待页/球馆后也继续推进后台中继与隧道
+
+		// ---- 远程联机：两人到齐后直接进和局域网一样的球馆大厅（选球台、邀请开打）----
+		if (gameState == GS_MENU && menuPage == MP_SERVER && netReady() && netRoomMemberCount() >= 2) {
+			if (lanLobbyEnterRemote()) {
+				audioPlay("bounce", 0.5f);
+				std::cout << "[远程联机] 房间两人到齐，进入球馆大厅" << std::endl;
+			}
+		}
+
 		// ---- 联机大厅：收发广播、推进邀请/握手（不管在球馆还是练球都在跑）----
 		lanLobbyUpdate(dt);
 
@@ -1736,23 +1746,40 @@ int main(int argc, char** argv)
 		// ---- 联机里对方退出了：立刻收拾干净回主菜单，别让人对着一个不再更新的画面 ----
 		// （收到 BYE 才知道；等待重赛时对面直接关窗就是这条路径）
 		if (netTakePeerGone()) {
-			netShutdown();
-			serverHostShutdown();
-			if (lanLobbyActive()) {
-				// 联机大厅：对方离开对局 → 自己回联机大厅球馆继续等（大厅不掉线）
-				lanLobbyReturnToHall();
-				std::cout << "[联机大厅] 对方已离开对局，回到联机大厅" << std::endl;
-			}
-			else {
+			if (lanLobbyActive() && lanLobbyRemote()) {
+				// 远程大厅：TCP 房间已不可用（对方/主机断开）——收掉大厅与房间，回主菜单
+				lanLobbyLeave();
 				menuOpen();
 				menuShowNotice("m_rm_back", 4.5f);
-				std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
+				std::cout << "[远程联机] 对方已离开，回到主菜单" << std::endl;
 			}
+			else {
+				netShutdown();
+				serverHostShutdown();
+				if (lanLobbyActive()) {
+					// 局域网大厅：对方离开对局 → 自己回联机大厅球馆继续等（大厅不掉线）
+					lanLobbyReturnToHall();
+					std::cout << "[联机大厅] 对方已离开对局，回到联机大厅" << std::endl;
+				}
+				else {
+					menuOpen();
+					menuShowNotice("m_rm_back", 4.5f);
+					std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
+				}
+			}
+		}
+
+		// 远程大厅里连接断了（例如房主解散房间 / 中继断开）：别把人困在空球馆里
+		if (lanLobbyActive() && lanLobbyRemote() && netStatusCode() != 2) {
+			lanLobbyLeave();
+			menuOpen();
+			menuShowNotice("m_rm_back", 4.5f);
+			std::cout << "[远程联机] 房间连接已断开，回到主菜单" << std::endl;
 		}
 
 		// 自检：人数凑够之后自动开局（不用手动按 Enter）
 		// 只有房主该做这件事；--netneed N 可以把「凑够」的门槛提高到 3、4（测多人轮换）
-		if (netAutoBot && netReady() && !netInMatch() && netIsHost() && netRoomMemberCount() >= netAutoNeed) {
+		if (netAutoBot && netReady() && !netInMatch() && netIsHost() && netRoomMemberCount() >= netAutoNeed && !lanLobbyActive()) {
 			netRequestStart();
 		}
 
