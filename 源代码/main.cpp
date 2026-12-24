@@ -493,6 +493,49 @@ static void drawHallHud()
 			}
 		}
 
+		// 右上角：远程联机房主信息（地址 + 6 位房间号一直显示，方便随时发给朋友）
+		{
+			const char* rc = netRoomCode();
+			const char* pubAddr = serverHostAddr();
+			if (lanLobbyActive() && lanLobbyRemote() && netIsHost()
+				&& rc != NULL && rc[0] != '\0' && pubAddr != NULL && pubAddr[0] != '\0') {
+				float pw = 280.0f, ph = 80.0f;
+				float px = VW - pw - 16.0f, py = 18.0f;
+				hudSetAdditive(false);
+				hudDrawRect(px, py, pw, ph, 0.04f, 0.08f, 0.11f, 0.82f);
+				hudDrawRect(px, py, pw, 2.0f, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px, py + ph - 2.0f, pw, 2.0f, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px, py, 2.0f, ph, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px + pw - 2.0f, py, 2.0f, ph, 0.35f, 0.80f, 0.90f, 0.90f);
+
+				hudSetAdditive(true);
+				float lh = 15.0f;
+				drawHudImage("m_srv_code", px + 10.0f, py + 9.0f, lh);
+				float cw = hudWidth("m_srv_code", lh);
+				menuDrawGlyph(rc, px + 10.0f + cw + 8.0f, py + 5.0f, 24.0f, false);
+
+				hudSetAdditive(true);
+				float ah = 13.0f;
+				float labW = hudWidth("m_srv_addr", ah);
+				drawHudImage("m_srv_addr", px + 10.0f, py + 39.0f, ah);
+				float avail = pw - 20.0f - labW - 6.0f;
+				float addrH = ah;
+				float addrW = menuGlyphWidth(pubAddr, addrH);
+				if (addrW > avail && addrW > 1.0f) {
+					addrH *= avail / addrW;
+					addrW = menuGlyphWidth(pubAddr, addrH);
+				}
+				menuDrawGlyph(pubAddr, px + 10.0f + labW + 6.0f, py + 39.0f, addrH, true);
+
+				hudSetAdditive(true);
+				float tipH = 12.0f;
+				float tipW = hudWidth("m_lobby_remote_tip", tipH);
+				float tipAvail = pw - 20.0f;
+				if (tipW > tipAvail && tipW > 1.0f) tipH *= tipAvail / tipW;
+				drawHudImage("m_lobby_remote_tip", px + 10.0f, py + 60.0f, tipH);
+			}
+		}
+
 		// ---- 馆名下面一行：优先显示发给我的邀请 / 等待接受 / 其他邀请信号 / 正在对局 ----
 		uint32_t incFrom = 0;
 		int incTable = -1;
@@ -838,6 +881,7 @@ void printHelp()
 	std::cout << "【联机】    主菜单「联机对战」→ 先选「局域网联机」或「远程联机」" << std::endl;
 	std::cout << "            局域网：自动发现同网段队友，或填对方 IP 直连（UDP 45682）" << std::endl;
 	std::cout << "            远程：房主在游戏内点「创建房间」，自动后台启动中继 + cpolar 隧道并直接进球馆；" << std::endl;
+	std::cout << "            房主建房进入球馆后，球馆右上角常驻显示「联机地址 + 6 位房间号」，把这两项发给朋友即可；客机填地址 + 房间号进房即进球馆" << std::endl;
 	std::cout << "            客机填服务器地址 + 6 位房间号进房即进球馆，流程与局域网完全一致；最多 6 人，开局中也能加入" << std::endl;
 	std::cout << "            本机未安装 Python / cpolar 或未配置 cpolar authtoken 时，「创建房间」会禁用" << std::endl;
 	std::cout << "            对局中 Esc / Tab 回球馆（保留房间连接），可重新选台设模式；不再用 Enter 单边重赛" << std::endl;
