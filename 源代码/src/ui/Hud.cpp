@@ -10,6 +10,7 @@
 #include "../game/Match.h"
 #include "../game/Ball.h"
 #include "../net/NetGame.h"
+#include "../net/LanLobby.h"
 #include "TriMesh.h"
 #include "stb_image.h"
 #include <map>
@@ -1487,6 +1488,43 @@ void shotDraw3D()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// 联机对局右上角：网络质量（信号格 + 良好/一般/很差）—— 远程看中继 RTT，局域网看 UDP 探针
+// ---------------------------------------------------------------------------
+static void drawNetQuality(float hs)
+{
+	if (!netInMatch()) return;
+	int rtt = netRttMs();
+	int bars = 2;
+	float cr = 0.55f, cg = 0.75f, cb = 0.85f;
+	const char* qt = "m_net_checking";
+	if (rtt >= 0) {
+		if (rtt <= 60) { bars = 4; cr = 0.35f; cg = 0.95f; cb = 0.55f; qt = "m_sig_ok"; }
+		else if (rtt <= 150) { bars = 3; cr = 1.0f; cg = 0.82f; cb = 0.30f; qt = "m_sig_mid"; }
+		else { bars = 1; cr = 1.0f; cg = 0.35f; cb = 0.30f; qt = "m_sig_bad"; }
+	}
+	float h = 17.0f * hs;
+	float lw = hudWidth("m_net_label", h);
+	float qw = hudWidth(qt, h);
+	float barW = 5.0f * hs, barGap = 2.0f * hs;
+	float barsW = barW * 4.0f + barGap * 3.0f;
+	float total = lw + 8.0f * hs + barsW + 8.0f * hs + qw;
+	float x = (float)WIDTH - 20.0f * hs - total;
+	float y = 20.0f * hs;
+
+	hudSetAdditive(true);
+	drawHudImage("m_net_label", x, y, h);
+	float bx = x + lw + 8.0f * hs;
+	for (int i = 0; i < 4; i++) {
+		float bh = (6.0f + 3.0f * i) * hs;
+		float by = y + h - bh - 2.0f * hs;
+		// 未点亮的格子用很暗的底色，点亮的用状态色
+		if (i < bars) hudDrawRect(bx + i * (barW + barGap), by, barW, bh, cr, cg, cb, 1.0f);
+		else hudDrawRect(bx + i * (barW + barGap), by, barW, bh, 0.22f, 0.26f, 0.30f, 0.75f);
+	}
+	drawHudImageColored(qt, bx + barsW + 8.0f * hs, y, h, cr, cg, cb);
+}
+
 void drawHud()
 {
 	if (gameState == GS_MENU || gameState == GS_HALL) {
@@ -1544,6 +1582,9 @@ void drawHud()
 		// 右上角：相持回合数（≥5 才出来，≥10 冒火）
 		drawRallyBadge(WIDTH * 0.88f, HEIGHT * 0.185f);
 
+		// 联机对局：最右上角显示网络好坏（信号格 + 良好 / 一般 / 很差）
+		drawNetQuality(hs);
+
 		// 中间：谁得分 + 回合倒计时
 		// 本局刚打完时优先显示「本局结束」+ 大比分，盖住「你得分」，否则两条会叠在一起
 		if (match.roundEnded && !match.over && match.pointPause > 0.0f) {
@@ -1598,8 +1639,9 @@ void drawHud()
 			drawHudTextSolid(myR > opR ? "winYou" : "winAI", cx, HEIGHT * 0.30f + 34.0f * hs,
 				68.0f * hs, 1.0f, 0.96f, 0.72f);
 			drawRoundPair(cx, HEIGHT * 0.30f + 84.0f * hs, 54.0f * hs);	// 最终大比分
-			// 联机时 Enter 不是「自己开一局」，而是「提议再来一局，等对面同意」，文案要分开
-			drawHudCenter(netInMatch() ? "m_rm_enter" : "idle", cx,
+			// 联机球馆模式：回球馆重新选台设模式，不走旧版「Enter 提议再来一局」
+			drawHudCenter((netInMatch() && lanLobbyActive()) ? "m_lobby_over_back"
+				: (netInMatch() ? "m_rm_enter" : "idle"), cx,
 				HEIGHT * 0.30f + 152.0f * hs, 32.0f * hs);
 		}
 

@@ -74,6 +74,47 @@ New-UiText "把地址和房间号发给朋友 · 最多 4 人" "m_lobby_tip.png"
 New-UiText "观战中 · 拖动鼠标环绕球场" "m_lobby_watch_tip.png" 20
 New-UiText "两人先打 · 输的下场排队 · 房主退出即解散" "m_lobby_rule.png" 18
 
-# 远程联机改成 1v1 球馆大厅流程：等待页提示两人到齐后自动进馆
-New-UiText "两人到齐后自动进入球馆 · 选球台邀请开打" "m_srv_hall_auto.png" 20
-New-UiText "把地址和房间号发给朋友 · 1v1 对战" "m_lobby_remote_tip.png" 18
+# 远程联机改成球馆大厅流程：建房/进房即进馆，在球台处设置模式与赛制
+New-UiText "建房或加入后直接进入球馆 · 在球台处选择模式与赛制" "m_srv_hall_auto.png" 20
+New-UiText "把地址和房间号发给朋友 · 最多 6 人" "m_lobby_remote_tip.png" 18
+New-UiText "进入球馆后在球台处选择模式与赛制" "m_net_hall_tip.png" 22
+
+# 统一联机大厅（最多 6 人）按钮与提示
+New-UiText "和 AI 对练" "m_hall_ai_play.png" 32
+New-UiText "邀请对方在这张球台对战" "m_hall_invite_btn.png" 26
+New-UiText "等待其他玩家加入房间" "m_hall_invite_wait.png" 23
+New-UiText "接受邀请" "m_hall_accept.png" 30
+New-UiText "已邀请 · 点击取消邀请" "m_hall_cancel_inv.png" 24
+New-UiText "邀请对象" "m_target_label.png" 24
+New-UiText "暂无其他可邀请玩家" "m_target_none.png" 21
+New-UiText "玩家 1" "m_pnum1.png" 20
+New-UiText "玩家 2" "m_pnum2.png" 20
+New-UiText "玩家 3" "m_pnum3.png" 20
+New-UiText "玩家 4" "m_pnum4.png" 20
+New-UiText "玩家 5" "m_pnum5.png" 20
+New-UiText "玩家 6" "m_pnum6.png" 20
+
+# 大厅 HUD 拼句
+New-UiText "房间人数" "m_room_pre.png" 20
+New-UiText "/ 6" "m_room_suf.png" 17
+New-UiText "玩家" "m_sig_who.png" 24
+New-UiText "在" "m_sig_at.png" 24
+New-UiText "号球台邀请" "m_sig_inv_mid.png" 24
+New-UiText "对战" "m_sig_inv_end.png" 24
+New-UiText "邀请你到" "m_sig_me_mid.png" 25
+New-UiText "号球台 · 按空格或打开球台面板点「接受邀请」" "m_sig_me_end.png" 25
+New-UiText "等待" "m_myinv_pre.png" 24
+New-UiText "接受邀请 · 邀请在" "m_myinv_mid.png" 24
+New-UiText "号球台" "m_myinv_end.png" 24
+New-UiText "号球台对战" "m_match_sig_end.png" 24
+New-UiText "与" "m_match_and.png" 24
+
+# 对局右上角网络质量
+New-UiText "网络" "m_net_label.png" 20
+New-UiText "检测中" "m_net_checking.png" 18
+New-UiText "按 Esc 或 Tab 回到球馆 · 重新选台再来" "m_lobby_over_back.png" 32
+
+# 大厅等待 / 操作提示（最多 6 人版本）
+New-UiText "联机大厅 · 等待其他玩家加入：同网段自动发现，跨网段填对方 IP 直连" "m_lan_wait_peer.png" 22
+New-UiText "已有其他玩家进入球馆：走到球台按空格，可邀请对战或和 AI 对练" "m_lan_peer_ok.png" 24
+New-UiText "WASD 走动 · 拖动转视角 · 走近球台按空格（邀请 / 接受 / 和 AI 练球）· Esc 离开房间" "m_lan_hint.png" 20

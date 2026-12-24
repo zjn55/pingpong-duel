@@ -45,13 +45,14 @@ NetTcp::NetTcp()
 	: sock(INVALID_SOCKET), stage(ST_IDLE), status(0), mySlot(-1), boSet(2), isHost(false),
 	  errKind(0), beginFlag(false), beginSent(false), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
 	  lastRecvMs(0), rtt(-1), trouble(false), pingStamp(0), hashTick(0), hashValue(0),
-	  snapNew(false), roomNew(false), hallNew(false), hallFrom(-1), hallBackFlag(false),
+	  snapNew(false), roomNew(false), matchAuthoritySlot(0), matchOpponentSlot(-1), matchId(0), hallBackFlag(false),
 	  rematchCount(0)
 {
 	code[0] = '\0';
 	errText[0] = '\0';
 	memset(&srvAddr, 0, sizeof(srvAddr));
-	memset(&hallBuf, 0, sizeof(hallBuf));
+	memset(hallBuf, 0, sizeof(hallBuf));
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	memset(rematchRx, 0, sizeof(rematchRx));
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) present[i] = false;
 }
@@ -405,7 +406,7 @@ void NetTcp::recvAll()
 			break;
 		case S_FULL:
 			errKind = 1;               // 房间类问题：菜单显示「房间号不存在或已满」，别让用户去查隧道
-			fail("这个房间已经坐满了（最多 2 人）");
+			fail("这个房间已经坐满了（最多 6 人）");
 			return;
 		case S_NOROOM:
 			errKind = 1;
@@ -462,23 +463,29 @@ void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 
 	switch (h->type) {
 	case NETPKT_INPUTS:
+		if (matchAuthoritySlot < 0) break;				// 不在对局：别人的对局按键直接丢
+		if (matchOpponentSlot >= 0 && fromSlot != matchOpponentSlot) break;
 		if (n < (int)sizeof(NetInputPkt)) break;
 		{
 			NetInputPkt* p = (NetInputPkt*)buf;
+			if (matchId != 0 && p->matchId != matchId) break;	// 上一场残留按键
 			int cnt = p->count;
 			if (cnt > NET_MAX_ENTRIES) cnt = NET_MAX_ENTRIES;
 			for (int i = 0; i < cnt; i++) {
 				if (fromSlot == mySlot) continue;			// 自己发的绕回来，不要
 				inBuf[fromSlot][p->e[i].tick] = p->e[i];
 			}
+			// 防止长时间不在对局时缓冲越攒越多（只留最近 256 个 tick）
+			if (inBuf[fromSlot].size() > 256) inBuf[fromSlot].erase(inBuf[fromSlot].begin());
 		}
 		break;
 	case NETPKT_BEGIN:
-		if (fromSlot == 0) beginFlag = true;				// 只有主机能喊开局
+		if (fromSlot == 0) beginFlag = true;				// 只有房主能喊开局
 		break;
 	case NETPKT_SNAP:
-		if (fromSlot != 0) break;							// 快照只认主机
+		if (matchAuthoritySlot < 0 || fromSlot != matchAuthoritySlot) break;
 		if (n < (int)sizeof(NetSnapshotPkt)) break;
+		if (matchId != 0 && ((NetSnapshotPkt*)buf)->matchId != matchId) break;	// 上一场残留快照
 		snapBuf = *(NetSnapshotPkt*)buf;
 		snapNew = true;
 		break;
@@ -490,10 +497,10 @@ void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 		break;
 	case NETPKT_HALL:
 		if (fromSlot == mySlot) break;						// 自己发的不要
+		if (fromSlot < 0 || fromSlot >= NET_MAX_MEMBERS) break;
 		if (n < (int)sizeof(NetHallPkt)) break;
-		hallBuf = *(NetHallPkt*)buf;
-		hallNew = true;
-		hallFrom = fromSlot;
+		hallBuf[fromSlot] = *(NetHallPkt*)buf;
+		hallHas[fromSlot] = true;
 		break;
 	case NETPKT_HALL_BACK:
 		if (fromSlot == mySlot) break;
@@ -527,6 +534,7 @@ void NetTcp::sendInputs()
 	p.h.magic = NET_MAGIC;
 	p.h.type = NETPKT_INPUTS;
 	p.h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
+	p.matchId = matchId;
 	p.hashTick = hashTick;
 	p.hashValue = hashValue;
 
@@ -608,7 +616,7 @@ void NetTcp::submitSnapshot(const NetSnapshotPkt& s)
 	NetSnapshotPkt p = s;
 	p.h.magic = NET_MAGIC;
 	p.h.type = NETPKT_SNAP;
-	p.h.side = 0;
+	p.h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
 	sendPacket(&p, (int)sizeof(p));
 }
 
@@ -654,11 +662,22 @@ void NetTcp::sendHall(const NetHallPkt& p)
 
 bool NetTcp::pollHall(NetHallPkt& out, int& fromSlot)
 {
-	if (!hallNew) return false;
-	out = hallBuf;
-	fromSlot = hallFrom;
-	hallNew = false;
-	return true;
+	for (int s = 0; s < NET_MAX_MEMBERS; s++) {
+		if (!hallHas[s]) continue;
+		out = hallBuf[s];
+		fromSlot = s;
+		hallHas[s] = false;
+		return true;
+	}
+	return false;
+}
+
+void NetTcp::setMatchPair(int authoritySlot, int opponentSlot)
+{
+	matchAuthoritySlot = authoritySlot;
+	matchOpponentSlot = opponentSlot;
+	if (matchAuthoritySlot < 0 || matchAuthoritySlot >= NET_MAX_MEMBERS) matchAuthoritySlot = -1;
+	if (matchOpponentSlot < 0 || matchOpponentSlot >= NET_MAX_MEMBERS) matchOpponentSlot = -1;
 }
 
 void NetTcp::sendHallBack()
@@ -754,9 +773,8 @@ void NetTcp::close()
 	rematchCount = 0;
 	beginFlag = false;
 	roomNew = false;
-	hallNew = false;
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
-	hallFrom = -1;
 	if (stage != ST_ERROR) {
 		stage = ST_IDLE;
 		status = 0;
@@ -779,9 +797,8 @@ void NetTcp::resetStream()
 	snapNew = false;	// 上一局最后一张快照，别让新一局第一帧先跳一下
 	memset(&snapBuf, 0, sizeof(snapBuf));
 	roomNew = false;	// 上一局的旧成员表也别留在新一局里用
-	hallNew = false;
+	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
-	hallFrom = -1;
 	beginFlag = false;
 	rematchCount = 0;
 	memset(rematchRx, 0, sizeof(rematchRx));

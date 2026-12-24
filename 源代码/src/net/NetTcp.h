@@ -76,9 +76,14 @@ public:
 	bool pollRoom(NetRoomPkt& out);
 	// 远程联机球馆大厅：双向发送/轮询大厅状态包（中继原样转发，不需要改协议）
 	void sendHall(const NetHallPkt& p);
-	// 参数：out —— NetHallPkt&，收到的最新大厅包；fromSlot —— int&，发送者座位号
-	// 返回：bool，true = 有新包（只保留最新一条，大厅状态每 60ms 覆盖一次）
+	// 参数：out —— NetHallPkt&，收到的某个座位最新大厅包；fromSlot —— int&，发送者座位号
+	// 返回：bool，true = 有新包（每个座位各保留最新一条，轮流返回）
 	bool pollHall(NetHallPkt& out, int& fromSlot);
+	// 球馆 1v1 对局：指定这一场谁算物理、对手坐几号位；-1 = 当前不在对局，丢弃对局报文
+	void setMatchPair(int authoritySlot, int opponentSlot);
+	void setMatchId(uint32_t id) { matchId = id; }	// 过滤上一场残留在 TCP 流里的按键/快照
+	// 某个座位是不是还在房间里（大厅人数与掉线清理用）
+	bool slotPresent(int slot) const { return memberPresent(slot); }
 	// 通知对面：我从对局回到球馆大厅了
 	void sendHallBack();
 	bool polledHallBack();
@@ -175,9 +180,11 @@ private:
 	NetRoomPkt roomBuf;
 	bool roomNew;
 
-	NetHallPkt hallBuf;
-	bool hallNew;
-	int  hallFrom;
+	NetHallPkt hallBuf[NET_MAX_MEMBERS];
+	bool hallHas[NET_MAX_MEMBERS];
+	int  matchAuthoritySlot;			// 这一场谁发快照（-1 = 不在对局）
+	int  matchOpponentSlot;				// 这一场对手坐几号位（-1 = 都收）
+	uint32_t matchId;					// 本场对局编号（0 = 不校验）
 	bool hallBackFlag;
 
 	uint8_t rematchRx[8];

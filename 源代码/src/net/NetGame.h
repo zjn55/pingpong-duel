@@ -65,6 +65,21 @@ void netSendHallBack();					// 通知对面：我回球馆大厅了
 bool netTakeHallBack();					// 取一次「对面回大厅了」的通知并清掉
 // 联机对局结束/中途回球馆：只收掉比赛状态，不关 TCP 房间连接（远程大厅继续用）
 void netEndMatchKeepSession();
+// 远程房间是否已经可以进馆（房主房间码已拿到 / 客机已进房）
+bool netRelayRoomOpen();
+// 切到「球馆大厅」模式：停用旧的 4 人排座轮换，房间人数与座位直接看连接层
+void netSetLobbyMode(bool on);
+bool netLobbyMode();
+// 远程球馆：任意两人在球台开打，authoritySlot 物理主机 / opponentSlot 对手，matchId 本场编号
+void netBeginLobbyMatch(int item, int bo, int authoritySlot, int opponentSlot, uint32_t matchId);
+// 局域网球台：把球台上选的模式/赛制/编号带进本场开局
+void netSetLanMatchConfig(bool item, int bo, uint32_t matchId);
+// 这一场的物理主机是不是本机（远程大厅可能不是 0 号房主算）
+bool netIsMatchHost();
+// 远程房间某个座位现在有没有人（大厅即时清理掉线）
+bool netSlotPresent(int slot);
+// 当前对局编号
+uint32_t netMatchId();
 
 // ---- 状态（菜单用）----
 int  netStatusCode();					// 0 未连接 / 1 连接中 / 2 已连接 / 3 出错
@@ -123,7 +138,7 @@ void netBeginMatchNow();				// 内部：真正 matchStart + 打开联机模式
 void netPoll(float dt);					// 每帧都调（菜单里也要，握手要靠它）
 bool netInMatch();						// 是否正在打联机比赛
 void netStep(float dt);					// 联机比赛时每帧调（主机推进物理并发快照，客机发按键收快照）
-bool netIsHost();						// 本机是不是主机（跑物理的那一方）
+bool netIsHost();						// 本机是不是房间房主（0 号位；菜单解散房间用）
 
 // ---- 赛末「再来一局」：必须两边都点头 ----
 // 状态：0 没在商量 / 1 我发了请求等对方 / 2 对方在问我 / 3 对方拒绝了 / 4 对方离开了

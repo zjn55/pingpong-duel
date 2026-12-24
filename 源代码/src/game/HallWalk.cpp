@@ -23,12 +23,23 @@ static glm::vec3 lastPos(0.0f);				// 上一帧位置（算步态用）
 static PersonRig avatar;
 static bool avatarBuilt = false;
 
-// 联机大厅里的队友角色（懒创建；只有联机大厅有人时才建）
-static PersonRig peerRig;
-static bool peerBuilt = false;
-static bool peerVisible = false;
-static glm::vec3 peerLastPos(0.0f);			// 上一帧位置（算队友的步态）
-static glm::vec3 peerBodyShown(0.0f);		// 上次给队友刷的身体颜色（变了才重刷）
+// 联机大厅里的其他玩家角色（最多 5 个，懒创建；只有联机大厅有人时才建）
+static const int HALL_PEER_MAX = 5;
+struct HallPeerRig {
+	PersonRig rig;
+	bool built;
+	bool visible;
+	glm::vec3 lastPos;
+	glm::vec3 bodyShown;
+};
+static HallPeerRig peerRigs[HALL_PEER_MAX] = {};
+static void hideAllPeerRigs()
+{
+	for (int i = 0; i < HALL_PEER_MAX; i++) {
+		if (peerRigs[i].built) peerRigs[i].rig.root->visible = 0;
+		peerRigs[i].visible = false;
+	}
+}
 
 static double mouseX = 0.0, mouseY = 0.0;	// 鼠标（帧缓冲坐标）
 static bool mouseValid = false;
@@ -271,9 +282,8 @@ void hallWalkEnter()
 	avatar.root->position = hallWalkPos;
 	avatar.root->rotation.y = camYaw;	// 角色背对相机、面朝镜头前方（0 = 看向 -Z 馆内）
 
-	// 队友角色先藏起来，等 lanLobbyUpdate 每帧按在线状态再摆出来
-	if (peerBuilt) peerRig.root->visible = 0;
-	peerVisible = false;
+	// 其他玩家角色先藏起来，等大厅每帧按在线状态再摆出来
+	hideAllPeerRigs();
 
 	// 切到馆内走动状态（菜单收起）
 	gameState = GS_HALL;
@@ -287,8 +297,7 @@ void hallWalkEnter()
 void hallWalkLeave()
 {
 	if (avatarBuilt) avatar.root->visible = 0;
-	if (peerBuilt) peerRig.root->visible = 0;
-	peerVisible = false;
+	hideAllPeerRigs();
 	hoverNow = -1;
 	forceHover = -1;
 	debugCamLocked = false;
@@ -300,8 +309,7 @@ void hallWalkLeave()
 void hallWalkBeginMatch(int table)
 {
 	if (avatarBuilt) avatar.root->visible = 0;
-	if (peerBuilt) peerRig.root->visible = 0;
-	peerVisible = false;
+	hideAllPeerRigs();
 	hoverNow = -1;
 	forceHover = -1;
 	hallSetHover(-1);
@@ -420,52 +428,73 @@ void hallWalkApplyLook()
 //   bodyColor —— const glm::vec3&，队友的身体颜色（大厅广播里带过来的）
 //   dt        —— float，本帧时间（秒），用来推进走路摆臂
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 联机大厅：同步最多 5 个其他玩家的角色
+//   count —— int，在线人数（0 ~ 5）
+//   pos/yaw/body —— 每个玩家的脚底位置 / 朝向 / 身体颜色（和网络层 peer 列表一一对应）
+// ---------------------------------------------------------------------------
+void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, const glm::vec3* bodyColor, float dt)
+{
+	if (count < 0) count = 0;
+	if (count > HALL_PEER_MAX) count = HALL_PEER_MAX;
+	for (int i = 0; i < HALL_PEER_MAX; i++) {
+		HallPeerRig& pr = peerRigs[i];
+		if (i >= count) {
+			if (pr.built && pr.visible) {
+				pr.rig.root->visible = 0;
+				pr.visible = false;
+			}
+			continue;
+		}
+		const glm::vec3& p = pos[i];
+		const glm::vec3& bc = bodyColor[i];
+		if (!pr.built) {
+			char name[32];
+			snprintf(name, sizeof(name), "联机玩家%d", i + 1);
+			pr.rig = buildPerson(name, rootNode, p, glm::vec3(0.80f, 0.28f, 0.24f), yawDeg[i]);
+			setBodyColor(pr.rig, bc);
+			pr.bodyShown = bc;
+			pr.built = true;
+			pr.visible = true;
+			pr.lastPos = p;
+		}
+		if (pr.bodyShown.r != bc.r || pr.bodyShown.g != bc.g || pr.bodyShown.b != bc.b) {
+			setBodyColor(pr.rig, bc);
+			pr.bodyShown = bc;
+		}
+		if (!pr.visible) {
+			pr.visible = true;
+			pr.lastPos = p;
+			pr.rig.root->visible = 1;
+		}
+		float dxw = p.x - pr.lastPos.x;
+		float dzw = p.z - pr.lastPos.z;
+		float step2 = dxw * dxw + dzw * dzw;
+		float dxLocal = 0.0f, dzLocal = 0.0f;
+		if (step2 < 9.0f) {
+			float cy = glm::radians(yawDeg[i]);
+			float fwdX = -sinf(cy), fwdZ = -cosf(cy);
+			float rgtX = cosf(cy), rgtZ = -sinf(cy);
+			dxLocal = dxw * rgtX + dzw * rgtZ;
+			dzLocal = dxw * fwdX + dzw * fwdZ;
+		}
+		pr.rig.root->position = p;
+		pr.rig.root->rotation.y = yawDeg[i];
+		updateWalk(pr.rig, dxLocal, dzLocal, 0.09f, dt);
+		float bodyY = poseBody(pr.rig, -1, 0.0f, dt, false);
+		pr.rig.root->position.y = p.y + bodyY;
+		pr.lastPos = p;
+	}
+}
+
+// 兼容旧接口：只同步第一个队友
 void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt)
 {
 	if (!on) {
-		if (peerBuilt && peerVisible) {
-			peerRig.root->visible = 0;
-			peerVisible = false;
-		}
+		hallWalkPeersSync(0, NULL, NULL, NULL, dt);
 		return;
 	}
-	if (!peerBuilt) {
-		peerRig = buildPerson("联机队友", rootNode, pos, glm::vec3(0.80f, 0.28f, 0.24f), yawDeg);
-		setBodyColor(peerRig, bodyColor);
-		peerBodyShown = bodyColor;
-		peerBuilt = true;
-		peerVisible = true;
-		peerLastPos = pos;
-	}
-	if (peerBodyShown.r != bodyColor.r || peerBodyShown.g != bodyColor.g || peerBodyShown.b != bodyColor.b) {
-		setBodyColor(peerRig, bodyColor);		// 对方在对面改了颜色，这边跟着变
-		peerBodyShown = bodyColor;
-	}
-	if (!peerVisible) {
-		// 刚出现 / 重新出现：直接摆到当前位置，别从旧位置滑过来
-		peerVisible = true;
-		peerLastPos = pos;
-		peerRig.root->visible = 1;
-	}
-
-	// 位移换算成队友自己局部坐标（前 / 右），和本机一样喂给 updateWalk
-	float dxw = pos.x - peerLastPos.x;
-	float dzw = pos.z - peerLastPos.z;
-	float step2 = dxw * dxw + dzw * dzw;
-	float dxLocal = 0.0f, dzLocal = 0.0f;
-	if (step2 < 9.0f) {					// 单帧跳超过 3 米当作瞬移，不播大步态
-		float cy = glm::radians(yawDeg);
-		float fwdX = -sinf(cy), fwdZ = -cosf(cy);
-		float rgtX = cosf(cy), rgtZ = -sinf(cy);
-		dxLocal = dxw * rgtX + dzw * rgtZ;
-		dzLocal = dxw * fwdX + dzw * fwdZ;
-	}
-	peerRig.root->position = pos;
-	peerRig.root->rotation.y = yawDeg;
-	updateWalk(peerRig, dxLocal, dzLocal, 0.09f, dt);
-	float bodyY = poseBody(peerRig, -1, 0.0f, dt, false);	// 球馆里都是日常走路姿态
-	peerRig.root->position.y = pos.y + bodyY;
-	peerLastPos = pos;
+	hallWalkPeersSync(1, &pos, &yawDeg, &bodyColor, dt);
 }
 
 // ---------------------------------------------------------------------------

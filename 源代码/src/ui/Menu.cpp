@@ -79,8 +79,10 @@ static Rect mainBtn[5];			// 进入球馆 / 联机对战 / 服务器联机 / 设
 static Rect modeBtn[2];			// 对战设置页：经典模式 / 道具模式
 static Rect boBtn[4];			// 对战设置页：单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜
 static Rect diffBtn[6];			// 入门 / 简单 / 普通 / 困难 / 大师 / 返回
-static Rect startBtn;			// 对战设置页：「开始比赛」独立按钮（选项选好再点它才开局）
-static Rect lanVsBtn;			// 联机大厅里从球馆弹出来的对战设置页：面板下方「邀请对方 / 接受邀请」（绿按钮）
+static Rect targetBtn[5];		// 联机大厅：邀请对象（最多 5 个其他玩家）
+static uint32_t inviteTargetId = 0;	// 当前选中的邀请对象 playerId
+static Rect startBtn;			// 对战设置页：「开始比赛 / 和 AI 对练」独立按钮
+static Rect lanVsBtn;			// 面板下方「邀请对方 / 接受邀请」按钮
 static Rect setBtn[12];			// 音量- 音量+ 灵敏度- 灵敏度+ 显示 分辨率 帧率- 帧率+ 返回 帧率数值 赛制 新手教程
 static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
@@ -456,6 +458,7 @@ static void layout()
 		diffBtn[i].y = panelRect.y + 188.0f;
 		diffBtn[i].w = dw;
 		diffBtn[i].h = dh;
+		targetBtn[i] = diffBtn[i];
 	}
 
 	float bw4 = 96.0f, bh4 = 44.0f, bgap4 = 10.0f;
@@ -1236,8 +1239,11 @@ int menuPendingTable()
 // ---------------------------------------------------------------------------
 void menuStartMatch()
 {
-	if (netStatusCode() != 0) netShutdown();	// 之前挂着的联机会话先断掉，免得两套逻辑打架
-	if (lanLobbyActive()) lanLobbyCancelInvite();	// 去和 AI 练球就不挂着对战邀请了（大厅广播照常）
+	if (!lanLobbyActive() && netStatusCode() != 0) netShutdown();	// 旧联机会话先断掉；联机大厅里要保留房间连接
+	if (lanLobbyActive()) {
+		lanLobbyCancelInvite();		// 去和 AI 练球就不挂着对战邀请了（大厅广播照常）
+		lanLobbyOnAiPracticeStarted();
+	}
 	if (fromHall && pendingTable >= 0) {
 		hallWalkBeginMatch(pendingTable);		// 藏馆内角色、显示比赛场地、球馆平移到所选球台
 	}
@@ -1661,6 +1667,35 @@ static void drawPlayerBadge()
 	paint(false);
 }
 
+// 联机大厅球台面板：可以邀请的玩家（没在打球 / 没在 AI 对练）
+static int inviteCandidates(uint32_t out[5])
+{
+	int n = 0;
+	for (int i = 0; i < 5 && n < 5; i++) {
+		uint32_t id = 0;
+		glm::vec3 pos(0.0f), body(0.0f);
+		float yaw = 0.0f;
+		bool busy = false, ai = false;
+		int bt = -1;
+		if (!lanLobbyPeerAt(i, id, pos, yaw, body, busy, bt, ai)) break;
+		if (busy) continue;
+		out[n++] = id;
+	}
+	return n;
+}
+
+static uint32_t selectedInviteTarget()
+{
+	uint32_t cands[5];
+	int n = inviteCandidates(cands);
+	if (n <= 0) return 0;
+	for (int i = 0; i < n; i++) {
+		if (cands[i] == inviteTargetId) return inviteTargetId;
+	}
+	inviteTargetId = cands[0];
+	return inviteTargetId;
+}
+
 // ---------------------------------------------------------------------------
 // 画整套菜单
 // ---------------------------------------------------------------------------
@@ -1726,15 +1761,38 @@ void menuDraw()
 		drawButton(modeBtn[0], "m_mode_classic", 24.0f, !itemMode);
 		drawButton(modeBtn[1], "m_mode_item", 24.0f, itemMode);
 
-		// 第二行小标题：AI 强度
-		hudSetAdditive(true);
+		// 第二行：联机大厅里是「邀请对象」，单机 / AI 练球时是「AI 强度」
+		bool lobbyPanel = (lanLobbyAvailable() && lanLobbyActive() && fromHall);
 		float lh = 24.0f;
-		float lw = hudWidth("m_lv_label", lh);
-		drawHudImage("m_lv_label", (W - lw) * 0.5f, panelRect.y + 158.0f, lh);
-
-		const char* names[5] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3", "m_lv4" };
-		for (int i = 0; i < 5; i++) {
-			drawButton(diffBtn[i], names[i], 22.0f, aiLevel == i);
+		hudSetAdditive(true);
+		if (lobbyPanel) {
+			float lw = hudWidth("m_target_label", lh);
+			drawHudImage("m_target_label", (W - lw) * 0.5f, panelRect.y + 158.0f, lh);
+			uint32_t cands[5];
+			int cn = inviteCandidates(cands);
+			uint32_t sel = selectedInviteTarget();
+			if (cn <= 0) {
+				float eh = 21.0f;
+				float ew = hudWidth("m_target_none", eh);
+				drawHudImage("m_target_none", (W - ew) * 0.5f, panelRect.y + 200.0f, eh);
+			}
+			else {
+				static const char* pnumTex[7] = { "m_pnum1", "m_pnum2", "m_pnum3", "m_pnum4", "m_pnum5", "m_pnum6", "m_pnum6" };
+				for (int i = 0; i < cn; i++) {
+					int no = lanLobbyPlayerNo(cands[i]);
+					if (no < 1) no = 1;
+					if (no > 6) no = 6;
+					drawButton(targetBtn[i], pnumTex[no - 1], 20.0f, cands[i] == sel);
+				}
+			}
+		}
+		else {
+			float lw = hudWidth("m_lv_label", lh);
+			drawHudImage("m_lv_label", (W - lw) * 0.5f, panelRect.y + 158.0f, lh);
+			const char* names[5] = { "m_lv0", "m_lv1", "m_lv2", "m_lv3", "m_lv4" };
+			for (int i = 0; i < 5; i++) {
+				drawButton(diffBtn[i], names[i], 22.0f, aiLevel == i);
+			}
 		}
 
 		// 第三行：赛制（单局 / 3 局 2 胜 / 5 局 3 胜 / 7 局 4 胜）
@@ -1747,15 +1805,29 @@ void menuDraw()
 		for (int i = 0; i < 4; i++) {
 			drawButton(boBtn[i], boNames[i], 19.0f, matchBestOf == boVals[i]);
 		}
-		// 选项都选完之后，必须专门点这个「开始比赛」才开局（点 AI 强度只是选强度）
-		drawButton(startBtn, "m_start_game", 34.0f, true);
+		// 选项都选完之后，必须专门点这个主按钮才开局（单机 = 开始比赛；球馆联机 = 和 AI 对练）
+		drawButton(startBtn, lobbyPanel ? "m_hall_ai_play" : "m_start_game", lobbyPanel ? 32.0f : 34.0f, true);
 		drawButton(diffBtn[5], "m_back", 20.0f, false);
 
-		// 联机大厅里从球馆选台弹出来的：面板正下方多一个「邀请对方在这张台对战 / 接受对方对战邀请」按钮
-		// （只有队友在线时才画；没队友时这里就和单机一样，只和 AI 练球）
-		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline()) {
-			bool accept = (lanLobbyPeerInviteTable() == pendingTable);
-			drawButton(lanVsBtn, accept ? "m_lan_acc" : "m_lan_btn", 30.0f, true);
+		// 球馆联机面板下方：一个按钮说清楚是邀请对方 / 接受邀请 / 取消邀请
+		if (lobbyPanel) {
+			uint32_t incFrom = 0;
+			int incTable = -1;
+			bool incItem = false;
+			int incBo = 3;
+			bool incoming = lanLobbyIncomingInvite(&incFrom, &incTable, &incItem, &incBo);
+			if (incoming) {
+				drawButton(lanVsBtn, "m_hall_accept", 30.0f, true);
+			}
+			else if (lanLobbyMyInviteTable() >= 0) {
+				drawButton(lanVsBtn, "m_hall_cancel_inv", 24.0f, false);
+			}
+			else if (selectedInviteTarget() != 0) {
+				drawButton(lanVsBtn, "m_hall_invite_btn", 26.0f, true);
+			}
+			else {
+				drawButtonDim(lanVsBtn, "m_hall_invite_wait", 23.0f);
+			}
 		}
 	}
 	else if (menuPage == MP_SETTINGS) {
@@ -1907,45 +1979,14 @@ void menuDraw()
 		float px = panelRect.x, py = panelRect.y;
 		float pwd = panelRect.w;
 
-		// ---- 模式：一整块，左右各占一半（左边经典、右边道具）----
+		// 这里不再预先选模式 / 赛制：进房间后直接进入球馆，在球台面板里设置
 		{
-			Rect& r = netModeBtn;
-			float half = (r.w - 4.0f) * 0.5f;
-			hudSetAdditive(false);
-			hudDrawRect(r.x, r.y, r.w, r.h, 0.09f, 0.11f, 0.15f, 0.85f);
-			float sx = itemMode ? (r.x + half + 4.0f) : (r.x + 2.0f);
-			hudDrawRect(sx, r.y + 2.0f, half, r.h - 4.0f, 0.16f, 0.46f, 0.30f, 0.92f);
-			float b = 2.0f, br = 0.34f, bg = 0.62f, bb = 0.78f;
-			hudDrawRect(r.x, r.y, r.w, b, br, bg, bb, 0.9f);
-			hudDrawRect(r.x, r.y + r.h - b, r.w, b, br, bg, bb, 0.9f);
-			hudDrawRect(r.x, r.y, b, r.h, br, bg, bb, 0.9f);
-			hudDrawRect(r.x + r.w - b, r.y, b, r.h, br, bg, bb, 0.9f);
-
+			float th = 19.0f;
+			float tw = hudWidth("m_net_hall_tip", th);
+			float maxW = pwd - 60.0f;
+			if (tw > maxW && tw > 0.0f) { th *= maxW / tw; tw = maxW; }
 			hudSetAdditive(true);
-			float th = 17.0f;
-			float w0 = hudWidth("m_mode_classic", th);
-			drawHudImage("m_mode_classic", r.x + 2.0f + (half - w0) * 0.5f, r.y + (r.h - th) * 0.5f, th);
-			float w1 = hudWidth("m_mode_item", th);
-			drawHudImage("m_mode_item", r.x + half + 4.0f + (half - w1) * 0.5f, r.y + (r.h - th) * 0.5f, th);
-		}
-
-		// ---- 赛制：四枚，选中的那枚偏绿 ----
-		{
-			static const char* boTex[4] = { "m_bo1", "m_bo3", "m_bo5", "m_bo7" };
-			static const int boVal[4] = { 1, 3, 5, 7 };
-			for (int i = 0; i < 4; i++) {
-				bool sel = (matchBestOf == boVal[i]);
-				Rect& r = netBoBtn[i];
-				bool hov = r.has(hoverX, hoverY);
-				hudSetAdditive(false);
-				if (sel)      hudDrawRect(r.x, r.y, r.w, r.h, 0.16f, 0.46f, 0.30f, 0.92f);
-				else if (hov) hudDrawRect(r.x, r.y, r.w, r.h, 0.24f, 0.42f, 0.52f, 0.90f);
-				else          hudDrawRect(r.x, r.y, r.w, r.h, 0.11f, 0.14f, 0.19f, 0.85f);
-				hudSetAdditive(true);
-				float th = 16.0f;
-				float tw = hudWidth(boTex[i], th);
-				drawHudImage(boTex[i], r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f, th);
-			}
+			drawHudImage("m_net_hall_tip", (W - tw) * 0.5f, py + 102.0f, th);
 		}
 
 		// ---- 旧版局域网 tab：入口已挪到联机对战选择页（MP_LAN_JOIN），这里不再显示 ----
@@ -2436,7 +2477,7 @@ bool menuHitAny(double x, double y)
 		for (int i = 0; i < 4; i++) if (boBtn[i].has(x, y)) return true;
 		for (int i = 0; i < 6; i++) if (diffBtn[i].has(x, y)) return true;
 		if (startBtn.has(x, y)) return true;
-		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline() && lanVsBtn.has(x, y)) return true;
+		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanVsBtn.has(x, y)) return true;
 	}
 	else if (menuPage == MP_SETTINGS) {
 		for (int i = 0; i < 12; i++) if (setBtn[i].has(x, y)) return true;
@@ -2580,32 +2621,57 @@ bool menuClick(double x, double y)
 		for (int i = 0; i < 4; i++) {
 			if (boBtn[i].has(x, y)) { matchBestOf = boVals[i]; audioPlay("ui", 0.4f); return true; }
 		}
-		// 点 AI 强度只是选中难度（变绿），不再一碰就开局
-		for (int i = 0; i < 5; i++) {
-			if (diffBtn[i].has(x, y)) {
-				aiLevel = i;
-				audioPlay("ui", 0.4f);
+		bool lobbyPanel = (lanLobbyAvailable() && lanLobbyActive() && fromHall);
+		if (lobbyPanel) {
+			// 选择邀请对象
+			uint32_t cands[5];
+			int cn = inviteCandidates(cands);
+			for (int i = 0; i < cn; i++) {
+				if (targetBtn[i].has(x, y)) {
+					inviteTargetId = cands[i];
+					audioPlay("ui", 0.4f);
+					return true;
+				}
+			}
+			// 面板下方大按钮：接受邀请 / 取消邀请 / 邀请选中玩家
+			if (lanVsBtn.has(x, y)) {
+				audioPlay("ui", 0.5f);
+				uint32_t incFrom = 0;
+				int incTable = -1;
+				bool incItem = false;
+				int incBo = 3;
+				if (lanLobbyIncomingInvite(&incFrom, &incTable, &incItem, &incBo)) {
+					if (lanLobbyAccept(-1)) {
+						fromHall = false;
+						pendingTable = -1;
+						menuPage = MP_NONE;
+					}
+				}
+				else if (lanLobbyMyInviteTable() >= 0) {
+					lanLobbyCancelInvite();
+				}
+				else {
+					uint32_t tgt = selectedInviteTarget();
+					int bo = (matchBestOf == 1 || matchBestOf == 3 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3;
+					if (tgt != 0 && lanLobbyInvite(pendingTable, tgt, itemMode, bo)) {
+						// 发出邀请，收起面板；HUD 会一直显示「等待玩家 N 接受邀请」，Esc 或再开面板可取消
+						fromHall = false;
+						pendingTable = -1;
+						menuPage = MP_NONE;
+					}
+				}
 				return true;
 			}
 		}
-		// 联机大厅：面板下方「邀请对方在这张台对战 / 接受对方对战邀请」按钮
-		if (lanLobbyAvailable() && lanLobbyActive() && fromHall && lanLobbyPeerOnline() && lanVsBtn.has(x, y)) {
-			audioPlay("ui", 0.5f);
-			if (lanLobbyPeerInviteTable() == pendingTable) {
-				// 对方正好在这张台邀请我 → 接受，收起面板准备握手
-				if (lanLobbyAccept(pendingTable)) {
-					fromHall = false;
-					pendingTable = -1;
-					menuPage = MP_NONE;
+		else {
+			// 单机：点 AI 强度只是选中难度（变绿），不再一碰就开局
+			for (int i = 0; i < 5; i++) {
+				if (diffBtn[i].has(x, y)) {
+					aiLevel = i;
+					audioPlay("ui", 0.4f);
+					return true;
 				}
 			}
-			else if (lanLobbyInvite(pendingTable)) {
-				// 发出邀请，收起面板：HUD 会提示「等对方走过来按空格接受」，Esc 可取消
-				fromHall = false;
-				pendingTable = -1;
-				menuPage = MP_NONE;
-			}
-			return true;
 		}
 		// 专门的「开始比赛」按钮：选项（模式 / 强度 / 赛制）都选好了，点它才真正开局（和 AI 打）
 		if (startBtn.has(x, y)) {
@@ -2696,26 +2762,7 @@ bool menuClick(double x, double y)
 		return true;
 	}
 	else if (menuPage == MP_NET) {
-		// ---- 左上：模式（点左半经典 / 右半道具）----
-		if (netModeBtn.has(x, y)) {
-			itemMode = (x > netModeBtn.x + netModeBtn.w * 0.5f);
-			audioPlay("ui", 0.4f);
-			return true;
-		}
-
-		// ---- 右上：赛制 ----
-		{
-			static const int boVal[4] = { 1, 3, 5, 7 };
-			for (int i = 0; i < 4; i++) {
-				if (netBoBtn[i].has(x, y)) {
-					matchBestOf = boVal[i];
-					srvBo = boVal[i];				// 远程建房也用这一份，两边看到的赛制一致
-					audioPlay("ui", 0.4f);
-					return true;
-				}
-			}
-		}
-
+		// 这里不再有预先的模式 / 赛制选择：都进馆后在球台处设置
 		// ---- 旧 tab：远程页不再显示，局域网入口已独立 ----
 		if (netTab == 0) {
 			for (int i = 0; i < 2; i++) {
