@@ -46,6 +46,24 @@ void ballHoldAt(const glm::vec3& handPos);				// 发球前握在手里，跟随�
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power = 1.0f);	// 给速度起飞
 void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 
+// ---- 联机方案 A：击球事件 + 本地球状态 ----
+// 每次 ballLaunch 都让序号 +1；主机把新序号连同出球状态发给客机，客机本地重新起飞。
+struct BallLaunchRecord
+{
+	uint32_t seq = 0;
+	glm::vec3 from = glm::vec3(0.0f);
+	glm::vec3 vel = glm::vec3(0.0f);
+	int hitter = 0;
+	float power = 1.0f;
+};
+uint32_t ballLaunchCount();						// 累计击球/发球次数（只增不减）
+const BallLaunchRecord& ballLastLaunch();		// 最近一次击球/发球的完整出球状态
+// 客机纠偏 / 同步持球、死球状态用：静默写入球的全部物理状态（不触发击球音效）
+void ballApplyState(const glm::vec3& pos, const glm::vec3& vel, bool active, bool held,
+	int lastHitter, bool bounced0, bool bounced1, int lastBounceSide, float lifeTime);
+// 球当前状态的确定性指纹：主机和客机按同一 tick 算出来应完全相等，用来发现算歪
+uint32_t ballStateHash();
+
 // ---- 轨迹解算 ----
 // 由「起点 + 想落到的区域 + 动作 + 力度」算出初速度
 //   side   —— 0 玩家（打向 -Z 半场）/ 1 AI（打向 +Z 半场）

@@ -161,7 +161,7 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机连续决定力度（0.90~1.20，不再分档）----
+	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.20，不再分档）----
 	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.20，只由时机决定，不含道具加成）
 	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
@@ -194,9 +194,9 @@ void matchResetBall();				// 把球交到当前发球方手里
 // 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.20 之间连续变化，不再分三档。
 extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
-extern const float SHOT_POWER_WINDOW;			// 时机偏差达到 ±200ms 时力度降到最低 0.90
+extern const float SHOT_POWER_WINDOW;			// ±200ms 失误归一化窗口（力度仍继续平滑渐近）
 int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
-float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.20 ~ 0.90
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.20 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
@@ -256,6 +256,9 @@ void matchSetNetMode(bool on, int localSide);
 bool matchIsNetMode();
 // 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
 void matchSetTickInput(int side, int mx, int mz);
+// 联机客机本地预测自己的走位：按和主机 updateNetMove 同一套 speed/边界/球桌碰撞
+// 参数：side —— int，本机在球台哪一侧（0/1）；mx/mz —— int，方向；dt —— float，固定 tick 时长
+void matchNetLocalMove(int side, int mx, int mz, float dt);
 
 // ---- 客机专用：只推进动画，不跑玩法 ----
 // 参数：dt —— float，本帧时间
