@@ -1561,10 +1561,10 @@ static float timingOffsetFromCode(int timingCode)
 {
 	switch (timingCode) {
 	case 0: return 0.0f;		// 最佳时机：力度 1.20
-	case 1: return 0.08f;		// 正常偏早：力度约 1.15
-	case 2: return -0.08f;		// 正常偏晚：力度约 1.15
-	case 3: return 0.20f;		// 勉强偏早：力度 0.90
-	default: return -0.20f;		// 勉强偏晚：力度 0.90
+	case 1: return 0.08f;		// 正常偏早：新曲线力度约 1.11
+	case 2: return -0.08f;		// 正常偏晚：新曲线力度约 1.17
+	case 3: return 0.20f;		// 勉强偏早：新曲线力度约 0.90
+	default: return -0.20f;		// 勉强偏晚：新曲线力度约 1.01
 	}
 }
 

@@ -65,31 +65,40 @@ static const float AI_SWEET_TABLE[5] = { 0.10f, 0.225f, 0.35f, 0.475f, 0.60f };	
 static const float AI_WEAK_TIMING_TABLE[5] = { 0.20f, 0.15f, 0.10f, 0.05f, 0.0f };	// 时机勉强概率
 
 // 玩家按下时机窗口（秒）：保留原来的 ±40ms 甜窗 / ±160ms 正常窗，用于联机时机编码和提示音；
-// 击球力度已经改成连续值，不再按这三个区间分档。
+// 击球力度已经改成连续渐近曲线，不再按这三个区间分档。
 const float SHOT_SWEET_WINDOW = 0.040f;
 const float SHOT_NORMAL_WINDOW = 0.160f;
-const float SHOT_POWER_WINDOW = 0.200f;		// 归一化时机误差用的最大范围（±200ms）
-static const float SHOT_POWER_MIN = 0.90f;	// 最差时机的最低力度（原正常击球的 90%）
-static const float SHOT_POWER_MAX = 1.20f;	// 完美时机的最高力度（原正常击球的 120%）
+const float SHOT_POWER_WINDOW = 0.200f;		// 失误归一化窗口（±200ms 后落点/横向惩罚封顶；力度本身继续渐近）
+static const float SHOT_POWER_MIN_EARLY = 0.90f;	// 偏早侧渐近下限（永不到达）
+static const float SHOT_POWER_MIN_LATE = 0.95f;		// 偏晚侧渐近下限（永不到达）
+static const float SHOT_POWER_MAX = 1.20f;	// 完美时机（0ms）的最高力度（原正常击球的 120%）
 static const float SHOT_POWER_BASE_WINDOW = 0.130f;	// 偏差 ±130ms 以内不追加落点/横向惩罚
 
-// 时机偏差 → 连续力度倍率（倒抛物线，中间平缓、两端变陡）：
-//   u = |偏差| / 200ms，p = 0.90 + 0.30 × (1 - u²)
-//   0ms（完美）       = 1.20（原正常力度的 120%）
-//   ±40ms             ≈ 1.19
-//   ±80ms             ≈ 1.15
-//   ±130ms            ≈ 1.07
-//   ±160ms            ≈ 1.01
-//   ±180ms            ≈ 0.96
-//   ±200ms 及更差      = 0.90
-// 说明：不是线性下降；中间（靠近 0ms）很平，越靠近两端（±200ms）斜率越大、掉得越快。
+// 时机偏差 → 连续力度倍率（左右不对称的单函数渐近曲线，全程无平段）：
+//   Δ = 时机偏差（毫秒，正 = 偏早 / 负 = 偏晚）
+//   w(Δ) = 200 - 40·tanh(Δ/25)            左右尺度：偏晚→240ms，偏早→160ms
+//   L(Δ) = 0.925 - 0.025·tanh(Δ/25)       渐近下限：偏晚→0.95，偏早→0.90
+//   t(Δ) = Δ / w(Δ)
+//   P(Δ) = L + (1.20 - L)·exp(-t² - 1.5·t⁴)
+//   0ms（完美）        = 1.20
+//   -40ms              ≈ 1.193；  +40ms ≈ 1.181
+//   -80ms              ≈ 1.170；  +80ms ≈ 1.113
+//   -100ms             ≈ 1.151；  +100ms ≈ 1.062
+//   -200ms             ≈ 1.011；  +160ms ≈ 0.925
+//   -300ms             ≈ 0.951；  +200ms ≈ 0.902
+//   偏晚侧斜率更缓，渐近 0.95；偏早侧下降更快，渐近 0.90；任意偏差都连续变化且不会截成水平线。
 // 参数：timingOffset —— float，秒，正 = 偏早 / 负 = 偏晚
-// 返回：float，0.90~1.20 之间任意连续值
+// 返回：float，0.90~1.20 之间连续值（偏晚侧始终高于 0.95，偏早侧始终高于 0.90）
 float shotPowerForTiming(float timingOffset)
 {
-	float u = fabsf(timingOffset) / SHOT_POWER_WINDOW;
-	if (u > 1.0f) u = 1.0f;
-	return SHOT_POWER_MIN + (SHOT_POWER_MAX - SHOT_POWER_MIN) * (1.0f - u * u);
+	float ms = timingOffset * 1000.0f;
+	float th = tanhf(ms / 25.0f);						// 平滑区分偏早 / 偏晚，避免 0ms 处宽度和下限跳变
+	float w = 200.0f - 40.0f * th;						// 偏晚 → 240ms，偏早 → 160ms
+	float floorP = 0.5f * (SHOT_POWER_MIN_LATE + SHOT_POWER_MIN_EARLY)
+		- 0.5f * (SHOT_POWER_MIN_LATE - SHOT_POWER_MIN_EARLY) * th;	// 偏晚 → 0.95，偏早 → 0.90
+	float t = ms / w;
+	float t2 = t * t;
+	return floorP + (SHOT_POWER_MAX - floorP) * expf(-t2 - 1.5f * t2 * t2);
 }
 
 // 旧反馈用三档标签（HUD 兼容，不参与击球力度计算）
@@ -1425,7 +1434,7 @@ bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
 // 返回：int，0 高球 / 1 正常 / 2 扣杀
 // 说明：玩家自动选动作只用「正常击球 / 扣杀」两种，不再自动挑高球：
 //       正常来回球在击球点的自然高度多在 0.95~1.05m，到达 1.00m 就算偏高点，自动扣杀；
-//       其余正常击球（贴台低球也能平打）。时机只决定连续力度（0.90~1.20），不参与动作选择。
+//       其余正常击球（贴台低球也能平打）。时机只决定连续力度（渐近 0.90~1.20），不参与动作选择。
 // ---------------------------------------------------------------------------
 int autoSwingActionForHeight(float ballY)
 {
@@ -1476,12 +1485,12 @@ bool sideSwingAuto(int side, int zone)
 //   3) 出球点直接用球当前的位置，绝不挪动球。
 // ---------------------------------------------------------------------------
 // 把「按下时机偏差」换算成连续球速倍率、左右误差与纵深误差
-// 说明：越接近最佳时机力度越高（最高 1.20），偏差明显超出普通范围后才降到 0.90 左右，
+// 说明：越接近最佳时机力度越高（最高 1.20）；偏早侧更快渐近 0.90，偏晚侧更缓渐近 0.95，
 //       同时逐步叠加偏短/偏长与少量左右误差；误差上限收紧到不会把球直接推出台外，
 //       避免「明明打到了却突然飞出桌面」的随机失分。
 // 参数：ps        —— const PlayerState&，含 pendingTiming / powerMul
 //       power     —— float&，输出最终速度倍率（含道具力量加成）
-//       timingPower —— float&，输出纯时机力度（0.90~1.20，用于拖尾 / 音效）
+//       timingPower —— float&，输出纯时机力度（渐近 0.90~1.20，用于拖尾 / 音效）
 //       aimErrX   —— float&，输出左右偏差（米）
 //       depthDelta—— float&，输出纵深偏差（米）
 //       quality   —— int&，输出旧反馈标签（仅兼容 HUD，不参与力度）

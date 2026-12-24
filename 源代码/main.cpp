@@ -428,7 +428,7 @@ void display()
 		int trailNodes = 8;						// 正常基准力度（1.00）：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			// 连续力度 0.90~1.20 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
+			// 连续力度渐近 0.90~1.20 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
 			float p = hs.lastShotPower;
 			if (p < 0.90f) p = 0.90f;
 			if (p > 1.20f) p = 1.20f;
@@ -625,7 +625,7 @@ static int timingCodeFor(float offset, bool valid)
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
 // 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
-//       按下时机只决定击球质量：越靠近最佳时机力度越大，在 0.90~1.20 之间连续变化（不再分档）；
+//       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.20 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J = 左、L = 右。
