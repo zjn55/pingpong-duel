@@ -1246,6 +1246,71 @@ void netLeaveRoom()
 	gOverHandled = false;
 }
 
+bool netServerMode()
+{
+#ifdef NET_DISABLED
+	return false;
+#else
+	return dynamic_cast<NetTcp*>(gNet) != NULL;
+#endif
+}
+
+void netSendHall(const NetHallPkt& p)
+{
+#ifndef NET_DISABLED
+	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
+	if (t != NULL) t->sendHall(p);
+#else
+	(void)p;
+#endif
+}
+
+bool netPollHall(NetHallPkt& out, int& fromSlot)
+{
+#ifndef NET_DISABLED
+	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
+	if (t != NULL) return t->pollHall(out, fromSlot);
+#else
+	(void)out; (void)fromSlot;
+#endif
+	return false;
+}
+
+void netSendHallBack()
+{
+#ifndef NET_DISABLED
+	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
+	if (t != NULL) t->sendHallBack();
+#endif
+}
+
+bool netTakeHallBack()
+{
+#ifndef NET_DISABLED
+	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
+	if (t != NULL) return t->polledHallBack();
+#endif
+	return false;
+}
+
+void netEndMatchKeepSession()
+{
+#ifndef NET_DISABLED
+	if (gInMatch) {
+		matchSetNetMode(false, 0);
+		gInMatch = false;
+	}
+	gRematch = NR_NONE;
+	gRematchT = 0.0f;
+	gOverHandled = false;
+	gRotateT = 0.0f;
+	gPeerGone = false;
+	gPhase = NET_ROOM_WAIT;
+	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
+	if (t != NULL) t->clearMatchBuffers();
+#endif
+}
+
 int netStatusCode() { return gNet->statusCode(); }
 bool netReady() { return gNet->ready(); }
 int netLocalSide() { return gLocalSide; }
@@ -1258,6 +1323,14 @@ const char* netIPHint() { return ""; }
 void netBeginMatchNow()
 {
 	if (!gNet->ready()) return;
+
+	// 1v1 大厅兜底：万一会话已连接但成员表还没到，按「房主 0 号位 / 客机 1 号位」补一次角色，
+	// 避免客机以观战身份（-1）开局导致两边世界不一致。
+	if (gMyPlaySide < 0 && gMySlot >= 0) {
+		gPlaySide[0] = 0;
+		gPlaySide[1] = 1;
+		syncLocalRole();
+	}
 
 	matchSetNetMode(true, gMyPlaySide);		// 在场上：0/1 是我这一侧；-1 表示观战（两侧都听网络）
 	// 局域网大厅对战固定经典模式（无道具），两边一致

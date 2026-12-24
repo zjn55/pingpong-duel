@@ -63,7 +63,9 @@ enum NetPktType
 	NETPKT_BYE     = 5,		// 双向：我走了
 	NETPKT_SNAP    = 6,		// 主机 → 全员：一份世界快照（球位、两人、比分）
 	NETPKT_REMATCH = 7,		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
-	NETPKT_ROOM    = 8		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
+	NETPKT_ROOM    = 8,		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
+	NETPKT_HALL    = 9,		// 双向：远程联机球馆大厅的在场/位置/邀请状态（走中继 TCP 转发）
+	NETPKT_HALL_BACK = 10	// 双向：一方从对局返回球馆大厅，通知对面也回大厅
 };
 
 // ---------------------------------------------------------------------------
@@ -289,4 +291,24 @@ struct NetRematchPkt
 	NetPktHeader h;			// type = NETPKT_REMATCH
 	uint8_t code;			// NetRematchCode
 	uint8_t pad[3];			// 对齐，别让 sizeof 变成 11
+};
+
+// ---------------------------------------------------------------------------
+// 远程联机球馆大厅状态包（走中继 TCP 转发，和局域网的 UDP 广播包字段对应）
+// 一条包 = 发送者在大厅里的全部状态：位置 / 朝向 / 身体颜色 / 邀请与确认序号。
+// 中继不认识这种包，只按 DATA 原样加 1 字节发送者座位号广播给同房间的人。
+// ---------------------------------------------------------------------------
+struct NetHallPkt
+{
+	NetPktHeader h;			// type = NETPKT_HALL, side = 发送者座位号
+	uint16_t flags;			// 1 发着邀请 / 2 已确认 / 4 离开大厅
+	uint16_t pad;
+	uint32_t playerId;		// 发送者座位号 + 1（和 LanLobby 的 myId/peer.id 对应）
+	int32_t  inviteTable;	// -1 = 没发邀请
+	uint32_t inviteSeq;
+	int32_t  acceptTable;	// -1 = 没在确认
+	uint32_t acceptSeq;
+	float    x, z;			// 球馆里的脚底位置
+	float    yaw;			// 朝向（度）
+	uint8_t  bodyR, bodyG, bodyB, pad2;	// 身体颜色（0~255）
 };

@@ -347,13 +347,7 @@ void buildHall(SceneNode* parent)
 	buildBlueBench("蓝长椅2", hallRoot, glm::vec3(15.6f, 0.0f, 5.8f), 90.0f);
 	buildBlueBench("蓝长椅3", hallRoot, glm::vec3(-15.6f, 0.0f, 5.8f), 90.0f);
 
-	// ======================= 场边站着看球的小人（纯装饰，不动）=======================
-	{
-		PersonRig p0 = buildPerson("练球同学1", hallRoot, glm::vec3(-11.4f + 1.9f, 0.0f, -5.8f - 2.0f), glm::vec3(0.25f, 0.62f, 0.45f), 40.0f);
-		PersonRig p1 = buildPerson("练球同学2", hallRoot, glm::vec3(11.4f - 1.9f, 0.0f, -5.8f - 2.0f), glm::vec3(0.82f, 0.55f, 0.22f), -40.0f);
-		PersonRig p2 = buildPerson("练球同学3", hallRoot, glm::vec3(11.4f + 1.8f, 0.0f, 5.8f + 1.9f), glm::vec3(0.55f, 0.40f, 0.72f), 210.0f);
-		(void)p0; (void)p1; (void)p2;
-	}
+	// 场馆里只保留真实玩家（单机玩家 / 联机队友），不再摆装饰性的假人
 
 
 	// ======================= 阴影贴图：覆盖整座球馆 =======================

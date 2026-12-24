@@ -74,6 +74,17 @@ public:
 	void submitRoom(const NetRoomPkt& r);
 	// 客户端：取主机发来的最新成员表
 	bool pollRoom(NetRoomPkt& out);
+	// 远程联机球馆大厅：双向发送/轮询大厅状态包（中继原样转发，不需要改协议）
+	void sendHall(const NetHallPkt& p);
+	// 参数：out —— NetHallPkt&，收到的最新大厅包；fromSlot —— int&，发送者座位号
+	// 返回：bool，true = 有新包（只保留最新一条，大厅状态每 60ms 覆盖一次）
+	bool pollHall(NetHallPkt& out, int& fromSlot);
+	// 通知对面：我从对局回到球馆大厅了
+	void sendHallBack();
+	bool polledHallBack();
+	// 只清对局用的缓冲（输入/快照/开局/重赛），不动 TCP 收包缓冲和房间状态；
+	// 远程大厅从对局回球馆时用，避免把同一连接上大厅包拆坏。
+	void clearMatchBuffers();
 	void sendRematch(uint8_t code) override;
 	bool pollRematch(uint8_t& code) override;
 	void close();
@@ -163,6 +174,11 @@ private:
 
 	NetRoomPkt roomBuf;
 	bool roomNew;
+
+	NetHallPkt hallBuf;
+	bool hallNew;
+	int  hallFrom;
+	bool hallBackFlag;
 
 	uint8_t rematchRx[8];
 	int     rematchCount;

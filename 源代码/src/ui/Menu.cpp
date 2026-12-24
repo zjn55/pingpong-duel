@@ -2246,7 +2246,9 @@ void menuDraw()
 				}
 			}
 
-			for (int s = 0; s < NET_MAX_MEMBERS; s++) {
+			// 远程联机改成 1v1 球馆大厅流程：等待页只显示 2 个座位，两人到齐自动进馆
+			const int SLOTS_SHOWN = 2;
+			for (int s = 0; s < SLOTS_SHOWN; s++) {
 				float ry = py + 122.0f + s * 54.0f;
 				float rx = px + 40.0f;
 				float rw = pwd - 80.0f;
@@ -2294,26 +2296,19 @@ void menuDraw()
 				}
 			}
 
-			// 底部：房主能点开始（至少 2 人），其他人等房主
+			// 底部：两人到齐后自动进入球馆选球台，这里不再需要点「开始比赛」
 			hudSetAdditive(true);
-			if (netIsHost()) {
-				bool can = (cnt >= 2);
-				drawButton(srvStartBtn, "m_lobby_start", 22.0f, can);
-				if (!can) {
-					float nh = 18.0f;
-					float nw = hudWidth("m_lobby_need2", nh);
-					drawHudImage("m_lobby_need2", (W - nw) * 0.5f, srvStartBtn.y - 26.0f, nh);
-				}
-			}
-			else {
-				float nh = 20.0f;
-				float nw = hudWidth("m_lobby_wait_host", nh);
-				drawHudImage("m_lobby_wait_host", (W - nw) * 0.5f, srvStartBtn.y + 12.0f, nh);
+			{
+				float nh = 19.0f;
+				float nw = hudWidth("m_srv_hall_auto", nh);
+				float maxNw = pwd - 60.0f;
+				if (nw > maxNw && nw > 1.0f) { nh *= maxNw / nw; nw = maxNw; }
+				drawHudImage("m_srv_hall_auto", (W - nw) * 0.5f, srvStartBtn.y + 10.0f, nh);
 			}
 
-			// 底部小字：怎么玩 / 规则
+			// 底部小字：把地址和房间号发给朋友
 			float th2 = 16.0f;
-			const char* tip = (cnt >= 2) ? "m_lobby_rule" : "m_lobby_tip";
+			const char* tip = "m_lobby_remote_tip";
 			float tw2 = hudWidth(tip, th2);
 			drawHudImage(tip, (W - tw2) * 0.5f, py + phh - 26.0f, th2);
 		}
@@ -2916,11 +2911,7 @@ bool menuClick(double x, double y)
 				menuPage = MP_NET;
 				return true;
 			}
-			// 房主点「开始比赛」：至少 2 人才发得出去
-			if (netIsHost() && srvStartBtn.has(x, y) && netRoomMemberCount() >= 2) {
-				netRequestStart();
-				return true;
-			}
+			// 两人到齐后主循环会自动进入球馆大厅，这里不用再点开始
 			return true;
 		}
 
@@ -3377,12 +3368,8 @@ bool menuKey(int key)
 		return true;			// 其它键留给 F12 截图之类
 	}
 
-	// ---- 房间大厅：只剩「房主开局」和「Esc 退出」----
+	// ---- 房间等待页：两人到齐后自动进馆，不需要按 Enter 开局 ----
 	if (menuPage == MP_SERVER) {
-		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
-			if (netIsHost() && netRoomMemberCount() >= 2) netRequestStart();
-			return true;
-		}
 		return true;
 	}
 
