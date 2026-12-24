@@ -322,6 +322,9 @@ struct NetHallPkt
 	uint8_t  myPlaying;		// 1 = 正在球台上对局
 	uint8_t  myPlayingTable;	// 对局球台号 0..7（255 = 无）
 	uint32_t matchId;		// 本次对局的唯一编号
+	uint8_t  avatar;		// 表情头像编号 0..7（球馆里贴到脸上）
+	uint8_t  padAvatar[3];
+	char     nick[16];		// 玩家昵称（ASCII 字母/数字/'-'，最多 12 个，空串 = 默认「玩家 N」）
 };
 
 // 局域网 UDP 测延迟

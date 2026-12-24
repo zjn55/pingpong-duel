@@ -30,7 +30,8 @@
 // 大厅广播端口（和扫描房间的 45680、打球的 45678 错开）
 #define LAN_HALL_PORT    45682
 #define LAN_HALL_MAGIC   0x50414C50u		// "PLAP"
-#define LAN_HALL_VER     3			// 3：6 人房 + 指定邀请对象 + 对局配置
+#define LAN_HALL_VER     4			// 4：6 人房 + 公开邀请 + 昵称/头像同步
+#define NICK_MAX         12
 
 // 广播标志位
 enum
@@ -63,6 +64,9 @@ struct LanPresencePkt
 	uint8_t  myPlaying;
 	uint8_t  myPlayingTable;
 	uint32_t matchId;
+	uint8_t  avatar;
+	uint8_t  padAvatar[3];
+	char     nick[16];
 };
 
 // 大厅阶段
@@ -86,6 +90,21 @@ static SOCKET   sock = INVALID_SOCKET;
 static uint32_t myId = 0;
 static int      myRemoteSlot = -1;
 static float    sendTimer = 0.0f;
+static char     myNick[16] = "";	// 玩家自己起的昵称（空 = 界面显示「玩家 N」）
+
+// 昵称过滤：只留字母 / 数字 / '-'，最多 12 个字符；其他字符直接丢掉，避免画出方块
+static void sanitizeNick(const char* src, char out[16])
+{
+	int n = 0;
+	if (src != NULL) {
+		for (const char* p = src; *p != '\0' && n < NICK_MAX; ++p) {
+			char c = *p;
+			bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
+			if (ok) out[n++] = c;
+		}
+	}
+	out[n] = '\0';
+}
 
 // 我发出的邀请
 static uint32_t matchSeqCounter = 0;	// 每场对局唯一编号（不能重复：否则上一场残留快照会混进下一场）
@@ -102,6 +121,11 @@ static bool     myAccepting = false;
 static int      myAccTable = -1;
 static uint32_t myAccSeq = 0;
 static uint32_t myAccTargetId = 0;
+static bool     myAccItem = false;		// 接受时记住邀请里的模式/赛制/对局号（公开邀请等发起人确认时还要用）
+static int      myAccBo = 3;
+static uint32_t myAccMatchId = 0;
+static bool     myAccPublicWait = false;	// 公开邀请：已接受，等发起人确认选中我
+static float    myAccWaitAge = 0.0f;
 
 // 我在打球 / 和 AI 练球
 static bool     myPlaying = false;
@@ -135,6 +159,8 @@ struct PeerState
 	float    shownYaw;
 	float    lastSeen;
 	glm::vec3 body;
+	int      avatar;	// 0..7
+	char     nick[16];
 	// 邀请 / 确认
 	int      invTable;
 	uint32_t invSeq;
@@ -153,12 +179,13 @@ struct PeerState
 
 	PeerState()
 		: present(false), id(0), remoteSlot(-1), ipAddr(0), rawPos(0.0f), pos(0.0f),
-		  yaw(0.0f), shownYaw(0.0f), lastSeen(0.0f), body(BODY_SWATCH[0]),
+		  yaw(0.0f), shownYaw(0.0f), lastSeen(0.0f), body(BODY_SWATCH[0]), avatar(0),
 		  invTable(-1), invSeq(0), invTarget(0), invMatchId(0), invItem(false), invBo(3),
 		  accTable(-1), accSeq(0), accTarget(0), playing(false), playingTable(-1),
 		  aiPractice(false), acceptPending(false)
 	{
 		ip[0] = '\0';
+		nick[0] = '\0';
 	}
 };
 static PeerState peers[PEER_MAX];
@@ -315,6 +342,8 @@ static void sendPresence(int copies)
 		hp.myPlayingTable = (uint8_t)((myPlaying && myPlayingTable >= 0) ? myPlayingTable : 255);
 		// 邀请里带了本场对局编号：邀请期间广播邀请编号，对局/空闲时广播当前对局号
 		hp.matchId = (myInvTable >= 0) ? myInvMatchId : myMatchId;
+		hp.avatar = (uint8_t)(((lookLocal.avatar % 8) + 8) % 8);
+		memcpy(hp.nick, myNick, sizeof(hp.nick));
 		netSendHall(hp);
 		return;
 	}
@@ -346,6 +375,8 @@ static void sendPresence(int copies)
 	p.myPlaying = myPlaying ? 1 : 0;
 	p.myPlayingTable = (uint8_t)((myPlaying && myPlayingTable >= 0) ? myPlayingTable : 255);
 	p.matchId = (myInvTable >= 0) ? myInvMatchId : myMatchId;
+	p.avatar = (uint8_t)(((lookLocal.avatar % 8) + 8) % 8);
+	memcpy(p.nick, myNick, sizeof(p.nick));
 
 	for (int c = 0; c < copies; c++) {
 		for (int i = 0; i < bcastCount; i++) {
@@ -404,6 +435,19 @@ static void sendLeave()
 	}
 }
 
+static void clearMyAccept()
+{
+	myAccepting = false;
+	myAccTable = -1;
+	myAccSeq = 0;
+	myAccTargetId = 0;
+	myAccItem = false;
+	myAccBo = 3;
+	myAccMatchId = 0;
+	myAccPublicWait = false;
+	myAccWaitAge = 0.0f;
+}
+
 static void clearLocalInvites()
 {
 	myInvTable = -1;
@@ -413,10 +457,7 @@ static void clearLocalInvites()
 	myInvBo = 3;
 	myInvMatchId = 0;
 	myInvAge = 0.0f;
-	myAccepting = false;
-	myAccTable = -1;
-	myAccSeq = 0;
-	myAccTargetId = 0;
+	clearMyAccept();
 	confirmTable = -1;
 	confirmOppId = 0;
 	confirmItem = false;
@@ -444,10 +485,7 @@ static void breakLocalMatchForPeer()
 	myMatchOpponentId = 0;
 	myMatchId = 0;
 	myMatchTable = -1;
-	myAccepting = false;
-	myAccTable = -1;
-	myAccSeq = 0;
-	myAccTargetId = 0;
+	clearMyAccept();
 	confirmTable = -1;
 	confirmOppId = 0;
 	pendingValid = false;
@@ -473,6 +511,11 @@ static void removePeerAt(int idx, const char* why, bool notifyMatch)
 		myInvTargetId = 0;
 		myInvAge = 0.0f;
 	}
+	// 我正在等这个人的公开邀请确认：发起人走了就取消等待
+	if (myAccPublicWait && myAccTargetId == id) {
+		clearMyAccept();
+		sendPresence(3);
+	}
 	// 正在等和这个人握手 / 开局
 	if ((phase == LP_CONNECTING || phase == LP_STARTING) && confirmOppId == id && !myPlaying) {
 		if (!remoteBackend && (netStatusCode() != 0 || netInMatch())) netShutdown();
@@ -481,10 +524,7 @@ static void removePeerAt(int idx, const char* why, bool notifyMatch)
 		pendingValid = false;
 		connectWait = 0.0f;
 		phase = LP_HALL;
-		myAccepting = false;
-		myAccTable = -1;
-		myAccSeq = 0;
-		myAccTargetId = 0;
+		clearMyAccept();
 		std::cout << "[联机大厅] 对手离开了，回到大厅继续等" << std::endl;
 	}
 	// 和我正在对局的人走了：收掉对局回大厅，但房间还在
@@ -501,10 +541,7 @@ static void removePeerAt(int idx, const char* why, bool notifyMatch)
 			myMatchOpponentId = 0;
 			myMatchId = 0;
 			phase = LP_HALL;
-			myAccepting = false;
-			myAccTable = -1;
-			myAccSeq = 0;
-			myAccTargetId = 0;
+			clearMyAccept();
 			std::cout << "[联机大厅] 对手已离开房间，回到球馆（房间继续）" << std::endl;
 			breakLocalMatchForPeer();
 		}
@@ -567,6 +604,7 @@ static void beginLanConnect(int table, const PeerState& opp, bool item, int bo, 
 	myMatchOpponentId = opp.id;
 	myMatchTable = table;
 	lookRemote.body = opp.body;
+	lookRemote.avatar = opp.avatar % 8;
 	pendingValid = false;
 	connectWait = 0.0f;
 
@@ -586,29 +624,26 @@ static void beginLanConnect(int table, const PeerState& opp, bool item, int bo, 
 		<< (host ? "主机" : "客机") << "，正在握手…" << std::endl;
 }
 
-// 接受某个 peer 的邀请（接受方调用）
-static bool doAcceptPeer(const PeerState& pr)
+// 接受方确认完毕：真正开始握手 / 准备进对局
+static bool launchAcceptedMatch(const PeerState& pr, int table, bool item, int bo, uint32_t matchId, uint32_t seq)
 {
-	if (!pr.present || pr.invTable < 0 || pr.invTable > 7) return false;
-	if (pr.invTarget != myId) return false;
-	if (pr.playing || pr.aiPractice) return false;
-	if (localBusy() || phase != LP_HALL) return false;
-
-	int table = pr.invTable;
-	bool item = pr.invItem;
-	int bo = (pr.invBo == 1 || pr.invBo == 3 || pr.invBo == 5 || pr.invBo == 7) ? pr.invBo : 3;
-	uint32_t matchId = (pr.invMatchId == 0) ? ((myId ^ pr.id) | 1u) : pr.invMatchId;
-
 	myInvTable = -1;
 	myInvSeq = 0;
 	myInvTargetId = 0;
+	myInvAge = 0.0f;
 	myAccepting = true;
 	myAccTable = table;
-	myAccSeq = pr.invSeq;
+	myAccSeq = seq;
 	myAccTargetId = pr.id;
+	myAccItem = item;
+	myAccBo = bo;
+	myAccMatchId = matchId;
+	myAccPublicWait = false;
+	myAccWaitAge = 0.0f;
 	myMatchOpponentId = pr.id;
 	myMatchTable = table;
 	lookRemote.body = pr.body;
+	lookRemote.avatar = pr.avatar % 8;
 
 	if (remoteBackend) {
 		if (netStatusCode() != 2 || netInMatch()) return false;
@@ -626,6 +661,50 @@ static bool doAcceptPeer(const PeerState& pr)
 	}
 	beginLanConnect(table, pr, item, bo, matchId);
 	return true;
+}
+
+// 接受某个 peer 的邀请（接受方调用）
+static bool doAcceptPeer(const PeerState& pr)
+{
+	if (!pr.present || pr.invTable < 0 || pr.invTable > 7) return false;
+	if (pr.invTarget != myId && pr.invTarget != 0) return false;
+	if (pr.playing || pr.aiPractice) return false;
+	if (localBusy() || phase != LP_HALL) return false;
+	if (remoteBackend && (netStatusCode() != 2 || netInMatch())) return false;
+	if (myAccPublicWait) return false;
+
+	int table = pr.invTable;
+	bool item = pr.invItem;
+	int bo = (pr.invBo == 1 || pr.invBo == 3 || pr.invBo == 5 || pr.invBo == 7) ? pr.invBo : 3;
+	uint32_t matchId = (pr.invMatchId == 0) ? ((myId ^ pr.id) | 1u) : pr.invMatchId;
+
+	// 公开邀请（invTarget == 0）：可能有多个人同时点接受，先广播「我接受」，
+	// 由发起人挑一个并在广播里确认（acceptTarget = 被选中的人），被选中的才真正开局。
+	if (pr.invTarget == 0) {
+		myInvTable = -1;
+		myInvSeq = 0;
+		myInvTargetId = 0;
+		myInvAge = 0.0f;
+		myAccepting = true;
+		myAccTable = table;
+		myAccSeq = pr.invSeq;
+		myAccTargetId = pr.id;
+		myAccItem = item;
+		myAccBo = bo;
+		myAccMatchId = matchId;
+		myAccPublicWait = true;
+		myAccWaitAge = 0.0f;
+		myMatchOpponentId = pr.id;
+		myMatchTable = table;
+		lookRemote.body = pr.body;
+		lookRemote.avatar = pr.avatar % 8;
+		phase = LP_HALL;
+		sendPresence(4);
+		std::cout << "[联机大厅] 接受玩家 " << lanLobbyPlayerNo(pr.id) << " 的公开邀请（"
+			<< table << " 号球台），等待对方确认…" << std::endl;
+		return true;
+	}
+	return launchAcceptedMatch(pr, table, item, bo, matchId, pr.invSeq);
 }
 
 // 收到一条大厅状态
@@ -678,9 +757,22 @@ static void onPresence(const LanPresencePkt& p, uint32_t fromAddr, int fromSlot)
 	pr.rawPos = glm::vec3(p.x, 0.0f, p.z);
 	pr.yaw = p.yaw;
 	pr.body = glm::vec3(p.bodyR / 255.0f, p.bodyG / 255.0f, p.bodyB / 255.0f);
+	int av = (int)(p.avatar % 8);
+	if (av < 0) av = 0;
+	pr.avatar = av;
+	{
+		char rawNick[16];
+		memcpy(rawNick, p.nick, 16);
+		rawNick[15] = '\0';
+		sanitizeNick(rawNick, pr.nick);
+	}
 	if (myMatchOpponentId == 0 || pr.id == myMatchOpponentId) {
 		lookRemote.body = pr.body;			// 对局里对手小人用他的颜色
-		if (netInMatch()) lookApplyBodies();
+		lookRemote.avatar = pr.avatar;
+		if (netInMatch()) {
+			lookApplyBodies();
+			lookApplyFaces();
+		}
 	}
 	pr.invTable = (p.inviteTable >= 0 && p.inviteTable <= 7) ? p.inviteTable : -1;
 	pr.invSeq = p.inviteSeq;
@@ -722,6 +814,8 @@ static void pollRecv()
 			p.myPlaying = hp.myPlaying;
 			p.myPlayingTable = hp.myPlayingTable;
 			p.matchId = hp.matchId;
+			p.avatar = hp.avatar;
+			memcpy(p.nick, hp.nick, sizeof(p.nick));
 			onPresence(p, 0, fromSlot);
 		}
 		return;
@@ -770,6 +864,10 @@ int  lanLobbyRoomMax() { return 6; }
 int  lanLobbyPlayerNo(uint32_t) { return 1; }
 uint32_t lanLobbyMyId() { return 0; }
 bool lanLobbyPeerBusy(uint32_t) { return false; }
+void lanLobbySetNickname(const char*) {}
+const char* lanLobbyMyNickname() { return ""; }
+const char* lanLobbyPeerNickname(uint32_t) { return ""; }
+int  lanLobbyPeerAvatar(uint32_t) { return 0; }
 int  lanLobbyInvite(int, uint32_t, bool, int) { return 0; }
 int  lanLobbyInvite(int) { return 0; }
 void lanLobbyCancelInvite() {}
@@ -778,8 +876,12 @@ uint32_t lanLobbyMyInviteTarget() { return 0; }
 int  lanLobbyMyInviteItem() { return 0; }
 int  lanLobbyMyInviteBo() { return 3; }
 bool lanLobbyIncomingInvite(uint32_t*, int*, bool*, int*) { return false; }
+int  lanLobbyIncomingInviteCount() { return 0; }
+bool lanLobbyIncomingInviteAt(int, uint32_t*, int*, bool*, int*, uint32_t*) { return false; }
 int  lanLobbyPeerInviteTable() { return -1; }
 bool lanLobbyAccept(int) { return false; }
+bool lanLobbyAcceptFrom(uint32_t, int) { return false; }
+bool lanLobbyPublicWait() { return false; }
 bool lanLobbyActiveInvite(uint32_t&, int&, uint32_t&) { return false; }
 bool lanLobbyActiveMatch(uint32_t&, uint32_t&, int&) { return false; }
 bool lanLobbyConnecting() { return false; }
@@ -1015,6 +1117,29 @@ bool lanLobbyPeerBusy(uint32_t id)
 	return idx >= 0 && peerBusy(peers[idx]);
 }
 
+void lanLobbySetNickname(const char* name)
+{
+	char out[16];
+	sanitizeNick(name, out);
+	if (strcmp(out, myNick) == 0) return;
+	memcpy(myNick, out, sizeof(myNick));
+	if (active) sendPresence(2);
+}
+
+const char* lanLobbyMyNickname() { return myNick; }
+
+const char* lanLobbyPeerNickname(uint32_t id)
+{
+	int idx = findPeerById(id);
+	return (idx >= 0) ? peers[idx].nick : "";
+}
+
+int lanLobbyPeerAvatar(uint32_t id)
+{
+	int idx = findPeerById(id);
+	return (idx >= 0) ? peers[idx].avatar : 0;
+}
+
 bool lanLobbyPeerAt(int idx, uint32_t& id, glm::vec3& pos, float& yawDeg, glm::vec3& body,
                     bool& busy, int& busyTable, bool& aiPractice)
 {
@@ -1065,13 +1190,24 @@ bool lanLobbyPeerBody(glm::vec3& color)
 // ---------------------------------------------------------------------------
 int lanLobbyInvite(int table, uint32_t targetId, bool itemMode, int bo)
 {
-	if (!active || phase != LP_HALL || localBusy()) return 0;
+	if (!active || phase != LP_HALL || localBusy() || myAccPublicWait) return 0;
 	if (table < 0 || table > 7) return 0;
 	if (bo != 1 && bo != 3 && bo != 5 && bo != 7) bo = 3;
-	int idx = findPeerById(targetId);
-	if (idx < 0 || peerBusy(peers[idx])) return 0;
+	if (targetId == 0) {
+		// 公开邀请：房间里至少有一个空闲的其他玩家才发得出去
+		bool anyIdle = false;
+		for (int i = 0; i < PEER_MAX; i++) {
+			if (peers[i].present && !peerBusy(peers[i])) { anyIdle = true; break; }
+		}
+		if (!anyIdle) return 0;
+	}
+	else {
+		int idx = findPeerById(targetId);
+		if (idx < 0 || peerBusy(peers[idx])) return 0;
+	}
 	if (myInvTable == table && myInvTargetId == targetId && myInvItem == itemMode && myInvBo == bo) return 1;
 
+	clearMyAccept();
 	myInvTable = table;
 	myInvSeq++;
 	if (myInvSeq == 0) myInvSeq = 1;
@@ -1086,8 +1222,14 @@ int lanLobbyInvite(int table, uint32_t targetId, bool itemMode, int bo)
 	confirmOppId = 0;
 	phase = LP_HALL;
 	sendPresence(4);
-	std::cout << "[联机大厅] 在 " << table << " 号球台向玩家 " << lanLobbyPlayerNo(targetId)
-		<< " 发出邀请（" << (itemMode ? "道具赛" : "经典模式") << "，BO" << bo << "）" << std::endl;
+	if (targetId == 0) {
+		std::cout << "[联机大厅] 在 " << table << " 号球台公开邀请任意空闲玩家（"
+			<< (itemMode ? "道具赛" : "经典模式") << "，BO" << bo << "）" << std::endl;
+	}
+	else {
+		std::cout << "[联机大厅] 在 " << table << " 号球台向玩家 " << lanLobbyPlayerNo(targetId)
+			<< " 发出邀请（" << (itemMode ? "道具赛" : "经典模式") << "，BO" << bo << "）" << std::endl;
+	}
 	return 1;
 }
 
@@ -1118,22 +1260,51 @@ uint32_t lanLobbyMyInviteTarget() { return (active && myInvTable >= 0) ? myInvTa
 int lanLobbyMyInviteItem() { return myInvItem ? 1 : 0; }
 int lanLobbyMyInviteBo() { return myInvBo; }
 
+static int collectIncomingInvites(int idxs[PEER_MAX])
+{
+	if (!active || phase != LP_HALL || localBusy() || myAccPublicWait) return 0;
+	int n = 0;
+	// 先列点名邀请我的，再列公开邀请（列表顺序更符合直觉）
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < PEER_MAX; i++) {
+			const PeerState& pr = peers[i];
+			if (!pr.present) continue;
+			if (pr.invTable < 0 || pr.invTable > 7) continue;
+			bool targeted = (pr.invTarget == myId);
+			bool pub = (pr.invTarget == 0);
+			if (!targeted && !pub) continue;
+			if ((pass == 0) != targeted) continue;
+			if (peerBusy(pr)) continue;
+			idxs[n++] = i;
+		}
+	}
+	return n;
+}
+
+int lanLobbyIncomingInviteCount()
+{
+	int idxs[PEER_MAX];
+	return collectIncomingInvites(idxs);
+}
+
+bool lanLobbyIncomingInviteAt(int idx, uint32_t* fromId, int* table, bool* itemMode, int* bo,
+                              uint32_t* targetId)
+{
+	int idxs[PEER_MAX];
+	int n = collectIncomingInvites(idxs);
+	if (idx < 0 || idx >= n) return false;
+	const PeerState& pr = peers[idxs[idx]];
+	if (fromId) *fromId = pr.id;
+	if (table) *table = pr.invTable;
+	if (itemMode) *itemMode = pr.invItem;
+	if (bo) *bo = pr.invBo;
+	if (targetId) *targetId = pr.invTarget;
+	return true;
+}
+
 bool lanLobbyIncomingInvite(uint32_t* fromId, int* table, bool* itemMode, int* bo)
 {
-	if (!active || phase != LP_HALL || localBusy()) return false;
-	for (int i = 0; i < PEER_MAX; i++) {
-		PeerState& pr = peers[i];
-		if (!pr.present) continue;
-		if (pr.invTable < 0 || pr.invTable > 7) continue;
-		if (pr.invTarget != myId) continue;
-		if (peerBusy(pr)) continue;
-		if (fromId) *fromId = pr.id;
-		if (table) *table = pr.invTable;
-		if (itemMode) *itemMode = pr.invItem;
-		if (bo) *bo = pr.invBo;
-		return true;
-	}
-	return false;
+	return lanLobbyIncomingInviteAt(0, fromId, table, itemMode, bo, NULL);
 }
 
 int lanLobbyPeerInviteTable()
@@ -1151,10 +1322,18 @@ bool lanLobbyAccept(int table)
 	int bo = 3;
 	if (!lanLobbyIncomingInvite(&fromId, &invTable, &item, &bo)) return false;
 	if (table >= 0 && table != invTable) return false;
+	return lanLobbyAcceptFrom(fromId, table);
+}
+
+bool lanLobbyAcceptFrom(uint32_t fromId, int table)
+{
 	int idx = findPeerById(fromId);
 	if (idx < 0) return false;
+	if (table >= 0 && table != peers[idx].invTable) return false;
 	return doAcceptPeer(peers[idx]);
 }
+
+bool lanLobbyPublicWait() { return active && myAccPublicWait; }
 
 bool lanLobbyActiveInvite(uint32_t& fromId, int& table, uint32_t& targetId)
 {
@@ -1288,21 +1467,81 @@ void lanLobbyUpdate(float dt)
 
 	// 阶段推进
 	if (phase == LP_HALL) {
-		// 我发出的邀请：目标离开 / 忙碌 / 超时 → 取消
-		if (myInvTable >= 0) {
+		// ---- 公开邀请：我已经点了接受，等发起人确认选中我 ----
+		if (myAccPublicWait) {
+			myAccWaitAge += dt;
+			int vi = findPeerById(myAccTargetId);
+			bool cleared = false;
+			if (vi < 0) {
+				std::cout << "[联机大厅] 发出公开邀请的玩家已离开，取消接受" << std::endl;
+				clearMyAccept();
+				sendPresence(3);
+				cleared = true;
+			}
+			else {
+				PeerState pr = peers[vi];
+				bool chosenMe = pr.acceptPending && pr.accTarget == myId &&
+					pr.accTable == myAccTable && pr.accSeq == myAccSeq;
+				if (chosenMe) {
+					int table = myAccTable;
+					bool item = myAccItem;
+					int bo = myAccBo;
+					uint32_t matchId = myAccMatchId;
+					uint32_t seq = myAccSeq;
+					std::cout << "[联机大厅] 公开邀请被发起人确认，准备在 " << table << " 号球台开局" << std::endl;
+					if (!launchAcceptedMatch(pr, table, item, bo, matchId, seq)) {
+						clearMyAccept();
+						sendPresence(3);
+					}
+				}
+				else {
+					bool inviteAlive = (pr.invTable == myAccTable && pr.invSeq == myAccSeq && !peerBusy(pr));
+					bool chosenOther = pr.acceptPending && pr.accTarget != myId &&
+						pr.accTable == myAccTable && pr.accSeq == myAccSeq;
+					if (chosenOther || peerBusy(pr) || !inviteAlive || myAccWaitAge > 5.0f) {
+						std::cout << "[联机大厅] 公开邀请已由其他玩家接受（或已取消），回到大厅等待" << std::endl;
+						clearMyAccept();
+						sendPresence(3);
+						cleared = true;
+					}
+				}
+			}
+			(void)cleared;
+		}
+
+		// ---- 我发出的邀请：目标离开 / 忙碌 / 超时 → 取消 ----
+		if (phase == LP_HALL && myInvTable >= 0) {
 			myInvAge += dt;
-			int idx = findPeerById(myInvTargetId);
-			// 先看对方是否已经接受：对方接受后会马上本地开局，广播里 playing 可能先变成 true，
-			// 所以不能先用 peerBusy 判成「对方在忙」把接受给取消掉。
-			bool accepted = (idx >= 0 && peers[idx].acceptPending && peers[idx].accTable == myInvTable &&
-				peers[idx].accSeq == myInvSeq && peers[idx].accTarget == myId);
+			int idx = -1;
+			if (myInvTargetId == 0) {
+				// 公开邀请：谁先广播「接受」就选谁（多人同时接受也只会有一人成功）
+				for (int i = 0; i < PEER_MAX; i++) {
+					const PeerState& pr = peers[i];
+					if (!pr.present || peerBusy(pr)) continue;
+					if (pr.acceptPending && pr.accTable == myInvTable &&
+						pr.accSeq == myInvSeq && pr.accTarget == myId) {
+						idx = i;
+						break;
+					}
+				}
+			}
+			else {
+				int ti = findPeerById(myInvTargetId);
+				if (ti >= 0 && peers[ti].acceptPending && peers[ti].accTable == myInvTable &&
+					peers[ti].accSeq == myInvSeq && peers[ti].accTarget == myId) {
+					idx = ti;
+				}
+			}
+			// 先看是否有人接受：接受方会马上广播 / 开局，不能先用 peerBusy 判成「在忙」把接受取消掉
+			bool accepted = (idx >= 0);
 			if (accepted) {
-				// 对方接受了我的邀请：我也开始确认并进开局流程
+				// 有人接受了我的邀请：我也开始确认并进开局流程
 				PeerState opp = peers[idx];
 				int table = myInvTable;
 				bool item = myInvItem;
 				int bo = myInvBo;
 				uint32_t matchId = myInvMatchId;
+				bool wasPublic = (myInvTargetId == 0);
 				myInvTable = -1;
 				myInvSeq = 0;
 				myInvTargetId = 0;
@@ -1311,9 +1550,15 @@ void lanLobbyUpdate(float dt)
 				myAccTable = table;
 				myAccSeq = opp.accSeq;
 				myAccTargetId = opp.id;
+				myAccItem = item;
+				myAccBo = bo;
+				myAccMatchId = matchId;
+				myAccPublicWait = false;
+				myAccWaitAge = 0.0f;
 				myMatchOpponentId = opp.id;
 				myMatchTable = table;
 				lookRemote.body = opp.body;
+				lookRemote.avatar = opp.avatar % 8;
 				if (remoteBackend) {
 					confirmTable = table;
 					confirmOppId = opp.id;
@@ -1323,20 +1568,31 @@ void lanLobbyUpdate(float dt)
 					setupPendingRemote(table, item, bo, matchId, opp);
 					phase = LP_STARTING;
 					sendPresence(4);
-					std::cout << "[远程联机] 玩家 " << lanLobbyPlayerNo(opp.id) << " 接受了邀请，在 "
+					std::cout << "[远程联机] " << (wasPublic ? "玩家 " : "玩家 ")
+						<< lanLobbyPlayerNo(opp.id) << " 接受了邀请，在 "
 						<< table << " 号球台准备开打（" << (item ? "道具赛" : "经典模式") << "，BO" << bo << "）" << std::endl;
 				}
 				else {
 					beginLanConnect(table, opp, item, bo, matchId);
 				}
 			}
-			else if (idx < 0 || peerBusy(peers[idx]) || myInvAge > 30.0f || localBusy()) {
-				if (myInvAge > 30.0f) std::cout << "[联机大厅] 邀请超时，已取消" << std::endl;
-				myInvTable = -1;
-				myInvSeq = 0;
-				myInvTargetId = 0;
-				myInvAge = 0.0f;
-				sendPresence(3);
+			else {
+				bool cancel = false;
+				if (myInvTargetId != 0) {
+					int ti = findPeerById(myInvTargetId);
+					cancel = (ti < 0 || peerBusy(peers[ti]) || myInvAge > 30.0f || localBusy());
+				}
+				else {
+					cancel = (myInvAge > 30.0f || localBusy());
+				}
+				if (cancel) {
+					if (myInvAge > 30.0f) std::cout << "[联机大厅] 邀请超时，已取消" << std::endl;
+					myInvTable = -1;
+					myInvSeq = 0;
+					myInvTargetId = 0;
+					myInvAge = 0.0f;
+					sendPresence(3);
+				}
 			}
 		}
 	}
@@ -1349,10 +1605,7 @@ void lanLobbyUpdate(float dt)
 			confirmOppId = 0;
 			pendingValid = false;
 			phase = LP_HALL;
-			myAccepting = false;
-			myAccTable = -1;
-			myAccSeq = 0;
-			myAccTargetId = 0;
+			clearMyAccept();
 			myMatchOpponentId = 0;
 			connectWait = 0.0f;
 			sendPresence(4);
@@ -1372,10 +1625,7 @@ void lanLobbyUpdate(float dt)
 				confirmOppId = 0;
 				pendingValid = false;
 				phase = LP_HALL;
-				myAccepting = false;
-				myAccTable = -1;
-				myAccSeq = 0;
-				myAccTargetId = 0;
+				clearMyAccept();
 				myMatchOpponentId = 0;
 				connectWait = 0.0f;
 				sendPresence(4);
@@ -1422,6 +1672,7 @@ void lanLobbyOnAiPracticeStarted()
 	myInvSeq = 0;
 	myInvTargetId = 0;
 	myInvAge = 0.0f;
+	clearMyAccept();
 	pendingValid = false;
 	sendPresence(4);
 }
@@ -1447,10 +1698,7 @@ void lanLobbyReturnToHall()
 	myInvSeq = 0;
 	myInvTargetId = 0;
 	myInvAge = 0.0f;
-	myAccepting = false;
-	myAccTable = -1;
-	myAccSeq = 0;
-	myAccTargetId = 0;
+	clearMyAccept();
 	confirmTable = -1;
 	confirmOppId = 0;
 	pendingValid = false;

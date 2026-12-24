@@ -81,11 +81,14 @@ New-UiText "进入球馆后在球台处选择模式与赛制" "m_net_hall_tip.pn
 
 # 统一联机大厅（最多 6 人）按钮与提示
 New-UiText "和 AI 对练" "m_hall_ai_play.png" 32
-New-UiText "邀请对方在这张球台对战" "m_hall_invite_btn.png" 26
-New-UiText "等待其他玩家加入房间" "m_hall_invite_wait.png" 23
+New-UiText "邀请对方开打" "m_hall_invite_btn.png" 24
+New-UiText "邀请任意玩家开打" "m_hall_invite_any_btn.png" 22
+New-UiText "等待其他玩家加入" "m_hall_invite_wait.png" 20
 New-UiText "接受邀请" "m_hall_accept.png" 30
-New-UiText "已邀请 · 点击取消邀请" "m_hall_cancel_inv.png" 24
+New-UiText "已邀请 · 点击取消" "m_hall_cancel_inv.png" 21
+New-UiText "已接受 · 等待确认" "m_hall_wait_confirm.png" 22
 New-UiText "邀请对象" "m_target_label.png" 24
+New-UiText "任意玩家" "m_target_any.png" 22
 New-UiText "暂无其他可邀请玩家" "m_target_none.png" 21
 New-UiText "玩家 1" "m_pnum1.png" 20
 New-UiText "玩家 2" "m_pnum2.png" 20
@@ -102,12 +105,21 @@ New-UiText "在" "m_sig_at.png" 24
 New-UiText "号球台邀请" "m_sig_inv_mid.png" 24
 New-UiText "对战" "m_sig_inv_end.png" 24
 New-UiText "邀请你到" "m_sig_me_mid.png" 25
-New-UiText "号球台 · 按空格或打开球台面板点「接受邀请」" "m_sig_me_end.png" 25
+New-UiText "号球台 · 点击左上角邀请列表接受" "m_sig_me_end.png" 24
+New-UiText "号球台邀请所有人" "m_sig_all_inv_end.png" 24
 New-UiText "等待" "m_myinv_pre.png" 24
 New-UiText "接受邀请 · 邀请在" "m_myinv_mid.png" 24
+New-UiText "公开邀请 · 等待任意玩家 · 在" "m_myinv_any_pre.png" 23
 New-UiText "号球台" "m_myinv_end.png" 24
 New-UiText "号球台对战" "m_match_sig_end.png" 24
 New-UiText "与" "m_match_and.png" 24
+
+# 玩家列表 / 邀请列表 / 昵称 / 球台号
+New-UiText "可接受的邀请 · 点击接受" "m_inv_title.png" 18
+New-UiText "公开" "m_inv_public.png" 17
+New-UiText "联机昵称" "m_nick_label.png" 20
+New-UiText "字母/数字，最多12位" "m_nick_ph.png" 20
+New-UiText "当前选中" "m_table_cur_pre.png" 24
 
 # 对局右上角网络质量
 New-UiText "网络" "m_net_label.png" 20

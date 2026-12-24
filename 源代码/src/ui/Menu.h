@@ -43,6 +43,11 @@ bool menuKey(int key);							// 键盘
 // 返回：bool，true = 这次粘贴被菜单吃掉了
 bool menuPaste();
 
+// ---- 动态 ASCII 文字（和地址/房间号输入框同一套字形贴图）：球馆 HUD 显示玩家昵称用 ----
+// 只支持 0-9 / A-Z / a-z / '.' / ':' / '-'；不认识的字符自动跳过
+float menuGlyphWidth(const char* s, float h);
+float menuDrawGlyph(const char* s, float x, float y, float h, bool keepCase = true);
+
 // ---- 自检入口（--ip-type 用）：等价于「点一下输入框，再逐字符敲进去」----
 void menuTypeIP(const char* s);
 

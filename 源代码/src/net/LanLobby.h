@@ -55,22 +55,38 @@ uint32_t lanLobbyMyId();
 // 某个玩家是否还在房间里 / 是否在打球
 bool lanLobbyPeerBusy(uint32_t id);
 
+// ---- 玩家昵称 / 头像（大厅广播同步，空昵称时界面回退显示「玩家 N」）----
+// 昵称只保留字母 / 数字 / '-'，最长 12 个字符；传空串 = 改回默认显示
+void lanLobbySetNickname(const char* name);
+const char* lanLobbyMyNickname();
+const char* lanLobbyPeerNickname(uint32_t id);
+int  lanLobbyPeerAvatar(uint32_t id);		// 0..7（外观页选的表情头像）
+
 // ---- 邀请 / 接受 ----
-// 参数：table —— 球台 0..7；targetId —— 邀请哪个玩家；itemMode —— 经典/道具；bo —— 1/3/5/7
+// 参数：table —— 球台 0..7；targetId —— 邀请哪个玩家（0 = 公开邀请，任意空闲玩家都可接受）；
+//       itemMode —— 经典/道具；bo —— 1/3/5/7
 // 返回 int：1 = 已发出，0 = 失败
 int  lanLobbyInvite(int table, uint32_t targetId, bool itemMode, int bo);
 int  lanLobbyInvite(int table);            // 兼容旧接口：自动挑第一个空闲玩家
 void lanLobbyCancelInvite();               // 取消自己发出的邀请
 int  lanLobbyMyInviteTable();              // 我发出的邀请在哪张台；-1 = 没有
-uint32_t lanLobbyMyInviteTarget();         // 我邀请的玩家 id
+uint32_t lanLobbyMyInviteTarget();         // 我邀请的玩家 id（0 = 公开邀请）
 int  lanLobbyMyInviteItem();               // 邀请里定的模式
 int  lanLobbyMyInviteBo();                 // 邀请里定的赛制
-// 发给我的邀请（还没被我接受/拒绝）
+// 发给我的邀请（还没被我接受/拒绝；公开邀请 targetId=0 也会命中）
 bool lanLobbyIncomingInvite(uint32_t* fromId, int* table, bool* itemMode, int* bo);
+// 枚举所有发给我的邀请（按玩家顺序；公开邀请和指定邀请都算，供左上角邀请列表点击）
+int  lanLobbyIncomingInviteCount();
+bool lanLobbyIncomingInviteAt(int idx, uint32_t* fromId, int* table, bool* itemMode, int* bo,
+                              uint32_t* targetId);
 // 兼容旧接口：发给我的邀请在哪张台；-1 = 没有（不是发给我的邀请不算）
 int  lanLobbyPeerInviteTable();
-// 接受邀请：table = 当前站的球台；传 -1 表示不要求当前站位（面板按钮直接接受）
+// 接受邀请：table = 当前站的球台；传 -1 表示不要求当前站位（面板按钮 / 邀请列表直接接受）
 bool lanLobbyAccept(int table);
+// 接受指定玩家发来的邀请（左上角邀请列表点「接受」用）
+bool lanLobbyAcceptFrom(uint32_t fromId, int table);
+// 公开邀请已经点了接受、正在等发起人确认（多个玩家同时接受时只会有一个人成功开局）
+bool lanLobbyPublicWait();
 // 房间里所有可见的邀请信号（用于 HUD 提示「谁在几号台邀请谁」）：
 // 返回 true 时写出发起人 / 球台 / 被邀请人（可能是自己发出的）
 bool lanLobbyActiveInvite(uint32_t& fromId, int& table, uint32_t& targetId);

@@ -31,6 +31,7 @@ struct HallPeerRig {
 	bool visible;
 	glm::vec3 lastPos;
 	glm::vec3 bodyShown;
+	int avatarShown;
 };
 static HallPeerRig peerRigs[HALL_PEER_MAX] = {};
 static void hideAllPeerRigs()
@@ -268,6 +269,7 @@ void hallWalkEnter()
 		avatarBuilt = true;
 	}
 	setBodyColor(avatar, lookLocal.body);
+	setFaceAvatar(avatar, lookLocal.avatar);		// 馆内自己的脸也贴外观页选的头像
 
 	hallWalkPos = glm::vec3(0.0f, 0.0f, 7.4f);		// 站在馆内靠前（离前墙约 4 米，留出相机在身后的空间），面朝馆内
 	lastPos = hallWalkPos;
@@ -414,7 +416,10 @@ void hallWalkUpdate(float dt)
 // ---------------------------------------------------------------------------
 void hallWalkApplyLook()
 {
-	if (avatarBuilt) setBodyColor(avatar, lookLocal.body);
+	if (avatarBuilt) {
+		setBodyColor(avatar, lookLocal.body);
+		setFaceAvatar(avatar, lookLocal.avatar);	// 外观页换头像立刻生效
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +438,8 @@ void hallWalkApplyLook()
 //   count —— int，在线人数（0 ~ 5）
 //   pos/yaw/body —— 每个玩家的脚底位置 / 朝向 / 身体颜色（和网络层 peer 列表一一对应）
 // ---------------------------------------------------------------------------
-void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, const glm::vec3* bodyColor, float dt)
+void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, const glm::vec3* bodyColor,
+	const int* avatarIdx, float dt)
 {
 	if (count < 0) count = 0;
 	if (count > HALL_PEER_MAX) count = HALL_PEER_MAX;
@@ -448,12 +454,16 @@ void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, con
 		}
 		const glm::vec3& p = pos[i];
 		const glm::vec3& bc = bodyColor[i];
+		int av = (avatarIdx != NULL) ? avatarIdx[i] : 0;
+		av = ((av % 8) + 8) % 8;
 		if (!pr.built) {
 			char name[32];
 			snprintf(name, sizeof(name), "联机玩家%d", i + 1);
 			pr.rig = buildPerson(name, rootNode, p, glm::vec3(0.80f, 0.28f, 0.24f), yawDeg[i]);
 			setBodyColor(pr.rig, bc);
+			setFaceAvatar(pr.rig, av);				// 联机玩家也贴对方选的表情头像
 			pr.bodyShown = bc;
+			pr.avatarShown = av;
 			pr.built = true;
 			pr.visible = true;
 			pr.lastPos = p;
@@ -461,6 +471,10 @@ void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, con
 		if (pr.bodyShown.r != bc.r || pr.bodyShown.g != bc.g || pr.bodyShown.b != bc.b) {
 			setBodyColor(pr.rig, bc);
 			pr.bodyShown = bc;
+		}
+		if (pr.avatarShown != av) {
+			setFaceAvatar(pr.rig, av);
+			pr.avatarShown = av;
 		}
 		if (!pr.visible) {
 			pr.visible = true;
@@ -491,10 +505,11 @@ void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, con
 void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt)
 {
 	if (!on) {
-		hallWalkPeersSync(0, NULL, NULL, NULL, dt);
+		hallWalkPeersSync(0, NULL, NULL, NULL, NULL, dt);
 		return;
 	}
-	hallWalkPeersSync(1, &pos, &yawDeg, &bodyColor, dt);
+	int av = lookRemote.avatar;
+	hallWalkPeersSync(1, &pos, &yawDeg, &bodyColor, &av, dt);
 }
 
 // ---------------------------------------------------------------------------

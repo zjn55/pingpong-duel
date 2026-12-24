@@ -119,6 +119,7 @@ void lookApplyFaces()
 	else {
 		setFaceAiLevel(oth, aiLevel);				// 单机：AI 难度对应的文字头像
 	}
+	hallWalkApplyLook();							// 球馆里操控的角色头像也立刻跟着换
 }
 
 void lookApplyBodies()
