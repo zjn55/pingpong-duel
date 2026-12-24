@@ -20,6 +20,13 @@ const float GRAVITY = 9.8f;
 Ball ball;
 SceneNode* ballNode = NULL;
 
+// 联机方案 A：击球事件序号 + 最近一次出球状态（主机快照里带给客机本地起飞用）
+static uint32_t gLaunchSeq = 0;
+static BallLaunchRecord gLastLaunch;
+
+uint32_t ballLaunchCount() { return gLaunchSeq; }
+const BallLaunchRecord& ballLastLaunch() { return gLastLaunch; }
+
 // 弧顶高度（相对台面）：放高球最高，扣杀最平
 const float ACTION_APEX[3] = { 1.10f, 0.55f, 0.32f };
 // 落点纵深（离球网多远）：高球可以打深；正常居中；扣杀打深一点才能又平又快，
@@ -95,6 +102,15 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float p
 	ball.bouncedOn[1] = false;
 	ball.lastBounceSide = -1;
 	ball.lifeTime = 0.0f;
+
+	// 记录这一拍，供主机快照把「击球事件」发给客机，让客机从同一初速度本地起飞
+	gLaunchSeq++;
+	gLastLaunch.seq = gLaunchSeq;
+	gLastLaunch.from = from;
+	gLastLaunch.vel = vel;
+	gLastLaunch.hitter = hitter;
+	gLastLaunch.power = power;
+
 	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间；
 	// 用轻 / 中 / 重三种采样覆盖连续力度区间，并让音量随力度轻微变化，避免所有球一个响度
 	// 连续音色过渡：0.90 纯轻音，1.00 纯中音，1.20 纯重音，中间按权重交叉混合两套采样；
@@ -113,6 +129,60 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float p
 		if (u > 0.001f) audioPlay("hit_heavy", 0.98f * u);
 	}
 	syncBallNode();
+}
+
+// ---------------------------------------------------------------------------
+// 联机方案 A：静默写入球的完整物理状态
+// 参数：pos / vel —— 球心位置与速度；active / held —— 是否在飞 / 是否握在手里；
+//       lastHitter —— 最近击球者；bounced0/1 —— 两边台面是否已经弹过；
+//       lastBounceSide —— 最近弹台半场；lifeTime —— 本拍已飞时长
+// 说明：不播放击球音效，只用于客机同步持球/死球/纠偏，之后照常由 ballStep 本地推进。
+// ---------------------------------------------------------------------------
+void ballApplyState(const glm::vec3& pos, const glm::vec3& vel, bool active, bool held,
+	int lastHitter, bool bounced0, bool bounced1, int lastBounceSide, float lifeTime)
+{
+	ball.pos = pos;
+	ball.vel = vel;
+	ball.active = active;
+	ball.held = held;
+	ball.lastHitter = lastHitter;
+	ball.bouncedOn[0] = bounced0;
+	ball.bouncedOn[1] = bounced1;
+	ball.lastBounceSide = lastBounceSide;
+	ball.lifeTime = lifeTime;
+	syncBallNode();
+}
+
+// ---------------------------------------------------------------------------
+// 确定性状态指纹（FNV-1a）：把球的浮点位和标志位压成一个 32 位数
+// 主机快照和客机本地模拟在同一 tick 算出来的值必须相同；不同就触发一次纠偏。
+// ---------------------------------------------------------------------------
+static void hashBytes(uint32_t& h, const void* data, size_t n)
+{
+	const unsigned char* p = (const unsigned char*)data;
+	for (size_t i = 0; i < n; i++) {
+		h ^= (uint32_t)p[i];
+		h *= 16777619u;
+	}
+}
+
+uint32_t ballStateHash()
+{
+	uint32_t h = 2166136261u;
+	float f[7] = { ball.pos.x, ball.pos.y, ball.pos.z,
+		ball.vel.x, ball.vel.y, ball.vel.z, ball.lifeTime };
+	hashBytes(h, f, sizeof(f));
+	uint8_t b[5] = {
+		(uint8_t)(ball.active ? 1 : 0),
+		(uint8_t)(ball.held ? 1 : 0),
+		(uint8_t)(ball.lastHitter & 0xFF),
+		(uint8_t)(ball.bouncedOn[0] ? 1 : 0),
+		(uint8_t)(ball.bouncedOn[1] ? 1 : 0)
+	};
+	hashBytes(h, b, sizeof(b));
+	int8_t lbs = (int8_t)ball.lastBounceSide;
+	hashBytes(h, &lbs, sizeof(lbs));
+	return h;
 }
 
 // ---------------------------------------------------------------------------

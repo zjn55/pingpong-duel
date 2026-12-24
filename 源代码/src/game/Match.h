@@ -256,6 +256,9 @@ void matchSetNetMode(bool on, int localSide);
 bool matchIsNetMode();
 // 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
 void matchSetTickInput(int side, int mx, int mz);
+// 联机客机本地预测自己的走位：按和主机 updateNetMove 同一套 speed/边界/球桌碰撞
+// 参数：side —— int，本机在球台哪一侧（0/1）；mx/mz —— int，方向；dt —— float，固定 tick 时长
+void matchNetLocalMove(int side, int mx, int mz, float dt);
 
 // ---- 客机专用：只推进动画，不跑玩法 ----
 // 参数：dt —— float，本帧时间

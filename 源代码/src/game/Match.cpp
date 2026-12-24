@@ -188,6 +188,26 @@ void matchSetTickInput(int side, int mx, int mz)
 	tickMZ[side] = (mz < -1) ? -1 : ((mz > 1) ? 1 : mz);
 }
 
+// ---------------------------------------------------------------------------
+// 联机客机：本地预测自己的走位
+// 参数：side —— int，本机在球台哪一侧（0 近端 / 1 远端，-1 观战不预测）
+//       mx/mz —— int，这一 tick 的左右/前后方向（-1/0/+1）
+//       dt —— float，固定 tick 时长（NET_TICK_DT）
+// 说明：和主机 updateNetMove 里「自己这一侧」用同一套 moveBy（速度、活动范围、
+//       球桌碰撞完全一致）；等主机快照回来时只在大偏差/挥拍/重置时硬同步，
+//       小偏差说明只是网络延迟，不把已经往前走的人往回拉。
+// ---------------------------------------------------------------------------
+static void moveBy(int side, int mx, int mz, float dt);
+
+void matchNetLocalMove(int side, int mx, int mz, float dt)
+{
+	if (side < 0 || side > 1) return;
+	PlayerState& ps = stateOf(side);
+	if (ps.swing > 0.0f) return;
+	if (match.pointPause > 0.0f) return;
+	moveBy(side, mx, mz, dt);
+}
+
 // 动作（0 高球 / 1 正常 / 2 扣杀）→ 关键帧组（0 高球 / 1 扣杀 / 2 普通）
 static int swingTypeForAction(int a)
 {
@@ -317,6 +337,7 @@ static const int   ITEM_EFFECT_TURNS = 2;		// 释放后只吃 2 个得分回合�
 static void updatePlayerMove(float dt);
 static void updateNetMove(float dt);
 static void updateSlide(int side, float dt);
+static void moveBy(int side, int mx, int mz, float dt);
 
 // 有人放出道具就 +1，快照打包时看它变没变，变了就给客机塞一个「道具音效」事件
 static int itemSfxCounter = 0;
