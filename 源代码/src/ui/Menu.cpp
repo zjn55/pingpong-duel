@@ -121,13 +121,14 @@ static NetLocalIP netMyIP[8];
 static int  netMyIPCount = 0;
 static float netMyIPTimer = 10.0f;	// 初值给大一点，进页面第一帧就取一次
 
-// ---- 服务器联机页（房间号 + 自动读取的服务器地址）----
-// 服务器地址不再让玩家手输：由「一键开房.bat」把公网地址写进 exe 同目录的
-// server_addr.txt；客机把房主发来的地址复制到剪贴板后打开本页也会自动读取。
-static char srvAddr[64] = "";			// 自动读取到的服务器地址（host:port）
+// ---- 服务器联机页（服务器地址 + 房间号，均可手输，也支持自动读取）----
+// 服务器地址可从环境变量 / server_addr.txt / 剪贴板自动读取，也可以直接点击
+// 地址框手动输入或 Ctrl+V 粘贴；手动改过的地址不会被后台自动读取覆盖。
+static char srvAddr[64] = "";			// 服务器地址（host:port）
 static char srvCode[8] = "";			// 6 位房间号（大写字母 + 数字）
-static int  srvFocus = 1;				// 只剩房间号输入框可编辑（1）
-static bool srvFresh[2] = { false, false };	// true = 下一笔输入整体替换旧内容（只用 [1]）
+static int  srvFocus = 1;				// 0 = 服务器地址框，1 = 房间号框
+static bool srvFresh[2] = { false, false };	// true = 下一笔输入整体替换旧内容
+static bool srvAddrTouched = false;		// true = 玩家手动改过地址，自动读取不再覆盖
 static bool srvCodeBad = false;			// true = 房间号不是 6 位
 static float srvCursorT = 0.0f;			// 光标闪烁计时
 static float srvAutoTimer = 10.0f;		// 自动读取地址的节拍（进页面立刻读一次）
@@ -286,7 +287,8 @@ static void srvExeDir(char* out, int cap)
 
 // 自动刷新服务器地址（以及空着时的房间号）
 // 参数：readClipboard —— bool，true = 本地文件都没有时读剪贴板
-static void srvAutoRefresh(bool readClipboard)
+//       forceAddr —— bool，true = 即使玩家手动改过/正在编辑，也强制用读取结果覆盖（仅点「刷新」且地址为空时用）
+static void srvAutoRefresh(bool readClipboard, bool forceAddr = false)
 {
 	char found[64] = "";
 	const char* env = getenv("PINGPONG_SERVER_ADDR");
@@ -307,7 +309,9 @@ static void srvAutoRefresh(bool readClipboard)
 	if (readClipboard && gWindow != NULL) clip = glfwGetClipboardString(gWindow);
 	if (found[0] == '\0' && clip != NULL) srvExtractAddr(clip, found, (int)sizeof(found));
 
-	if (found[0] != '\0' && strcmp(found, srvAddr) != 0) {
+	// 玩家手动输入 / 正在编辑地址框时，别让后台自动读取把字覆盖掉
+	bool canFillAddr = forceAddr || (!srvAddrTouched && srvFocus != 0);
+	if (found[0] != '\0' && canFillAddr && strcmp(found, srvAddr) != 0) {
 		snprintf(srvAddr, sizeof(srvAddr), "%s", found);
 		srvFresh[0] = false;
 		std::cout << "[服务器联机] 已自动读取服务器地址：" << srvAddr << std::endl;
@@ -1322,7 +1326,6 @@ void menuUpdate(float dt, double mx, double my)
 	// 远程联机页：推进游戏内启动的中继 / cpolar 状态机
 	bool hostBusy = false;
 	if (menuPage == MP_NET && netTab == 1) {
-		srvFocus = 1;
 		srvCfgTimer += dt;
 		if (srvCfgTimer >= 1.0f) {
 			srvCfgTimer = 0.0f;
@@ -1335,6 +1338,7 @@ void menuUpdate(float dt, double mx, double my)
 			srvHostPending = true;
 			snprintf(srvAddr, sizeof(srvAddr), "%s", serverHostAddr());
 			srvFresh[0] = false;
+			srvAddrTouched = false;
 		}
 		// 本机建房失败（极少见）：关掉后台中继，恢复成可重试的状态
 		if (serverHostState() == 3 && !srvHostPending && netStatusCode() == 3) {
@@ -1524,7 +1528,9 @@ static float drawGlyphText(const char* s, float x, float y, float h, bool keepCa
 //       text  —— const char*，框里的内容
 //       fresh —— bool，true = 下一笔会整体替换（光标贴最左边）
 //       keepCase —— bool，true = 地址框（保留小写），false = 房间号（转大写）
-static void drawInputBox(const Rect& r, bool focus, const char* text, bool fresh, bool keepCase = false)
+//       placeholderTex —— const char*，空内容时的灰底提示贴图（可为 NULL）
+static void drawInputBox(const Rect& r, bool focus, const char* text, bool fresh, bool keepCase = false,
+	const char* placeholderTex = NULL)
 {
 	hudSetAdditive(false);
 	hudDrawRect(r.x, r.y, r.w, r.h, 0.10f, 0.13f, 0.18f, 0.95f);
@@ -1541,6 +1547,14 @@ static void drawInputBox(const Rect& r, bool focus, const char* text, bool fresh
 	float avail = r.w - 28.0f;
 	float need = measureGlyphText(text, gh);
 	if (need > avail && need > 1.0f) gh *= avail / need;
+	if (text[0] == '\0' && placeholderTex != NULL) {
+		float ph = r.h - 18.0f;
+		float pw2 = hudWidth(placeholderTex, ph);
+		if (pw2 > avail && pw2 > 0.0f) ph *= avail / pw2;
+		hudSetAdditive(true);
+		drawHudImage(placeholderTex, r.x + 14.0f, r.y + (r.h - ph) * 0.5f, ph);
+		hudSetAdditive(false);
+	}
 	float tw = drawGlyphText(text, r.x + 14.0f, r.y + (r.h - gh) * 0.5f, gh, keepCase);
 
 	if (focus && fmod(srvCursorT, 1.0f) < 0.62f) {
@@ -2045,40 +2059,13 @@ void menuDraw()
 			drawHudImage("m_srv_addr", netWanAddrBox.x, netWanAddrBox.y - labH - 4.0f, labH);
 			{
 				float autoH = 14.0f;
-				float autoW = hudWidth("m_srv_auto", autoH);
-				drawHudImage("m_srv_auto", netWanAddrBox.x + netWanAddrBox.w - autoW,
+				float autoW = hudWidth("m_srv_tip", autoH);
+				drawHudImage("m_srv_tip", netWanAddrBox.x + netWanAddrBox.w - autoW,
 					netWanAddrBox.y - labH - 2.0f, autoH);
 			}
 
-			// 服务器地址：只读，自动从 server_addr.txt / 剪贴板读进来，不再手输
-			hudSetAdditive(false);
-			hudDrawRect(netWanAddrBox.x, netWanAddrBox.y, netWanAddrBox.w, netWanAddrBox.h,
-				0.07f, 0.10f, 0.14f, 0.90f);
-			{
-				float bb = 1.5f;
-				float br = 0.24f, bg = 0.44f, bbl = 0.50f;
-				hudDrawRect(netWanAddrBox.x, netWanAddrBox.y, netWanAddrBox.w, bb, br, bg, bbl, 0.80f);
-				hudDrawRect(netWanAddrBox.x, netWanAddrBox.y + netWanAddrBox.h - bb, netWanAddrBox.w, bb, br, bg, bbl, 0.80f);
-				hudDrawRect(netWanAddrBox.x, netWanAddrBox.y, bb, netWanAddrBox.h, br, bg, bbl, 0.80f);
-				hudDrawRect(netWanAddrBox.x + netWanAddrBox.w - bb, netWanAddrBox.y, bb, netWanAddrBox.h, br, bg, bbl, 0.80f);
-			}
-			if (srvAddr[0] != '\0') {
-				float gh = netWanAddrBox.h - 14.0f;
-				float avail = netWanAddrBox.w - 28.0f;
-				float need = measureGlyphText(srvAddr, gh);
-				if (need > avail && need > 1.0f) gh *= avail / need;
-				drawGlyphText(srvAddr, netWanAddrBox.x + 14.0f,
-					netWanAddrBox.y + (netWanAddrBox.h - gh) * 0.5f, gh, true);
-			}
-			else {
-				float th = 16.0f;
-				float tw = hudWidth("m_srv_auto_none", th);
-				float maxW = netWanAddrBox.w - 28.0f;
-				if (tw > maxW && tw > 0.0f) th *= maxW / tw;
-				hudSetAdditive(true);
-				drawHudImage("m_srv_auto_none", netWanAddrBox.x + 14.0f,
-					netWanAddrBox.y + (netWanAddrBox.h - th) * 0.5f, th);
-			}
+			// 服务器地址：可点击手动输入 / Ctrl+V 粘贴；空着时也会自动读 server_addr.txt / 剪贴板
+			drawInputBox(netWanAddrBox, srvFocus == 0, srvAddr, srvFresh[0], true, "m_srv_need_addr");
 			hudSetAdditive(true);
 
 			drawHudImage("m_srv_code", netWanCodeBox.x, netWanCodeBox.y - labH - 4.0f, labH);
@@ -2151,6 +2138,15 @@ void menuDraw()
 				drawButton(netWanHostBtn, "m_srv_host", 21.0f, false);
 			}
 			drawButton(netWanJoinBtn, "m_srv_join", 21.0f, false);
+			// 一句话说明：房主把地址 + 6 位房间号一起发给客机，客机填好后点「进入房间」
+			{
+				float tipH = 15.0f;
+				float tipW = hudWidth("m_srv_tip2", tipH);
+				float maxW = pwd - 80.0f;
+				if (tipW > maxW && tipW > 0.0f) { tipH *= maxW / tipW; tipW = maxW; }
+				hudSetAdditive(true);
+				drawHudImage("m_srv_tip2", (W - tipW) * 0.5f, py + 513.0f, tipH);
+			}
 
 			// 状态行：和「返回」并排，靠左
 			const char* st = NULL;
@@ -2568,7 +2564,9 @@ bool menuClick(double x, double y)
 			srvFocus = 1;
 			srvAddr[0] = '\0';
 			srvCode[0] = '\0';
+			srvFresh[0] = false;
 			srvFresh[1] = false;
+			srvAddrTouched = false;
 			srvCodeBad = false;
 			srvAutoTimer = 10.0f;
 			srvCfgOk = serverHostConfigured();
@@ -2795,6 +2793,13 @@ bool menuClick(double x, double y)
 		}
 		// ---- 远程面板 ----
 		else {
+			if (netWanAddrBox.has(x, y)) {			// 点地址框：手动输入 / 粘贴服务器地址
+				srvFocus = 0;
+				srvFresh[0] = true;
+				srvAddrTouched = true;
+				srvCursorT = 0.0f;
+				return true;
+			}
 			if (netWanCodeBox.has(x, y)) {
 				srvFocus = 1;
 				srvFresh[1] = true;
@@ -2802,11 +2807,15 @@ bool menuClick(double x, double y)
 				srvCursorT = 0.0f;
 				return true;
 			}
-			if (netWanRefreshBtn.has(x, y)) {			// 刷新：重新读地址，再同步问一次「服务器上有哪些房」
-				srvAutoRefresh(true);
-				if (srvAddr[0] != '\0') {
+			if (netWanRefreshBtn.has(x, y)) {			// 刷新：地址空着就重读一次，再问服务器上有哪些房
+				if (srvAddr[0] == '\0') srvAutoRefresh(true, true);
+				if (srvAddrValid(srvAddr)) {
 					netRelayListRooms(srvAddr, 0.8f);
 					audioPlay("ui", 0.45f);
+				}
+				else {
+					srvFocus = 0;
+					srvFresh[0] = true;
 				}
 				return true;
 			}
@@ -2819,7 +2828,7 @@ bool menuClick(double x, double y)
 					strncpy_s(srvCode, sizeof(srvCode), netRelayListCode(i), _TRUNCATE);
 					srvFresh[1] = false;
 					srvCodeBad = false;
-					if (srvAddr[0] != '\0') netBeginServerJoin(srvAddr, srvCode);
+					if (srvAddrValid(srvAddr)) netBeginServerJoin(srvAddr, srvCode);
 					return true;
 				}
 			}
@@ -2832,6 +2841,8 @@ bool menuClick(double x, double y)
 					srvHostPending = false;
 					srvAddr[0] = '\0';
 					srvCode[0] = '\0';
+					srvFresh[0] = false;
+					srvAddrTouched = false;
 					srvAutoTimer = 10.0f;
 					std::cout << "[联机] 已取消服务器房间" << std::endl;
 				}
@@ -2846,6 +2857,8 @@ bool menuClick(double x, double y)
 					dropNetSession();			// 清掉上一次失败 / 连接状态，但不动 ServerHost（下面单独重启）
 					srvHostPending = false;
 					srvAddr[0] = '\0';
+					srvFresh[0] = false;
+					srvAddrTouched = false;
 					srvCodeBad = false;
 					serverHostShutdown();
 					serverHostBegin();
@@ -2853,13 +2866,17 @@ bool menuClick(double x, double y)
 				return true;
 			}
 			if (netWanJoinBtn.has(x, y)) {				// 进入房间
-				if (srvAddr[0] == '\0') srvAutoRefresh(true);
-				if (srvAddr[0] != '\0' && strlen(srvCode) == 6) {
+				if (srvAddr[0] == '\0') srvAutoRefresh(true, true);
+				if (!srvAddrValid(srvAddr)) {
+					srvFocus = 0;
+					srvFresh[0] = true;
+				}
+				else if (strlen(srvCode) == 6) {
 					srvCodeBad = false;
 					srvFresh[1] = false;
 					netBeginServerJoin(srvAddr, srvCode);
 				}
-				else if (srvAddr[0] != '\0') {
+				else {
 					srvCodeBad = true;
 					srvFocus = 1;
 					srvFresh[1] = true;
@@ -2873,6 +2890,7 @@ bool menuClick(double x, double y)
 			dropNetSession();
 			serverHostShutdown();
 			srvHostPending = false;
+			srvAddrTouched = false;
 			audioPlay("ui", 0.4f);
 			menuPage = MP_NET_CHOOSE;
 			return true;
@@ -2985,11 +3003,15 @@ bool menuPaste()
 		return true;
 	}
 
-	// 服务器页：地址框已经不要了，粘贴优先从文字里提取地址 + 6 位房间号
+	// 服务器页：粘贴优先从文字里提取地址 + 6 位房间号；单独粘地址/房间号也都支持
 	if (menuPage == MP_NET && netTab == 1) {
 		char a[64], c[8];
 		bool gotA = srvExtractAddr(raw, a, (int)sizeof(a));
-		if (gotA) snprintf(srvAddr, sizeof(srvAddr), "%s", a);
+		if (gotA) {
+			snprintf(srvAddr, sizeof(srvAddr), "%s", a);
+			srvAddrTouched = true;			// 粘进来的地址也算手动输入，别被自动读取覆盖
+			srvFresh[0] = false;
+		}
 		if (srvExtractCode(raw, c, (int)sizeof(c))) {
 			snprintf(srvCode, sizeof(srvCode), "%s", c);
 			srvFresh[1] = false;
@@ -3110,6 +3132,7 @@ bool menuKey(int key)
 			dropNetSession();
 			serverHostShutdown();
 			srvHostPending = false;
+			srvAddrTouched = false;
 			menuPage = MP_NET_CHOOSE;
 		}
 		else if (menuPage == MP_DIFFICULTY && fromHall) {
@@ -3238,63 +3261,115 @@ bool menuKey(int key)
 			return true;			// 局域网 tab 把其它键都吃掉，别漏到比赛逻辑
 		}
 
-		// ============ 远程：服务器地址自动读取，键盘只改 6 位房间号 ============
-		char* buf = srvCode;
-		size_t cap = 6;
-		bool& fresh = srvFresh[1];
-
-		char ch = 0;
-		if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
-			ch = (char)('A' + (key - GLFW_KEY_A));		// 房间号一律大写，口头报号不容易错
-		}
-		else if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)          ch = (char)('0' + (key - GLFW_KEY_0));
-		else if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)    ch = (char)('0' + (key - GLFW_KEY_KP_0));
-
-		if (ch != 0) {
-			if (fresh) { buf[0] = '\0'; fresh = false; }
-			size_t n = strlen(buf);
-			if (n < cap) {
-				buf[n] = ch;
-				buf[n + 1] = '\0';
-			}
+		// ============ 远程：地址框和房间号框都能输入，Tab 切换焦点 ============
+		if (key == GLFW_KEY_TAB) {
+			srvFocus = (srvFocus == 0) ? 1 : 0;
+			srvFresh[srvFocus] = true;
+			srvCursorT = 0.0f;
 			srvCodeBad = false;
-			srvFresh[1] = false;
 			return true;
 		}
 
-		if (key == GLFW_KEY_BACKSPACE) {
-			if (fresh) { buf[0] = '\0'; }		// 还没输入过：一下清空旧内容
-			else {
+		if (srvFocus == 0) {
+			char ch = 0;
+			if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)              ch = (char)('a' + (key - GLFW_KEY_A));
+			else if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)         ch = (char)('0' + (key - GLFW_KEY_0));
+			else if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)   ch = (char)('0' + (key - GLFW_KEY_KP_0));
+			else if (key == GLFW_KEY_PERIOD || key == GLFW_KEY_KP_DECIMAL) ch = '.';
+			else if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT) ch = '-';
+			else if (key == GLFW_KEY_SEMICOLON) ch = ':';	// 不用按 Shift，直接打冒号
+
+			if (ch != 0) {
+				if (srvFresh[0]) { srvAddr[0] = '\0'; srvFresh[0] = false; }
+				size_t n = strlen(srvAddr);
+				if (n + 1 < sizeof(srvAddr)) {
+					srvAddr[n] = ch;
+					srvAddr[n + 1] = '\0';
+				}
+				srvAddrTouched = true;
+				return true;
+			}
+			if (key == GLFW_KEY_BACKSPACE) {
+				if (srvFresh[0]) {
+					srvAddr[0] = '\0';
+					srvFresh[0] = false;
+				}
+				else {
+					size_t n = strlen(srvAddr);
+					if (n > 0) srvAddr[n - 1] = '\0';
+				}
+				srvAddrTouched = true;
+				return true;
+			}
+			if (key == GLFW_KEY_DELETE) {
+				srvAddr[0] = '\0';
+				srvFresh[0] = false;
+				srvAddrTouched = true;
+				return true;
+			}
+		}
+		else {
+			char* buf = srvCode;
+			size_t cap = 6;
+			bool& fresh = srvFresh[1];
+
+			char ch = 0;
+			if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
+				ch = (char)('A' + (key - GLFW_KEY_A));		// 房间号一律大写，口头报号不容易错
+			}
+			else if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)          ch = (char)('0' + (key - GLFW_KEY_0));
+			else if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9)    ch = (char)('0' + (key - GLFW_KEY_KP_0));
+
+			if (ch != 0) {
+				if (fresh) { buf[0] = '\0'; fresh = false; }
 				size_t n = strlen(buf);
-				if (n > 0) buf[n - 1] = '\0';
+				if (n < cap) {
+					buf[n] = ch;
+					buf[n + 1] = '\0';
+				}
+				srvCodeBad = false;
+				srvFresh[1] = false;
+				return true;
 			}
-			srvFresh[1] = false;
-			srvCodeBad = false;
-			return true;
-		}
 
-		if (key == GLFW_KEY_DELETE) {
-			buf[0] = '\0';
-			srvFresh[1] = false;
-			srvCodeBad = false;
-			return true;
-		}
+			if (key == GLFW_KEY_BACKSPACE) {
+				if (fresh) { buf[0] = '\0'; }		// 还没输入过：一下清空旧内容
+				else {
+					size_t n = strlen(buf);
+					if (n > 0) buf[n - 1] = '\0';
+				}
+				srvFresh[1] = false;
+				srvCodeBad = false;
+				return true;
+			}
 
-		if (key == GLFW_KEY_TAB) return true;	// 只剩房间号一个输入框，Tab 不再切焦点
+			if (key == GLFW_KEY_DELETE) {
+				buf[0] = '\0';
+				srvFresh[1] = false;
+				srvCodeBad = false;
+				return true;
+			}
+		}
 
 		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
-			if (srvAddr[0] == '\0') srvAutoRefresh(true);
-			if (strlen(srvCode) == 6 && srvAddr[0] != '\0') {
+			if (srvAddr[0] == '\0') srvAutoRefresh(true, true);
+			if (!srvAddrValid(srvAddr)) {
+				srvFocus = 0;
+				srvFresh[0] = true;
+				srvCursorT = 0.0f;
+				srvCodeBad = false;
+				return true;
+			}
+			if (strlen(srvCode) == 6) {
 				srvCodeBad = false;
 				srvFresh[1] = false;
 				netBeginServerJoin(srvAddr, srvCode);	// 填了 6 位房间号 = 进房
 			}
-			else if (srvCode[0] == '\0' && srvAddr[0] != '\0') {
-				netBeginServerHost(srvAddr, srvBo);		// 房间号空着回车 = 建房
-			}
 			else {
 				srvCodeBad = true;
+				srvFocus = 1;
 				srvFresh[1] = true;
+				srvCursorT = 0.0f;
 			}
 			return true;
 		}
