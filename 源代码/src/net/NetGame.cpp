@@ -1,14 +1,13 @@
 // ===========================================================================
-// net/NetGame.cpp —— 联机上层（A 方案：主机权威 + 快照）
+// net/NetGame.cpp —— 联机上层（方案 A：主机权威 + 本地球物理模拟 + 事件校验）
 //
 // 职责划分：
-//   主机（host，0 号位）：唯一跑物理的一方。每帧推进比赛、把世界拍成快照发出去；
-//                         客机发来的按键在这里被当作「1 号位的人」直接执行。
-//   客机（client，1 号位）：不跑任何玩法。每帧把自己的按键发出去，收到快照就照着摆，
-//                         再用 matchVisualTick() 把挥拍动画、走路动作在本地补上。
-//
-// 为什么不做本地预测：局域网 RTT 通常 1~3 ms，客机看到的球只落后一帧（16 ms），
-// 比预测算错再回滚要省事得多，也不会出现「球被拉回去」的观感。
+//   主机（host，0 号位）：跑比分/规则/发球击球判定，固定 120Hz 推进 matchUpdate；
+//                         每帧把世界快照、最近一次击球事件和球状态哈希发给客机。
+//   客机（client，1+ 号位）：自己的操作照常发给主机；球用主机下发的击球事件与
+//                         初速度在本机跑同一套 ballStep（120Hz），不每帧抄球坐标；
+//                         自己的走位本地预测，快照只在大偏差/重置时拉回。
+//   纠偏：快照里的球状态哈希与客机本地不一致时，才用主机球状态覆盖一次。
 // ===========================================================================
 #include "NetGame.h"
 #include "NetNull.h"
@@ -134,6 +133,25 @@ static bool   gPrevBounce[2] = { false, false };
 static int    gPrevScoreP = 0, gPrevScoreAI = 0;
 static int    gPrevItemSfx = 0;				// 上一帧的道具音效计数（每局开局同步一次，别把上一局的带进来）
 static uint32_t gSnapTick = 0;
+
+// ---------------------------------------------------------------------------
+// 方案 A：主机固定物理 tick + 击球事件；客机本地球模拟 + 自己走位预测
+// ---------------------------------------------------------------------------
+static uint32_t gHostTick = 0;				// 主机固定 120Hz 物理 tick（快照 tick 就是它）
+static BallLaunchRecord gPendingLaunch;		// 最近一次击球/发球事件（随每份快照重复携带）
+static uint32_t gPendingLaunchTick = 0;		// 那一拍发生在主机的第几个 tick
+
+static uint32_t gClientLaunchSeq = 0;		// 客机已收到的最新击球事件序号
+static uint32_t gClientBallTick = 0;		// 客机本地模拟推进到主机的第几个 tick
+static uint32_t gClientLastSnapTick = 0;	// 已应用的最新快照 tick（丢弃乱序旧包）
+static bool     gClientBallSimOn = false;	// 客机当前是否在本地跑 ballStep
+static uint32_t gClientBallCorrections = 0;	// 哈希对不上 / 追不上而纠偏的次数
+static uint32_t gClientBallSteps = 0;		// 客机本地推进的 tick 数（自检日志）
+static uint32_t gClientOwnSnaps = 0;		// 客机自己走位被主机硬拉回次数（自检日志）
+static float    gClientMoveAccum = 0.0f;	// 客机本地走位预测的固定步长累加器
+static int      gClientLastMx = 0;			// 这一帧客机自己的方向键（用于本地预测）
+static int      gClientLastMz = 0;
+static bool     gClientPrevHeld = false;	// 上一份快照里球是否在手里（检测下一球重置）
 
 // 自检
 static bool gBot = false;
@@ -1260,6 +1278,20 @@ void netBeginMatchNow()
 	gSnapTick = 0;
 	gClientFrame = 0;
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) gSlotTick[i] = 0;
+	gHostTick = 0;
+	gPendingLaunch = BallLaunchRecord();
+	gPendingLaunchTick = 0;
+	gClientLaunchSeq = 0;
+	gClientBallTick = 0;
+	gClientLastSnapTick = 0;
+	gClientBallSimOn = false;
+	gClientBallCorrections = 0;
+	gClientBallSteps = 0;
+	gClientOwnSnaps = 0;
+	gClientMoveAccum = 0.0f;
+	gClientLastMx = 0;
+	gClientLastMz = 0;
+	gClientPrevHeld = false;
 	gPrevHitter = -1.0f;
 	gPrevBounce[0] = gPrevBounce[1] = false;
 	gPrevScoreP = 0;
@@ -1560,11 +1592,11 @@ static void decodeSwingInput(int code, int& action, int& zone, int& tier, int& t
 static float timingOffsetFromCode(int timingCode)
 {
 	switch (timingCode) {
-	case 0: return 0.0f;		// 最佳时机：力度 1.30
-	case 1: return 0.08f;		// 正常偏早：力度约 1.14
-	case 2: return -0.08f;		// 正常偏晚：力度约 1.14
-	case 3: return 0.20f;		// 勉强偏早：力度 0.90
-	default: return -0.20f;		// 勉强偏晚：力度 0.90
+	case 0: return 0.0f;		// 最佳时机：力度 1.20
+	case 1: return 0.08f;		// 正常偏早：新曲线力度约 1.11
+	case 2: return -0.08f;		// 正常偏晚：新曲线力度约 1.17
+	case 3: return 0.20f;		// 勉强偏早：新曲线力度约 0.90
+	default: return -0.20f;		// 勉强偏晚：新曲线力度约 1.01
 	}
 }
 
@@ -1717,14 +1749,35 @@ static void sendSnapshot(float dt)
 {
 	NetSnapshotPkt p;
 	memset(&p, 0, sizeof(p));
-	p.tick = ++gSnapTick;
+	gSnapTick++;
+	p.tick = gHostTick;
 
 	p.ball.x = ball.pos.x;
 	p.ball.y = ball.pos.y;
 	p.ball.z = ball.pos.z;
+	p.ball.vx = ball.vel.x;
+	p.ball.vy = ball.vel.y;
+	p.ball.vz = ball.vel.z;
+	p.ball.lifeTime = ball.lifeTime;
 	p.ball.active = ball.active ? 1 : 0;
 	p.ball.held = ball.held ? 1 : 0;
 	p.ball.lastHitter = (uint8_t)ball.lastHitter;
+	p.ball.bounced0 = ball.bouncedOn[0] ? 1 : 0;
+	p.ball.bounced1 = ball.bouncedOn[1] ? 1 : 0;
+	p.ball.lastBounceSide = (int8_t)ball.lastBounceSide;
+	p.ballHash = ballStateHash();
+
+	// 最近一次击球事件：客机看到新序号就在这里本地起飞，不用每帧抄球坐标
+	p.launchSeq = gPendingLaunch.seq;
+	p.launchTick = gPendingLaunchTick;
+	p.launchX = gPendingLaunch.from.x;
+	p.launchY = gPendingLaunch.from.y;
+	p.launchZ = gPendingLaunch.from.z;
+	p.launchVX = gPendingLaunch.vel.x;
+	p.launchVY = gPendingLaunch.vel.y;
+	p.launchVZ = gPendingLaunch.vel.z;
+	p.launchPower = gPendingLaunch.power;
+	p.launchHitter = (uint8_t)gPendingLaunch.hitter;
 
 	p.side[0].x = playerState.pos.x;
 	p.side[0].z = playerState.pos.z;
@@ -1826,29 +1879,154 @@ static void sendSnapshot(float dt)
 }
 
 // ---------------------------------------------------------------------------
-// 客机：把快照照着摆到场景上（不做任何物理解算）
+// 方案 A：客机球同步
+//   · 正常对局：本地 ballStep 按主机 tick 推进；主机快照只带「最近击球事件」
+//     和「状态哈希」，哈希对不上或落后太多才用主机球状态纠偏；
+//   · 持球 / 死球 / 猜球 / 选道具：直接照抄主机球状态，避免客机自己算错流程。
+// ---------------------------------------------------------------------------
+static void copySnapshotBall(const NetBallSnap& b)
+{
+	ballApplyState(glm::vec3(b.x, b.y, b.z), glm::vec3(b.vx, b.vy, b.vz),
+		b.active != 0, b.held != 0, (int)b.lastHitter,
+		b.bounced0 != 0, b.bounced1 != 0, (int)b.lastBounceSide, b.lifeTime);
+}
+
+static void stepClientBallTicks(uint32_t count)
+{
+	for (uint32_t i = 0; i < count && i < 40; i++) {
+		if (ball.active) ballStep(NET_TICK_DT);
+		gClientBallTick++;
+		gClientBallSteps++;
+	}
+}
+
+static void simulateClientBall(const NetSnapshotPkt& p)
+{
+	bool localPhase = (p.coinPhase == 0 && p.pickPhase == 0);
+	if (!localPhase) {
+		// 猜球 / 选道具阶段：流程由主机推进，球位直接照抄
+		if (p.launchSeq != 0) gClientLaunchSeq = p.launchSeq;
+		copySnapshotBall(p.ball);
+		gClientBallTick = p.tick;
+		gClientBallSimOn = false;
+		return;
+	}
+
+	bool newLaunch = (p.launchSeq != 0 && p.launchSeq != gClientLaunchSeq);
+	if (newLaunch) {
+		// 新的一拍：用主机发来的出球点 + 初速度在本地重新起飞，再追平到当前 tick
+		gClientLaunchSeq = p.launchSeq;
+		ballLaunch(glm::vec3(p.launchX, p.launchY, p.launchZ),
+			glm::vec3(p.launchVX, p.launchVY, p.launchVZ),
+			(int)p.launchHitter, p.launchPower);
+
+		uint32_t extra = (p.tick >= p.launchTick) ? (p.tick - p.launchTick) : 0;
+		gClientBallTick = p.launchTick;
+		if (extra + 1 <= 40) {
+			// 主机在击球发生的那个 tick 末尾已经跑过一次 ballStep，所以 +1
+			stepClientBallTicks(extra + 1);
+			gClientBallTick = p.tick;		// 追平后本地状态对应的就是当前快照 tick
+			gClientBallSimOn = true;
+		}
+		else {
+			// 落后太久（比如断网一会儿）：直接用权威状态起飞
+			copySnapshotBall(p.ball);
+			gClientBallTick = p.tick;
+			gClientBallSimOn = (p.ball.active != 0 && p.ball.held == 0);
+			gClientBallCorrections++;
+			std::cout << "[联机] 客机击球追帧过远，已用主机球状态校正（落后 " << (extra + 1) << " tick）" << std::endl;
+		}
+	}
+	else if (gClientBallSimOn && p.ball.active != 0 && p.ball.held == 0) {
+		if (p.tick > gClientBallTick) {
+			uint32_t d = p.tick - gClientBallTick;
+			if (d <= 40) {
+				stepClientBallTicks(d);		// 正常每帧 1~2 tick
+			}
+			else {
+				copySnapshotBall(p.ball);
+				gClientBallTick = p.tick;
+				gClientBallCorrections++;
+				std::cout << "[联机] 客机球模拟落后 " << d << " tick，已用主机球状态校正" << std::endl;
+			}
+		}
+	}
+	else {
+		// 球在手里 / 死球 / 还没发球：直接照抄；下一拍击球事件来了再本地起飞
+		copySnapshotBall(p.ball);
+		gClientBallTick = p.tick;
+		gClientBallSimOn = (p.ball.active != 0 && p.ball.held == 0);
+	}
+
+	// 同一 tick 的确定性指纹核对：对不上才纠偏，平时不打断本地球模拟
+	if (gClientBallSimOn && p.tick == gClientBallTick && ballStateHash() != p.ballHash) {
+		gClientBallCorrections++;
+		if (gClientBallCorrections <= 3 || gClientBallCorrections % 120 == 0) {
+			std::cout << "[联机] 客机球状态哈希不一致，已用主机状态纠偏（累计 "
+				<< gClientBallCorrections << " 次，tick " << p.tick << "）"
+				<< " 本地 位置=(" << ball.pos.x << "," << ball.pos.y << "," << ball.pos.z
+				<< ") 速度=(" << ball.vel.x << "," << ball.vel.y << "," << ball.vel.z
+				<< ") 活=" << (ball.active ? 1 : 0) << " 飞时=" << ball.lifeTime
+				<< " | 主机 位置=(" << p.ball.x << "," << p.ball.y << "," << p.ball.z
+				<< ") 速度=(" << p.ball.vx << "," << p.ball.vy << "," << p.ball.vz
+				<< ") 活=" << (int)p.ball.active << " 飞时=" << p.ball.lifeTime
+				<< std::endl;
+		}
+		copySnapshotBall(p.ball);
+		gClientBallTick = p.tick;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 客机：把快照照着摆到场景上（方案 A：球本地模拟，自己走位本地预测）
 // ---------------------------------------------------------------------------
 static void applySnapshot(const NetSnapshotPkt& p)
 {
-	ball.pos = glm::vec3(p.ball.x, p.ball.y, p.ball.z);
-	ball.active = (p.ball.active != 0);
-	ball.held = (p.ball.held != 0);
-	ball.lastHitter = p.ball.lastHitter;
+	// UDP 可能乱序：旧 tick 的快照直接丢掉，别把新状态盖回去
+	if (p.tick < gClientLastSnapTick) return;
+	gClientLastSnapTick = p.tick;
 
-	playerState.pos.x = p.side[0].x;
-	playerState.pos.z = p.side[0].z;
-	playerState.swing = p.side[0].swing;
-	playerState.swingType = p.side[0].swingType;
+	// 方案 A：球由本地球物理模拟推进（新击球事件 / 纠偏在这里处理）
+	simulateClientBall(p);
 
-	aiState.pos.x = p.side[1].x;
-	aiState.pos.z = p.side[1].z;
-	// 挥拍进度：swing 是「剩余时间」，越小表示挥得越靠后。
-	// 客机本地已经先演了一点，主机快照是权威值但可能比本地旧一帧，
-	// 直接照抄会让手臂往回缩一下，所以取两者里更靠后的那个。
-	float sw = p.side[1].swing;
-	if (aiState.swing > 0.0f && sw > 0.0f && sw > aiState.swing) sw = aiState.swing;
-	aiState.swing = sw;
-	aiState.swingType = p.side[1].swingType;
+	// 玩家位置：自己这一侧本地预测优先，只在挥拍/得分停顿/偏差太大/新一球重置时拉回；
+	// 对面位置仍以主机快照为准。
+	bool heldStarted = (p.ball.held != 0) && !gClientPrevHeld;
+	gClientPrevHeld = (p.ball.held != 0);
+
+	bool own0 = gAmPlaying && gMyPlaySide == 0;
+	bool own1 = gAmPlaying && gMyPlaySide == 1;
+	{
+		glm::vec3 target(p.side[0].x, playerState.pos.y, p.side[0].z);
+		float d = glm::length(target - playerState.pos);
+		bool force = (p.side[0].swing > 0.0f) || p.pointPause > 0.0f || p.coinPhase > 0
+			|| heldStarted || d > 0.9f;
+		if (!own0 || force) {
+			if (own0) gClientOwnSnaps++;
+			playerState.pos.x = p.side[0].x;
+			playerState.pos.z = p.side[0].z;
+		}
+		playerState.swing = p.side[0].swing;
+		playerState.swingType = p.side[0].swingType;
+	}
+	{
+		glm::vec3 target(p.side[1].x, aiState.pos.y, p.side[1].z);
+		float d = glm::length(target - aiState.pos);
+		bool force = (p.side[1].swing > 0.0f) || p.pointPause > 0.0f || p.coinPhase > 0
+			|| heldStarted || d > 0.9f;
+		if (!own1 || force) {
+			if (own1) gClientOwnSnaps++;
+			aiState.pos.x = p.side[1].x;
+			aiState.pos.z = p.side[1].z;
+		}
+		// 挥拍进度：swing 是「剩余时间」，越小表示挥得越靠后。
+		// 客机本地已经先演了一点，主机快照是权威值但可能比本地旧一帧，
+		// 直接照抄会让手臂往回缩一下，所以取两者里更靠后的那个。
+		float sw = p.side[1].swing;
+		if (aiState.swing > 0.0f && sw > 0.0f && sw > aiState.swing) sw = aiState.swing;
+		aiState.swing = sw;
+		aiState.swingType = p.side[1].swingType;
+	}
 
 	bool scoreChanged = (p.scoreP != match.scorePlayer || p.scoreAI != match.scoreAI);
 	match.scorePlayer = p.scoreP;
@@ -1917,8 +2095,8 @@ static void applySnapshot(const NetSnapshotPkt& p)
 		p.shrinkTurns0, p.shrinkTurns1,
 		p.powerTurns0, p.powerTurns1);
 
-	if (p.evt & 1) audioPlay("hit", 0.75f);
-	if (p.evt & 2) audioPlay("bounce", 0.5f);
+	// 击球 / 落台音效已由客机本地 ballLaunch / ballStep 播放，这里不再重复播；
+	// 得分和道具释放仍由主机事件触发。
 	if (p.evt & 4) audioPlay("round", 0.5f);
 	if (p.evt & 8) audioPlay("item", 0.72f);		// 对面放道具了，这边也听得见
 
@@ -1926,7 +2104,9 @@ static void applySnapshot(const NetSnapshotPkt& p)
 	if (gSnapCount % 300 == 0) {
 		std::cout << "[联机] 客机已收 " << gSnapCount << " 份快照，比分 "
 			<< match.scorePlayer << ":" << match.scoreAI
-			<< "（本机 side=" << gLocalSide << " inMatch=" << (gInMatch ? 1 : 0) << "）" << std::endl;
+			<< "（本机 side=" << gLocalSide << " inMatch=" << (gInMatch ? 1 : 0)
+			<< " 本地球步=" << gClientBallSteps << " 纠偏=" << gClientBallCorrections
+			<< " 走位拉回=" << gClientOwnSnaps << "）" << std::endl;
 	}
 }
 
@@ -2001,9 +2181,10 @@ static void rematchBotStep(float dt)
 // ---------------------------------------------------------------------------
 void netStep(float dt)
 {
-	// 道具赛里「谁说了算」：
-//   服务器中继（TCP）——只有主机跑规则（猜球、选道具、效果到期），客机整条流程靠快照抄；
-//   局域网直连（UDP）——两边本来就锁步各跑一份，都算「跑规则」，靠同一随机序列保持一致。
+	// 方案 A 的职责划分：
+	//   主机跑比分、发球/击球判定和固定 120Hz 物理，每帧发快照；
+	//   客机本地跑同一套 ballStep（按主机击球事件起飞，状态哈希纠偏），
+	//   自己的走位本地预测。两边都不再靠每帧硬抄球坐标。
 	netHostAuthority = !(dynamic_cast<NetTcp*>(gNet) != NULL && gNet->ready() && !gIsHost);
 
 	if (!gInMatch || !gNet->ready()) return;
@@ -2020,7 +2201,14 @@ void netStep(float dt)
 		int steps = 0;
 		while (gAccum >= NET_TICK_DT && steps < 6) {
 			if (gLanSession) applyUdpTickInput();
+			gHostTick++;
+			uint32_t seqBefore = ballLaunchCount();
 			matchUpdate(NET_TICK_DT);
+			// 这一 tick 里有人击球 / 发球：记下事件，随下一份快照发给客机本地起飞
+			if (ballLaunchCount() != seqBefore) {
+				gPendingLaunch = ballLastLaunch();
+				gPendingLaunchTick = gHostTick;
+			}
 			gAccum -= NET_TICK_DT;
 			steps++;
 		}
@@ -2047,16 +2235,33 @@ void netStep(float dt)
 		// ---- 客机：在场上的才发按键；坐椅子的只收快照 ----
 		if (gAmPlaying) {
 			NetInput in = gBot ? botInputClient() : captureLocal();
+			gClientLastMx = in.mx;
+			gClientLastMz = in.mz;
 			gClientFrame++;
 			gNet->submit(gClientFrame, in, 0, 0);
+
+			// 方案 A：自己这一侧本地先按固定 120Hz 预测走位，不等主机回包
+			float mdt = dt;
+			if (mdt > 0.05f) mdt = 0.05f;
+			gClientMoveAccum += mdt;
+			int moveSteps = 0;
+			while (gClientMoveAccum >= NET_TICK_DT && moveSteps < 6) {
+				matchNetLocalMove(gMyPlaySide, gClientLastMx, gClientLastMz, NET_TICK_DT);
+				gClientMoveAccum -= NET_TICK_DT;
+				moveSteps++;
+			}
+		}
+		else {
+			gClientLastMx = 0;
+			gClientLastMz = 0;
 		}
 
 		NetSnapshotPkt snap;
 		while (gNet->pollSnapshot(snap)) {
-			applySnapshot(snap);				// 只留最新一份，连收多份就直接覆盖
+			applySnapshot(snap);				// 球本地模拟，自己走位本地预测
 		}
 
-		matchVisualTick(dt);					// 挥拍/走路动画在本地推进，位置以快照为准
+		matchVisualTick(dt);					// 本地推挥拍/走路动画，并把本地球位置同步到场景
 
 		// 客机不跑 matchUpdate，相持数字的弹跳倒计时要自己减，否则会一直停在放大状态
 		if (match.rallyPopT > 0.0f) {
@@ -2068,8 +2273,14 @@ void netStep(float dt)
 	}
 
 	if (gAutoExitFrames > 0 && gSnapTick >= (uint32_t)gAutoExitFrames) {
-		std::cout << "[联机] 自检结束：已发 " << gSnapTick << " 帧快照，比分 "
-			<< match.scorePlayer << ":" << match.scoreAI << std::endl;
+		std::cout << "[联机] 自检结束：已跑 " << gSnapTick << " 帧，比分 "
+			<< match.scorePlayer << ":" << match.scoreAI;
+		if (!gIsHost) {
+			std::cout << "，本地球步=" << gClientBallSteps
+				<< "，纠偏=" << gClientBallCorrections
+				<< "，走位拉回=" << gClientOwnSnaps;
+		}
+		std::cout << std::endl;
 		gQuit = true;
 		gAutoExitFrames = 0;
 	}

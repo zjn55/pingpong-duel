@@ -42,9 +42,27 @@ extern const float ACTION_DEPTH[3][2];	// 每种动作的落点纵深范围（�
 void ballInit(SceneNode* node);
 void ballReset();										// 收起来（不显示）
 void ballHoldAt(const glm::vec3& handPos);				// 发球前握在手里，跟随手
-// 参数：power —— float，连续击球力度倍率（0.90~1.30），用于选择对应强度的击球音效
+// 参数：power —— float，连续击球力度倍率（0.90~1.20），用于选择对应强度的击球音效
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power = 1.0f);	// 给速度起飞
 void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
+
+// ---- 联机方案 A：击球事件 + 本地球状态 ----
+// 每次 ballLaunch 都让序号 +1；主机把新序号连同出球状态发给客机，客机本地重新起飞。
+struct BallLaunchRecord
+{
+	uint32_t seq = 0;
+	glm::vec3 from = glm::vec3(0.0f);
+	glm::vec3 vel = glm::vec3(0.0f);
+	int hitter = 0;
+	float power = 1.0f;
+};
+uint32_t ballLaunchCount();						// 累计击球/发球次数（只增不减）
+const BallLaunchRecord& ballLastLaunch();		// 最近一次击球/发球的完整出球状态
+// 客机纠偏 / 同步持球、死球状态用：静默写入球的全部物理状态（不触发击球音效）
+void ballApplyState(const glm::vec3& pos, const glm::vec3& vel, bool active, bool held,
+	int lastHitter, bool bounced0, bool bounced1, int lastBounceSide, float lifeTime);
+// 球当前状态的确定性指纹：主机和客机按同一 tick 算出来应完全相等，用来发现算歪
+uint32_t ballStateHash();
 
 // ---- 轨迹解算 ----
 // 由「起点 + 想落到的区域 + 动作 + 力度」算出初速度
@@ -55,7 +73,7 @@ void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power);
 
 // 连续力度版：动作（高球 / 正常 / 扣杀）仍按球的高度自动选，并保留各自的弧线与落点深浅；
-// power 是整体速度倍率（含道具加成与时机力度 0.90~1.30）：高球弧顶与正常/扣杀弧线随力度连续变化，
+// power 是整体速度倍率（含道具加成与时机力度 0.90~1.20）：高球弧顶与正常/扣杀弧线随力度连续变化，
 // power=1.0 时与原版无档位轨迹完全一致；aimErrX 是左右偏差（米，世界坐标）；
 // depthDelta 是纵深偏差（米，正 = 更深/更长，负 = 更短）。
 glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zone,

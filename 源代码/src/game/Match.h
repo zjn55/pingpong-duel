@@ -161,8 +161,8 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机连续决定力度（0.90~1.30，不再分档）----
-	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.30，只由时机决定，不含道具加成）
+	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.20，不再分档）----
+	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.20，只由时机决定，不含道具加成）
 	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
 	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
@@ -191,12 +191,12 @@ void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
 // ---- 击球时机 → 连续力度 ----
-// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.30 之间连续变化，不再分三档。
+// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.20 之间连续变化，不再分三档。
 extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
-extern const float SHOT_POWER_WINDOW;			// 时机偏差达到 ±200ms 时力度降到最低 0.90
+extern const float SHOT_POWER_WINDOW;			// ±200ms 失误归一化窗口（力度仍继续平滑渐近）
 int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
-float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.30 ~ 0.90
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.20 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
@@ -204,8 +204,9 @@ float matchSweetTimeLeft(int side, bool& valid);
 void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 玩家按 J / K / L 击球：落点 zone 由按键决定，击球方式取消手动分类，
-// 按来球高度自动选（低的挑高球 / 中间正常打 / 高的扣杀），而且整个判定窗里会跟着球高动态重挑。
-int autoSwingActionForHeight(float ballY);	// 单看球高选动作（0 高球 / 1 正常 / 2 扣杀）
+// 按球飞到击球点的高度自动选（高的扣杀 / 其余正常打），时机只决定连续力度、不改变动作。
+int autoSwingActionForHeight(float ballY);	// 按球到达击球平面的高度选动作（1 正常 / 2 扣杀）
+int autoSwingActionForCurrentBall(int side);	// 按球自然飞到击球平面的高度选这一拍动作（与按键时机无关）
 bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
 // 带时机偏差的自动挥拍入口（玩家按下 / AI / 联机转发走这里）；tier 仅为旧联机字节兼容保留，不参与力度
 bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);
@@ -255,6 +256,9 @@ void matchSetNetMode(bool on, int localSide);
 bool matchIsNetMode();
 // 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
 void matchSetTickInput(int side, int mx, int mz);
+// 联机客机本地预测自己的走位：按和主机 updateNetMove 同一套 speed/边界/球桌碰撞
+// 参数：side —— int，本机在球台哪一侧（0/1）；mx/mz —— int，方向；dt —— float，固定 tick 时长
+void matchNetLocalMove(int side, int mx, int mz, float dt);
 
 // ---- 客机专用：只推进动画，不跑玩法 ----
 // 参数：dt —— float，本帧时间
