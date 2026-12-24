@@ -260,6 +260,13 @@ New-UiText "你先发球" "m_coin_win.png" 34 4 -Alpha
 New-UiText "对方先发球" "m_coin_lose.png" 34 4 -Alpha
 New-UiText "球藏在左边" "m_coin_side_l.png" 24 4 -Alpha
 New-UiText "球藏在右边" "m_coin_side_r.png" 24 4 -Alpha
+New-UiText "左" "m_coin_left.png" 48 4 -Alpha
+New-UiText "右" "m_coin_right.png" 48 4 -Alpha
+New-UiText "按 J" "m_coin_key_j.png" 20 4 -Alpha
+New-UiText "按 L" "m_coin_key_l.png" 20 4 -Alpha
+New-UiText "?" "m_coin_q.png" 54 4 -Alpha
+New-UiText "球在这里" "m_coin_ball_tag.png" 19 4 -Alpha
+New-UiText "J / L 或点击卡片选择" "m_coin_pick_tip.png" 18 4 -Alpha
 New-UiText "轮到你选道具" "m_pick_you.png" 26 4 -Alpha
 New-UiText "对方正在选道具…" "m_pick_foe_turn.png" 26 4 -Alpha
 New-UiText "等待场上玩家选道具…" "m_pick_watch.png" 24 4 -Alpha

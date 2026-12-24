@@ -1021,56 +1021,151 @@ static const char* itemTexName(int kind)
 }
 
 // ---------------------------------------------------------------------------
-// 猜球定发球：开局那一下（中间一块深色面板，猜完显示结果）
+// 画一个实心圆（HUD 只有矩形，这里用一条条水平细矩形拼出圆，用来画「球」）
+// 参数：cx/cy —— 圆心；r —— 半径；r/g/b/a —— 颜色
+// ---------------------------------------------------------------------------
+static void hudDrawCircle(float cx, float cy, float r, float cr, float cg, float cb, float ca)
+{
+	const int N = 18;
+	for (int i = 0; i < N; i++) {
+		float t0 = (float)i / (float)N * 2.0f - 1.0f;
+		float t1 = (float)(i + 1) / (float)N * 2.0f - 1.0f;
+		float tm = (t0 + t1) * 0.5f;
+		float hw = sqrtf(1.0f - tm * tm) * r;
+		if (hw < 0.5f) hw = 0.5f;
+		float y0 = cy + t0 * r - 0.5f;
+		float y1 = cy + t1 * r + 0.5f;
+		hudDrawRect(cx - hw, y0, hw * 2.0f, y1 - y0, cr, cg, cb, ca);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 开局猜球：统一布局（绘制与鼠标点击判定共用）
+// 参数：cx/hs —— 屏幕中心与 HUD 缩放；其余为输出：面板 + 左右两张卡片位置尺寸
+// ---------------------------------------------------------------------------
+static void coinLayout(float& cx, float& hs, float& px, float& py, float& pw, float& ph,
+	float& cw, float& ch, float& gap, float& sx, float& cardY)
+{
+	cx = WIDTH * 0.5f;
+	hs = HEIGHT / 640.0f;
+	if (hs < 0.85f) hs = 0.85f;
+	pw = 720.0f * hs;
+	ph = 380.0f * hs;
+	px = cx - pw * 0.5f;
+	py = 86.0f * hs;
+	cw = 230.0f * hs;
+	ch = 198.0f * hs;
+	gap = 56.0f * hs;
+	sx = cx - (2.0f * cw + gap) * 0.5f;
+	cardY = py + 100.0f * hs;
+}
+
+// 开局猜球：鼠标点中左/右哪张卡（0 左 / 1 右；没点中 -1）
+int coinHudHitCard(float mx, float my)
+{
+	float cx, hs, px, py, pw, ph, cw, ch, gap, sx, cardY;
+	coinLayout(cx, hs, px, py, pw, ph, cw, ch, gap, sx, cardY);
+	for (int i = 0; i < 2; i++) {
+		float x = sx + (float)i * (cw + gap);
+		if (mx >= x && mx <= x + cw && my >= cardY && my <= cardY + ch) return i;
+	}
+	return -1;
+}
+
+// ---------------------------------------------------------------------------
+// 猜球定发球：开局那一下（左右两张可见卡片 + 藏球/猜球/揭晓结果）
 // 参数：cx —— float，屏幕中心 x；hs —— float，HUD 缩放倍率
+// 说明：藏球方选左/右卡，猜球方在两张卡里猜；猜完两边都亮出球在哪张卡下面。
 // ---------------------------------------------------------------------------
 static void drawCoinHud(float cx, float hs)
 {
-	float pw = 640.0f * hs, ph = 236.0f * hs;
-	float px = cx - pw * 0.5f, py = HEIGHT * 0.26f;
+	float lcx, lhs, px, py, pw, ph, cw, ch, gap, sx, cardY;
+	coinLayout(lcx, lhs, px, py, pw, ph, cw, ch, gap, sx, cardY);
 
-	// 这块整体走「普通 alpha 混合」：贴图是 -Alpha 生成的（白笔画 + 透明底），
-	// 以前用加色混合画，笔画的亮度全被背景吃掉，压在球台 / 记分牌上就发灰看不清。
 	hudSetAdditive(false);
 
-	// 底板加深，上下各压一条青色细边，把文字从场景里「框」出来
+	// 面板底 + 上下青色细边
 	hudDrawRect(px, py, pw, ph, 0.02f, 0.04f, 0.07f, 0.93f);
 	hudDrawRect(px, py, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
 	hudDrawRect(px, py + ph - 2.0f * hs, pw, 2.0f * hs, 0.42f, 0.80f, 0.94f, 0.85f);
 
-	drawHudCenter("m_coin_title", cx, py + 20.0f * hs, 40.0f * hs);
+	drawHudCenter("m_coin_title", lcx, py + 8.0f * hs, 34.0f * hs);
 
-	int localSide = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+	int rawLocal = netInMatch() ? netLocalPlaySide() : 0;
+	bool spectating = (rawLocal < 0);
+	int localSide = spectating ? 0 : rawLocal;
+	bool localIsHider = (!spectating && localSide == match.coinHider);
+	bool localIsGuesser = (!spectating && localSide == match.coinGuesser);
 
+	// 轮次说明 + 倒计时
 	if (match.coinPhase == 1 || match.coinPhase == 2) {
-		// 当前轮到自己 / 对方：藏球方先选左/右，猜球方再猜左/右
-		const char* tip;
-		if (match.coinPhase == 1) {
-			tip = (localSide == match.coinHider) ? "m_coin_tip_hide" : "m_coin_wait_hide";
-		}
-		else {
-			tip = (localSide == match.coinGuesser) ? "m_coin_tip" : "m_coin_wait_guess";
-		}
-		drawHudCenter(tip, cx, py + 88.0f * hs, 26.0f * hs);
-		// 倒计时细条：6 秒内完成，越少越短
-		float w = 400.0f * hs;
+		const char* tip = "m_coin_wait_hide";
+		if (match.coinPhase == 1) tip = localIsHider ? "m_coin_tip_hide" : "m_coin_wait_hide";
+		else tip = localIsGuesser ? "m_coin_tip" : "m_coin_wait_guess";
+		drawHudCenter(tip, lcx, py + 50.0f * hs, 22.0f * hs);
+
+		float bw = 360.0f * hs;
+		float bx = lcx - bw * 0.5f;
+		float by = py + 82.0f * hs;
 		float k = match.coinClock / 6.0f;
 		if (k < 0.0f) k = 0.0f;
 		if (k > 1.0f) k = 1.0f;
-		hudDrawRect(cx - w * 0.5f, py + 154.0f * hs, w, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.9f);
-		hudDrawRect(cx - w * 0.5f, py + 154.0f * hs, w * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
+		hudDrawRect(bx, by, bw, 8.0f * hs, 0.10f, 0.14f, 0.20f, 0.92f);
+		hudDrawRect(bx, by, bw * k, 8.0f * hs, 0.45f, 0.85f, 0.95f, 0.95f);
 		int sec = (int)ceilf(match.coinClock);
 		if (sec < 0) sec = 0;
-		drawHudNumberSolid(sec, cx + w * 0.5f + 16.0f * hs, py + 144.0f * hs, 26.0f * hs,
+		drawHudNumberSolid(sec, bx + bw + 12.0f * hs, by - 9.0f * hs, 22.0f * hs,
 			0.85f, 0.96f, 1.0f, 0.95f);
 	}
+
+	// 藏球方在选完后 / 猜完后才看到球；猜球方在猜之前看不到球在哪边
+	bool canPick = (match.coinPhase == 1 && localIsHider) || (match.coinPhase == 2 && localIsGuesser);
+	bool showBall = (match.coinSide >= 0) && (localIsHider || match.coinPhase == 3);
+
+	static const char* SIDE_TEX[2] = { "m_coin_left", "m_coin_right" };
+	static const char* KEY_TEX[2] = { "m_coin_key_j", "m_coin_key_l" };
+	for (int i = 0; i < 2; i++) {
+		float x = sx + (float)i * (cw + gap);
+		float y = cardY;
+		float bx = x + cw * 0.5f;
+		bool selected = showBall && (match.coinSide == i);
+
+		hudDrawRect(x, y, cw, ch, selected ? 0.08f : 0.04f, selected ? 0.12f : 0.07f,
+			selected ? 0.12f : 0.11f, 0.96f);
+
+		// 边框：揭晓球在那边 → 金色；轮到自己选 → 亮青色；其余暗灰
+		float br = 0.28f, bg = 0.34f, bb = 0.42f, ba = 0.85f;
+		if (selected) { br = 1.0f; bg = 0.82f; bb = 0.30f; ba = 0.98f; }
+		else if (canPick) { br = 0.45f; bg = 0.88f; bb = 0.98f; ba = 0.95f; }
+		hudDrawRect(x, y, 3.0f * hs, ch, br, bg, bb, ba);
+		hudDrawRect(x + cw - 3.0f * hs, y, 3.0f * hs, ch, br, bg, bb, ba);
+		hudDrawRect(x, y, cw, 3.0f * hs, br, bg, bb, ba);
+		hudDrawRect(x, y + ch - 3.0f * hs, cw, 3.0f * hs, br, bg, bb, ba);
+
+		drawHudCenter(SIDE_TEX[i], bx, y + 16.0f * hs, 38.0f * hs);
+
+		if (selected) {
+			// 球在这张卡下面：画一个金色球 + 文字标注
+			hudDrawCircle(bx, y + 108.0f * hs, 30.0f * hs, 1.0f, 0.80f, 0.22f, 1.0f);
+			hudDrawCircle(bx - 8.0f * hs, y + 100.0f * hs, 7.0f * hs, 1.0f, 0.96f, 0.78f, 0.90f);
+			drawHudCenter("m_coin_ball_tag", bx, y + 150.0f * hs, 19.0f * hs);
+		}
+		else if (canPick) {
+			// 还没揭晓：显示大问号 + 按键提示（也可直接点击卡片）
+			drawHudCenter("m_coin_q", bx, y + 66.0f * hs, 44.0f * hs);
+			drawHudCenter(KEY_TEX[i], bx, y + 138.0f * hs, 20.0f * hs);
+		}
+	}
+
+	// 底部：操作提示 / 揭晓结果
+	if (match.coinPhase == 1 || match.coinPhase == 2) {
+		drawHudCenter("m_coin_pick_tip", lcx, py + 312.0f * hs, 18.0f * hs);
+	}
 	else {
-		// 结果：谁先发球 + 球藏在哪边
 		bool localWon = (match.coinServFirst == localSide);
-		drawHudCenter(localWon ? "m_coin_win" : "m_coin_lose",
-			cx, py + 84.0f * hs, 34.0f * hs);
-		if (match.coinSide == 0) drawHudCenter("m_coin_side_l", cx, py + 142.0f * hs, 24.0f * hs);
-		else if (match.coinSide == 1) drawHudCenter("m_coin_side_r", cx, py + 142.0f * hs, 24.0f * hs);
+		drawHudCenter(localWon ? "m_coin_win" : "m_coin_lose", lcx, py + 300.0f * hs, 30.0f * hs);
+		if (match.coinSide == 0) drawHudCenter("m_coin_side_l", lcx, py + 342.0f * hs, 22.0f * hs);
+		else if (match.coinSide == 1) drawHudCenter("m_coin_side_r", lcx, py + 342.0f * hs, 22.0f * hs);
 	}
 
 	hudSetAdditive(true);

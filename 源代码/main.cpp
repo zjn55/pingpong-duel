@@ -359,7 +359,41 @@ static void drawHallHud()
 
 	hudBegin2DVirtual(VW, VH);
 	hudSetAdditive(true);
-	drawHudCenter("m_hall_title", VW * 0.5f, 22.0f, 30.0f);
+
+	// 右上角远程房主面板的显示条件（标题排布和后面画面板共用）
+	const char* rc = netRoomCode();
+	const char* pubAddr = serverHostAddr();
+	bool showRemoteHostPanel = lanLobbyActive() && lanLobbyRemote() && netIsHost()
+		&& rc != NULL && rc[0] != '\0' && pubAddr != NULL && pubAddr[0] != '\0';
+	// 大厅状态行统一放屏幕底部（操作提示上方）：上方要留给左上玩家列表 /
+	// 邀请列表和右上远程房间面板，居中压在顶部会互相遮挡。
+	float statusY = VH - 80.0f;
+
+	// 馆名：联机大厅里上移到玩家列表上方，并避开右上房间面板与左上房间人数
+	// （窗口较窄时标题会自动左移 / 等比缩小，不会钻到面板底下）
+	{
+		float titleH = 30.0f;
+		float titleCx = VW * 0.5f;
+		float titleY = lanLobbyActive() ? 8.0f : 22.0f;
+		if (lanLobbyActive()) {
+			float leftEdge = 150.0f;
+			float rightEdge = showRemoteHostPanel ? (VW - 280.0f - 16.0f - 12.0f) : (VW - 24.0f);
+			float avail = rightEdge - leftEdge;
+			if (avail < 120.0f) {
+				leftEdge = 24.0f;
+				avail = rightEdge - leftEdge;
+				if (avail < 80.0f) avail = 80.0f;
+			}
+			float tw = hudWidth("m_hall_title", titleH);
+			if (tw > avail && tw > 1.0f) {
+				titleH *= avail / tw;
+				tw = hudWidth("m_hall_title", titleH);
+			}
+			if (titleCx + tw * 0.5f > rightEdge) titleCx = rightEdge - tw * 0.5f;
+			if (titleCx - tw * 0.5f < leftEdge) titleCx = leftEdge + tw * 0.5f;
+		}
+		drawHudCenter("m_hall_title", titleCx, titleY, titleH);
+	}
 	if (lanLobbyActive()) {
 		// ---- 左上角：房间人数 / 最多 6 人 ----
 		{
@@ -495,10 +529,7 @@ static void drawHallHud()
 
 		// 右上角：远程联机房主信息（地址 + 6 位房间号一直显示，方便随时发给朋友）
 		{
-			const char* rc = netRoomCode();
-			const char* pubAddr = serverHostAddr();
-			if (lanLobbyActive() && lanLobbyRemote() && netIsHost()
-				&& rc != NULL && rc[0] != '\0' && pubAddr != NULL && pubAddr[0] != '\0') {
+			if (showRemoteHostPanel) {
 				float pw = 280.0f, ph = 80.0f;
 				float px = VW - pw - 16.0f, py = 18.0f;
 				hudSetAdditive(false);
@@ -547,11 +578,11 @@ static void drawHallHud()
 		uint32_t ma = 0, mb = 0;
 		int mTable = -1;
 		if (lanLobbyConnecting()) {
-			drawHudCenter("m_lan_conn", VW * 0.5f, 62.0f, 28.0f);
+			drawHudCenter("m_lan_conn", VW * 0.5f, statusY, 28.0f);
 		}
 		else if (lanLobbyPublicWait()) {
 			// 公开邀请：我已经点了接受，等发起人确认选中我（多人同时点只会成一人）
-			drawHudCenter("m_hall_wait_confirm", VW * 0.5f, 62.0f, 24.0f);
+			drawHudCenter("m_hall_wait_confirm", VW * 0.5f, statusY, 24.0f);
 		}
 		else if (hasIncoming) {
 			float h = 25.0f;
@@ -563,7 +594,7 @@ static void drawHallHud()
 				{ NULL, incTable + 1, 1.0f, 0.84f, 0.40f },
 				{ "m_sig_me_end", 0, 0, 0, 0 }
 			};
-			drawSegLine(VW * 0.5f, 62.0f, h, segs, 5);
+			drawSegLine(VW * 0.5f, statusY, h, segs, 5);
 		}
 		else if (lanLobbyActiveInvite(sigFrom, sigTable, sigTarget)) {
 			if (sigFrom == lanLobbyMyId()) {
@@ -575,7 +606,7 @@ static void drawHallHud()
 						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
 						{ "m_myinv_end", 0, 0, 0, 0 }
 					};
-					drawSegLine(VW * 0.5f, 64.0f, 23.0f, segs, 3);
+					drawSegLine(VW * 0.5f, statusY + 2.0f, 23.0f, segs, 3);
 				}
 				else {
 					HudSeg segs[5] = {
@@ -585,7 +616,7 @@ static void drawHallHud()
 						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
 						{ "m_myinv_end", 0, 0, 0, 0 }
 					};
-					drawSegLine(VW * 0.5f, 64.0f, h, segs, 5);
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 5);
 				}
 			}
 			else {
@@ -598,7 +629,7 @@ static void drawHallHud()
 						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
 						{ "m_sig_all_inv_end", 0, 0, 0, 0 }
 					};
-					drawSegLine(VW * 0.5f, 64.0f, h, segs, 5);
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 5);
 				}
 				else {
 					HudSeg segs[8] = {
@@ -611,7 +642,7 @@ static void drawHallHud()
 						{ NULL, lanLobbyPlayerNo(sigTarget), 0.55f, 0.95f, 1.0f },
 						{ "m_sig_inv_end", 0, 0, 0, 0 }
 					};
-					drawSegLine(VW * 0.5f, 64.0f, h, segs, 8);
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 8);
 				}
 			}
 		}
@@ -627,16 +658,16 @@ static void drawHallHud()
 				{ "m_match_sig_end", 0, 0, 0, 0 },
 				{ NULL, -1, 0, 0, 0 }
 			};
-			drawSegLine(VW * 0.5f, 64.0f, h, segs, 7);
+			drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 7);
 		}
 		else if (lanLobbyPeerOnline()) {
-			drawHudCenter("m_lan_peer_ok", VW * 0.5f, 62.0f, 24.0f);
+			drawHudCenter("m_lan_peer_ok", VW * 0.5f, statusY, 24.0f);
 		}
 		else if (lanLobbyDirectWaiting()) {
-			drawHudCenter("m_lan_direct_wait", VW * 0.5f, 62.0f, 19.0f);
+			drawHudCenter("m_lan_direct_wait", VW * 0.5f, statusY, 19.0f);
 		}
 		else {
-			drawHudCenter("m_lan_wait_peer", VW * 0.5f, 62.0f, 24.0f);
+			drawHudCenter("m_lan_wait_peer", VW * 0.5f, statusY, 24.0f);
 		}
 		drawHudCenter("m_lan_hint", VW * 0.5f, VH - 46.0f, 20.0f);
 	}
@@ -760,11 +791,11 @@ void display()
 		int trailNodes = 8;						// 正常基准力度（1.00）：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			// 连续力度渐近 0.90~1.20 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
+			// 连续力度渐近 0.90~1.15 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
 			float p = hs.lastShotPower;
 			if (p < 0.90f) p = 0.90f;
-			if (p > 1.20f) p = 1.20f;
-			trailNodes = 6 + (int)((p - 0.90f) / 0.30f * 8.0f + 0.5f);
+			if (p > 1.15f) p = 1.15f;
+			trailNodes = 6 + (int)((p - 0.90f) / 0.25f * 8.0f + 0.5f);
 		}
 		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
@@ -862,8 +893,8 @@ void printHelp()
 	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏；单机对局按 P 暂停 / 继续" << std::endl;
-	std::cout << "            击球方式不用选：来球够高自动扣杀，其余正常击球（贴台低球也能正常平打）" << std::endl;
-	std::cout << "            按下时机连续决定力度（90%~120%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
+	std::cout << "            击球方式不用选：低于台面的球自动放高球，来球够高自动扣杀，其余正常击球" << std::endl;
+	std::cout << "            按下时机连续决定力度（90%~115%）：越准越有力，太早 / 太晚只是变弱，不会把正常击球变成高球" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "            道具赛选道具：三张卡片轮流选（J/K/L 或点击卡片，选过的卡会变灰并标明归属），双方都选完后开下一局" << std::endl;
@@ -974,11 +1005,29 @@ static void pickCardNow(int zone)
 }
 
 // ---------------------------------------------------------------------------
+// 开局猜球：本机选左/右卡（按键或鼠标点击都走这里）
+// 参数：choice —— int，0 = 左卡 / 1 = 右卡
+// 说明：藏球方先选球藏哪边，猜球方再猜哪边；联机客机把选择报给主机判定。
+// ---------------------------------------------------------------------------
+static void coinCardNow(int choice)
+{
+	if (gameState != GS_PLAYING) return;
+	if (match.coinPhase != 1 && match.coinPhase != 2) return;
+	int ls = netInMatch() ? netLocalPlaySide() : 0;
+	if (ls < 0) return;
+	bool myTurn = (match.coinPhase == 1) ? (ls == match.coinHider) : (ls == match.coinGuesser);
+	if (!myTurn) return;
+	int zone = (choice == 0) ? 0 : 2;
+	if (netInMatch() && !netIsHost()) netPushServe(zone, 1);	// 客机把选择报给主机
+	else coinAction(ls, choice);
+}
+
+// ---------------------------------------------------------------------------
 // 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
 // 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
-//       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.20 之间连续变化（不再分档）；
+//       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.15 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛选卡片时 J/K/L = 左/中/右卡；
@@ -1001,13 +1050,8 @@ static void keyboardHitNow(int zone)
 
 	// 猜球阶段：J（左）= 选左边 / L（右）= 选右边（藏球方选放哪边，猜球方猜哪边）
 	if (match.coinPhase == 1 || match.coinPhase == 2) {
-		int ls = netInMatch() ? netLocalPlaySide() : 0;
-		if (ls < 0 || zone == 1) return;			// K 不参与
-		bool myTurn = (match.coinPhase == 1) ? (ls == match.coinHider) : (ls == match.coinGuesser);
-		if (!myTurn) return;
-		int choice = (zone == 0) ? 0 : 1;
-		if (netInMatch() && !netIsHost()) netPushServe(zone, 1);	// 客机把选择报给主机
-		else coinAction(ls, choice);
+		if (zone == 1) return;			// K 不参与
+		coinCardNow((zone == 0) ? 0 : 1);
 		return;
 	}
 	bool guest = netInMatch() && !netIsHost();
@@ -1409,6 +1453,16 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		glfwGetCursorPos(window, &rx, &ry);
 		double mx = rx, my = ry;
 		cursorToFramebuffer(window, mx, my);
+
+		// 开局猜球：左键点左/右卡片 = 选那一边（藏球 / 猜球都能点）
+		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && gameState == GS_PLAYING
+			&& (match.coinPhase == 1 || match.coinPhase == 2) && !pauseActive()) {
+			int card = coinHudHitCard((float)mx, (float)my);
+			if (card >= 0) {
+				coinCardNow(card);
+				return;
+			}
+		}
 
 		// 道具赛卡片选道具：左键点中亮着的卡片 = 选走它（不需要拖视角）
 		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && gameState == GS_PLAYING
