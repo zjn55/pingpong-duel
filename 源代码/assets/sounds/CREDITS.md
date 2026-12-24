@@ -10,15 +10,14 @@
 
 处理方式：切片、淡入淡出、音量归一化、转成 22050Hz 单声道 16 位 WAV；生成脚本为 `工具脚本/extract_free_sfx.py`。
 
-`ui.wav` 以及 `gong.wav`、`item.wav` 均来自 Mixkit 免费音效「Interface」页：
+`ui.wav`、`item.wav` 来自 Mixkit 免费音效「Interface」页：
 
 - 页面：https://mixkit.co/free-sound-effects/interface/
 - 许可：Mixkit Sound Effects Free License（免费用于商业 / 个人项目，无需注册，无需署名）
 - 具体素材：
   - `ui.wav` ← `Select click`（1109）
-  - `gong.wav` ← `Page forward single chime`（1107）
   - `item.wav` ← `Opening software interface`（2578）
 - 预览地址格式：https://assets.mixkit.co/active_storage/sfx/<id>/<id>-preview.mp3
 - 处理：裁切、尾部淡出、响度调整、转成 22050Hz 单声道 16 位 WAV；脚本为 `工具脚本/extract_ui_click.py`。
 
-`round.wav`（开局 / 回合开始提示音）取自 `v2.2.1`：本地合成的两声递进提示音（660Hz → 990Hz，约 0.55 秒），保留仓库中的原文件，不由 `extract_ui_click.py` 生成。
+`round.wav`（开局 / 回合开始提示音）与 `gong.wav`（局末 / 整场结束音效）均直接沿用 `v2.0.0` 仓库中的原文件，不由 `extract_ui_click.py` 生成。

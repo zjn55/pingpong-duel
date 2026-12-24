@@ -1560,9 +1560,9 @@ static void decodeSwingInput(int code, int& action, int& zone, int& tier, int& t
 static float timingOffsetFromCode(int timingCode)
 {
 	switch (timingCode) {
-	case 0: return 0.0f;		// 最佳时机：力度 1.30
-	case 1: return 0.08f;		// 正常偏早：力度约 1.14
-	case 2: return -0.08f;		// 正常偏晚：力度约 1.14
+	case 0: return 0.0f;		// 最佳时机：力度 1.20
+	case 1: return 0.08f;		// 正常偏早：力度约 1.15
+	case 2: return -0.08f;		// 正常偏晚：力度约 1.15
 	case 3: return 0.20f;		// 勉强偏早：力度 0.90
 	default: return -0.20f;		// 勉强偏晚：力度 0.90
 	}

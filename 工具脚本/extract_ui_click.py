@@ -7,8 +7,8 @@ Mixkit 许可：免费用于商业 / 个人项目，无需注册，无需署名�
 
 输出（16 位 PCM / 单声道 / 22050Hz WAV，放进 源代码/assets/sounds/）：
   ui.wav          ← Select click (1109)               菜单按钮点击声
-  round.wav       ← 沿用最近发布版本 v2.2.1 的两声递进提示音（不由本脚本生成）
-  gong.wav        ← Page forward single chime (1107)  赛末提示
+  round.wav       ← 沿用 v2.0.0 原文件，不由本脚本生成（开局 / 回合开始提示音）
+  gong.wav        ← 沿用 v2.0.0 原文件，不由本脚本生成（局末 / 整场结束音效）
   item.wav        ← Opening software interface (2578) 道具提示
 
 需要本机有 ffmpeg。
@@ -27,7 +27,6 @@ OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "源代
 # (输出文件, Mixkit 素材 id, 名称, ffmpeg 输入/滤镜参数)
 PICKS = [
     ("ui.wav",        1109, "Select click",                ["-t", "0.28", "-af", "afade=t=out:st=0.20:d=0.07,volume=2.0dB"]),
-    ("gong.wav",      1107, "Page forward single chime",   ["-t", "0.70", "-af", "afade=t=out:st=0.52:d=0.18,volume=2.5dB"]),
     ("item.wav",      2578, "Opening software interface",  ["-t", "0.32", "-af", "afade=t=out:st=0.24:d=0.08"]),
 ]
 

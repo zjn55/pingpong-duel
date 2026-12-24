@@ -428,11 +428,11 @@ void display()
 		int trailNodes = 8;						// 正常基准力度（1.00）：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			// 连续力度 0.90~1.30 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
+			// 连续力度 0.90~1.20 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
 			float p = hs.lastShotPower;
 			if (p < 0.90f) p = 0.90f;
-			if (p > 1.30f) p = 1.30f;
-			trailNodes = 6 + (int)((p - 0.90f) / 0.40f * 8.0f + 0.5f);
+			if (p > 1.20f) p = 1.20f;
+			trailNodes = 6 + (int)((p - 0.90f) / 0.30f * 8.0f + 0.5f);
 		}
 		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
@@ -531,7 +531,7 @@ void printHelp()
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏；单机对局按 P 暂停 / 继续" << std::endl;
 	std::cout << "            击球方式不用选：来球够高自动扣杀，其余正常击球（贴台低球也能正常平打）" << std::endl;
-	std::cout << "            按下时机连续决定力度（90%~130%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
+	std::cout << "            按下时机连续决定力度（90%~120%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
@@ -625,7 +625,7 @@ static int timingCodeFor(float offset, bool valid)
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
 // 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
-//       按下时机只决定击球质量：越靠近最佳时机力度越大，在 0.90~1.30 之间连续变化（不再分档）；
+//       按下时机只决定击球质量：越靠近最佳时机力度越大，在 0.90~1.20 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
 //       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J = 左、L = 右。

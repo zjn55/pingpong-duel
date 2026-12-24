@@ -42,7 +42,7 @@ extern const float ACTION_DEPTH[3][2];	// 每种动作的落点纵深范围（�
 void ballInit(SceneNode* node);
 void ballReset();										// 收起来（不显示）
 void ballHoldAt(const glm::vec3& handPos);				// 发球前握在手里，跟随手
-// 参数：power —— float，连续击球力度倍率（0.90~1.30），用于选择对应强度的击球音效
+// 参数：power —— float，连续击球力度倍率（0.90~1.20），用于选择对应强度的击球音效
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power = 1.0f);	// 给速度起飞
 void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 
@@ -55,7 +55,7 @@ void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 glm::vec3 solveShot(const glm::vec3& from, int side, int action, int zone, float power);
 
 // 连续力度版：动作（高球 / 正常 / 扣杀）仍按球的高度自动选，并保留各自的弧线与落点深浅；
-// power 是整体速度倍率（含道具加成与时机力度 0.90~1.30）：高球弧顶与正常/扣杀弧线随力度连续变化，
+// power 是整体速度倍率（含道具加成与时机力度 0.90~1.20）：高球弧顶与正常/扣杀弧线随力度连续变化，
 // power=1.0 时与原版无档位轨迹完全一致；aimErrX 是左右偏差（米，世界坐标）；
 // depthDelta 是纵深偏差（米，正 = 更深/更长，负 = 更短）。
 glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zone,

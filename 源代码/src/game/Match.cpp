@@ -69,24 +69,27 @@ static const float AI_WEAK_TIMING_TABLE[5] = { 0.20f, 0.15f, 0.10f, 0.05f, 0.0f 
 const float SHOT_SWEET_WINDOW = 0.040f;
 const float SHOT_NORMAL_WINDOW = 0.160f;
 const float SHOT_POWER_WINDOW = 0.200f;		// 归一化时机误差用的最大范围（±200ms）
-static const float SHOT_POWER_BASE_WINDOW = 0.130f;	// 偏差 ±130ms 以内力度接近/达到原版 1.00
-static const float SHOT_POWER_CURVE_K = 1.3862944f;	// ln(4)：让 130ms 处曲线值为 1.00
+static const float SHOT_POWER_MIN = 0.90f;	// 最差时机的最低力度（原正常击球的 90%）
+static const float SHOT_POWER_MAX = 1.20f;	// 完美时机的最高力度（原正常击球的 120%）
+static const float SHOT_POWER_BASE_WINDOW = 0.130f;	// 偏差 ±130ms 以内不追加落点/横向惩罚
 
-// 时机偏差 → 连续力度倍率：
-//   0ms（完美）       = 1.30（原正常力度的 130%）
-//   ±40ms             ≈ 1.25
-//   ±80ms             ≈ 1.14
-//   ±130ms（普通时机）= 1.00（和原版无档位击球一样）
-//   ±160ms ≈ 0.95，±200ms ≈ 0.915，更差也不会低于 0.90
+// 时机偏差 → 连续力度倍率（倒抛物线，中间平缓、两端变陡）：
+//   u = |偏差| / 200ms，p = 0.90 + 0.30 × (1 - u²)
+//   0ms（完美）       = 1.20（原正常力度的 120%）
+//   ±40ms             ≈ 1.19
+//   ±80ms             ≈ 1.15
+//   ±130ms            ≈ 1.07
+//   ±160ms            ≈ 1.01
+//   ±180ms            ≈ 0.96
+//   ±200ms 及更差      = 0.90
+// 说明：不是线性下降；中间（靠近 0ms）很平，越靠近两端（±200ms）斜率越大、掉得越快。
 // 参数：timingOffset —— float，秒，正 = 偏早 / 负 = 偏晚
-// 返回：float，0.90~1.30 之间任意连续值
+// 返回：float，0.90~1.20 之间任意连续值
 float shotPowerForTiming(float timingOffset)
 {
-	float t = fabsf(timingOffset) / SHOT_POWER_BASE_WINDOW;
-	float p = 0.90f + 0.40f * expf(-SHOT_POWER_CURVE_K * t * t);
-	if (p < 0.90f) p = 0.90f;
-	if (p > 1.30f) p = 1.30f;
-	return p;
+	float u = fabsf(timingOffset) / SHOT_POWER_WINDOW;
+	if (u > 1.0f) u = 1.0f;
+	return SHOT_POWER_MIN + (SHOT_POWER_MAX - SHOT_POWER_MIN) * (1.0f - u * u);
 }
 
 // 旧反馈用三档标签（HUD 兼容，不参与击球力度计算）
@@ -1094,12 +1097,13 @@ glm::vec3 handWorldPos(int side)
 // 所以盒子不能全挂在拍面上，要整体往下让一点，才盖得住真实来球。
 //   放高球：盒子底 0.47 / 顶 0.91，专管贴台面的低球
 //   正常　：盒子底约 0.57 / 顶约 1.21，覆盖贴台低球到中高球（低球正常平打，不再自动挑高）
-//   扣杀　：盒子底 1.10 / 顶 1.54，只管高球，低球进不来
+//   扣杀　：盒子底约 0.97 / 顶约 1.53，来球偏高点（≥1.00m）就能扣杀；
+//          原来的底 1.10 比正常来回球的实际击球点（约 0.95~1.05m）还高，几乎选不到扣杀
 // ---------------------------------------------------------------------------
 glm::vec3 reachCenterOffset(int action)
 {
 	if (action == 0) return glm::vec3(0.0f, -0.26f, 0.0f);	// 放高球：整体下移，只管低球
-	if (action == 2) return glm::vec3(0.0f, -0.05f, 0.0f);	// 扣杀：高位（击球姿势本身就高 0.32 米）
+	if (action == 2) return glm::vec3(0.0f, -0.12f, 0.0f);	// 扣杀：略抬高，覆盖 0.97m 以上高点球
 	return glm::vec3(0.0f, -0.06f, 0.0f);					// 正常击球：整体压低，贴台低球也够得到
 }
 
@@ -1113,7 +1117,7 @@ glm::vec3 reachHalfExtents(int action, bool isPlayer)
 {
 	glm::vec3 h;
 	if (action == 0)      h = glm::vec3(0.42f, 0.22f, 0.42f);	// 放高球：扁，位置低
-	else if (action == 2) h = glm::vec3(0.45f, 0.22f, 0.45f);	// 扣杀：扁，位置高
+	else if (action == 2) h = glm::vec3(0.45f, 0.28f, 0.45f);	// 扣杀：扁，位置偏高但下沿压到 0.97m
 	else                  h = glm::vec3(0.45f, 0.32f, 0.45f);	// 正常击球：上下都覆盖，贴台低球也能正常打
 	if (!isPlayer) h *= 1.12f;			// AI 的盒子略宽一点（它靠判定窗追球，不靠放大范围蒙）
 	return h;
@@ -1226,7 +1230,7 @@ static float ballHeightAtSweetPlane(int side)
 		v.y -= GRAVITY * step;
 		glm::vec3 np = p + v * step;
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
-			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {
 			p = glm::vec3(np.x, tableTop, np.z);
 			v.y = -v.y * 0.86f;
 			v.x *= 0.99f;
@@ -1294,7 +1298,7 @@ float matchSweetTimeLeft(int side, bool& valid)
 		v.y -= GRAVITY * step;
 		glm::vec3 np = p + v * step;
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
-			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {
 			p = glm::vec3(np.x, tableTop, np.z);
 			v.y = -v.y * 0.86f;
 			v.x *= 0.99f;
@@ -1420,12 +1424,12 @@ bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
 // 参数：ballY —— float，球到达甜区平面时的球心高度（米）
 // 返回：int，0 高球 / 1 正常 / 2 扣杀
 // 说明：玩家自动选动作只用「正常击球 / 扣杀」两种，不再自动挑高球：
-//       来球高过扣杀下沿（1.10m）就扣杀，其余全部正常击球（贴台低球也能平打）。
-//       时机只决定连续力度（0.90~1.30），不参与动作选择，避免轻档突然变成高球。
+//       正常来回球在击球点的自然高度多在 0.95~1.05m，到达 1.00m 就算偏高点，自动扣杀；
+//       其余正常击球（贴台低球也能平打）。时机只决定连续力度（0.90~1.20），不参与动作选择。
 // ---------------------------------------------------------------------------
 int autoSwingActionForHeight(float ballY)
 {
-	if (ballY >= 1.10f) return 2;		// 高球：扣杀
+	if (ballY >= 1.00f) return 2;		// 偏高来球：扣杀
 	return 1;							// 其余：正常击球（含贴台低球）
 }
 
@@ -1472,12 +1476,12 @@ bool sideSwingAuto(int side, int zone)
 //   3) 出球点直接用球当前的位置，绝不挪动球。
 // ---------------------------------------------------------------------------
 // 把「按下时机偏差」换算成连续球速倍率、左右误差与纵深误差
-// 说明：以原版无档位正常击球为基准：普通时机（±130ms 以内）就是原版的 1.00 力度，
-//       几乎不额外加减深度或横向误差；越接近最佳时机力度越高（最高 1.30），
-//       偏差明显超出正常范围后才降到 0.90 左右，并逐步增加出界/回短的惩罚。
+// 说明：越接近最佳时机力度越高（最高 1.20），偏差明显超出普通范围后才降到 0.90 左右，
+//       同时逐步叠加偏短/偏长与少量左右误差；误差上限收紧到不会把球直接推出台外，
+//       避免「明明打到了却突然飞出桌面」的随机失分。
 // 参数：ps        —— const PlayerState&，含 pendingTiming / powerMul
 //       power     —— float&，输出最终速度倍率（含道具力量加成）
-//       timingPower —— float&，输出纯时机力度（0.90~1.30，用于拖尾 / 音效）
+//       timingPower —— float&，输出纯时机力度（0.90~1.20，用于拖尾 / 音效）
 //       aimErrX   —— float&，输出左右偏差（米）
 //       depthDelta—— float&，输出纵深偏差（米）
 //       quality   —— int&，输出旧反馈标签（仅兼容 HUD，不参与力度）
@@ -1496,12 +1500,13 @@ static void shotModifiers(const PlayerState& ps, float& power, float& timingPowe
 	if (weak > 1.0f) weak = 1.0f;
 	float weakK = weak * weak;					// 130ms 附近几乎无感，200ms 以后才明显
 
-	depthDelta = -off * 2.5f * weakK;			// 偏早偏短、偏晚偏长；最差时约 ±0.5 米
-	if (depthDelta < -0.50f) depthDelta = -0.50f;
-	if (depthDelta > 0.50f) depthDelta = 0.50f;
+	// 偏早偏短、偏晚偏长；最差时约 ±0.16 米，配合 solveShotByTiming 的台内夹取，不会飞出桌面
+	depthDelta = -off * 0.8f * weakK;
+	if (depthDelta < -0.16f) depthDelta = -0.16f;
+	if (depthDelta > 0.16f) depthDelta = 0.16f;
 
-	// 普通时机不额外偏左右，明显偏早/偏晚才逐渐加误差（最大 0.10 米）
-	float lateral = 0.10f * weakK;
+	// 普通时机不额外偏左右，明显偏早/偏晚才逐渐加误差（最大 0.06 米）
+	float lateral = 0.06f * weakK;
 	aimErrX = (rand01() * 2.0f - 1.0f) * lateral;
 }
 
@@ -1516,7 +1521,7 @@ static void resolveHit(int side)
 	if (ps.pendingServe) {
 		if (progress < 0.42f) return;
 		glm::vec3 from = ball.pos;
-		// 发球不判按下时机，固定用原正常击球的 100% 力度（0.90~1.30 的中间基准）；
+		// 发球不判按下时机，固定用原正常击球的 100% 力度（0.90~1.20 的中间基准）；
 		// 道具「力量 +30%」：发球也吃这个倍率；发球仍走两跳轨迹（先己方台面、再对方台面）
 		float timingPower = 1.0f;
 		glm::vec3 v = solveServe(from, side, ps.pendingZone, ps.powerMul * timingPower);
@@ -1578,7 +1583,7 @@ static void resolveHit(int side)
 
 	ps.hitPending = false;
 	glm::vec3 from = ball.pos;
-	// 连续力度由按下时机决定（0.90~1.30）；普通时机保持原版力度与落点，偏差很大时才逐步加失误
+	// 连续力度由按下时机决定（0.90~1.20）；普通时机保持原版力度与落点，偏差很大时才逐步加失误
 	float shotPower = 1.0f, timingPower = 1.0f, aimErrX = 0.0f, depthDelta = 0.0f;
 	int quality = 1;
 	shotModifiers(ps, shotPower, timingPower, aimErrX, depthDelta, quality);
@@ -1974,7 +1979,7 @@ static bool aiPlanAim(glm::vec3& aimOut)
 
 		// 台面反弹（判据与 Ball::ballStep 保持一致）
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
-			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {
 			np.y = tableTop;
 			v.y = -v.y * 0.86f;
 			v.x *= 0.99f;
@@ -2100,8 +2105,8 @@ static void updateAI(float dt)
 	float cy = (ball.pos.y > contact.y) ? ball.pos.y : contact.y;	// 当前/击球点哪个更高按哪个选，别把高球漏成平打
 
 	int aiAction = 1;
-	if (cy >= 1.10f) {
-		aiAction = 2;									// 高球到扣杀高度：直接扣杀
+	if (cy >= 1.00f) {
+		aiAction = 2;									// 偏高来球：直接扣杀（正常来回球击球点约 0.95~1.05m）
 	}
 	else if (cy < TABLE_HEIGHT + 0.10f && ball.vel.y < 0.0f) {
 		aiAction = 0;									// 贴着台面还在往下掉 → 只能挑起来
@@ -2152,14 +2157,14 @@ static void updateAI(float dt)
 			}
 		}
 
-		// AI 和玩家共用同一套连续时机力度：时机越准力度越大（1.30~0.90），不再先分档再算力度。
+		// AI 和玩家共用同一套连续时机力度：时机越准力度越大（1.20~0.90），不再先分档再算力度。
 		float aiTiming = 0.0f;
 		float qr = rand01();
 		if (qr < AI_SWEET_TABLE[aiIdx()]) {
 			aiTiming = (rand01() * 2.0f - 1.0f) * 0.025f;					// 甜区
 		}
 		else if (qr > 1.0f - AI_WEAK_TIMING_TABLE[aiIdx()]) {
-			float mag = randRange(0.170f, 0.240f);						// 勉强：超过 ±160ms，偏短或偏长出界
+			float mag = randRange(0.170f, 0.240f);						// 勉强：超过 ±160ms，力度偏低并偏短/偏长
 			aiTiming = (rand01() < 0.5f) ? mag : -mag;
 		}
 		else {
@@ -2351,7 +2356,8 @@ static bool ballOutOfPlay()
 {
 	if (fabsf(ball.pos.x) > 2.6f) return true;
 	if (fabsf(ball.pos.z) > BALL_Z_OUT) return true;
-	if (ball.pos.y > ROOM_HEIGHT - 0.1f) return true;
+	// 不再用「快碰到天花板」判出界：ballStep 撞到天花板会正常反弹并压低速度，
+	// 旧阈值 ROOM_HEIGHT-0.1 比天花板碰撞高度还低，球一碰顶就被直接判死。
 	return false;
 }
 

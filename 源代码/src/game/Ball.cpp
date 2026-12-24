@@ -22,8 +22,9 @@ SceneNode* ballNode = NULL;
 
 // 弧顶高度（相对台面）：放高球最高，扣杀最平
 const float ACTION_APEX[3] = { 1.10f, 0.55f, 0.32f };
-// 落点纵深（离球网多远）：扣杀最短最陡，高球可以打深
-const float ACTION_DEPTH[3][2] = { { 0.70f, 1.15f }, { 0.55f, 1.00f }, { 0.30f, 0.70f } };
+// 落点纵深（离球网多远）：高球可以打深；正常居中；扣杀打深一点才能又平又快，
+// 太短会让过网保险把弧线抬成普通抛物线，看起来就不像扣杀了
+const float ACTION_DEPTH[3][2] = { { 0.70f, 1.15f }, { 0.55f, 1.00f }, { 0.85f, 1.18f } };
 
 // ---------------------------------------------------------------------------
 // 把物理位置同步到渲染节点（唯一允许写 ballNode->position 的地方，除建场景外）
@@ -81,7 +82,7 @@ void ballHoldAt(const glm::vec3& handPos)
 //   from   —— glm::vec3，出球点（就是击球瞬间球所在的位置，绝不改写它）
 //   vel    —— glm::vec3，初速度（m/s）
 //   hitter —— int，这一拍是谁打的（0 玩家 / 1 AI）
-//   power  —— float，连续击球力度倍率（0.90~1.30），决定播放哪一档强度的击球音效
+//   power  —— float，连续击球力度倍率（0.90~1.20），决定播放哪一档强度的击球音效
 // ---------------------------------------------------------------------------
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power)
 {
@@ -96,18 +97,18 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float p
 	ball.lifeTime = 0.0f;
 	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间；
 	// 用轻 / 中 / 重三种采样覆盖连续力度区间，并让音量随力度轻微变化，避免所有球一个响度
-	// 连续音色过渡：0.90 纯轻音，1.00 纯中音，1.30 纯重音，中间按权重交叉混合两套采样；
-	// 不再在 1.00 / 1.18 处突然换文件，力度变化听起来是连续的。
+	// 连续音色过渡：0.90 纯轻音，1.00 纯中音，1.20 纯重音，中间按权重交叉混合两套采样；
+	// 不再在 1.00 / 1.10 处突然换文件，力度变化听起来是连续的。
 	float p = power;
 	if (p < 0.90f) p = 0.90f;
-	else if (p > 1.30f) p = 1.30f;
+	else if (p > 1.20f) p = 1.20f;
 	if (p < 1.00f) {
 		float u = (p - 0.90f) / 0.10f;				// 0=轻，1=中
 		if (u < 0.999f) audioPlay("hit_light", 0.78f * (1.0f - u));
 		if (u > 0.001f) audioPlay("hit_mid", 0.90f * u);
 	}
 	else {
-		float u = (p - 1.00f) / 0.30f;				// 0=中，1=重
+		float u = (p - 1.00f) / 0.20f;				// 0=中，1=重
 		if (u < 0.999f) audioPlay("hit_mid", 0.90f * (1.0f - u));
 		if (u > 0.001f) audioPlay("hit_heavy", 0.98f * u);
 	}
@@ -158,23 +159,32 @@ void ballStep(float dt)
 		float tNet = -1.0f;
 		float tFloor = -1.0f;
 
-		// ---- 1) 台面：从上方穿过 tableTop，且该时刻落点在台面内 ----
-		if (p0.y >= tableTop && p1.y < tableTop) {
+		// ---- 1) 台面：从上方穿过 tableTop，且该时刻球心投影落在台面内 ----
+		// 用解析求根判断「本子步内是否到达台面」，而不是只比较 p0/p1 严格跨过：
+		// 旧条件在球刚好落在台面高度（p0.y == tableTop 且正在下落）时算出 tc == 0，
+		// 被 tc > 1e-5 过滤掉，下一子步 p0 已在台面下，球就会直接穿过桌面掉下去。
+		if (v0.y < 0.0f) {
 			float disc = v0.y * v0.y + 2.0f * GRAVITY * (p0.y - tableTop);
 			if (disc >= 0.0f) {
 				float tc = (v0.y + sqrtf(disc)) / GRAVITY;
-				if (tc > 1e-5f && tc <= h) {
+				// 球心只比台面低不到 1mm（浮点边界误差）也按台面处理，落台弹起
+				if (tc < 0.0f && p0.y >= tableTop - 1e-3f) tc = 0.0f;
+				if (tc >= 0.0f && tc <= h + 1e-6f) {
 					float cx = p0.x + v0.x * tc;
 					float cz = p0.z + v0.z * tc;
-					if (fabsf(cx) <= hx && fabsf(cz) <= hz) tTable = tc;
+					// 判定用球心投影：台沿向外放宽一个球半径，球边缘压到台沿也算落台，
+					// 避免球心只差几厘米时看起来「擦着桌边穿过去」
+					if (fabsf(cx) <= hx + BALL_RADIUS && fabsf(cz) <= hz + BALL_RADIUS) tTable = tc;
 				}
 			}
 		}
 
 		// ---- 2) 球网：穿过 z=0 平面的精确时刻（z 方向匀速）----
-		if (fabsf(v0.z) > 1e-5f && p0.z * p1.z <= 0.0f) {
+		if (fabsf(v0.z) > 1e-5f) {
 			float tc = -p0.z / v0.z;
-			if (tc > 1e-5f && tc <= h) {
+			// 同样不能用 tc > 1e-5：球刚好在子步边界到达网面时 tc 可能是 0，
+			// 漏掉后下一子步已经过网，球会直接穿网。只接受本子步内且沿朝向网面运动的根。
+			if (tc >= 0.0f && tc <= h + 1e-6f) {
 				float cx = p0.x + v0.x * tc;
 				float cy = p0.y + v0.y * tc - 0.5f * GRAVITY * tc * tc;
 				if (fabsf(cx) <= netHalf && cy <= netTop) tNet = tc;
@@ -182,20 +192,24 @@ void ballStep(float dt)
 		}
 
 		// ---- 3) 地面：球心到达 BALL_RADIUS ----
-		if (p1.y <= BALL_RADIUS) {
-			float disc = v0.y * v0.y + 2.0f * GRAVITY * (p0.y - BALL_RADIUS);
-			if (disc >= 0.0f) {
-				float tc = (v0.y + sqrtf(disc)) / GRAVITY;
-				if (tc > 1e-5f && tc <= h) tFloor = tc;
+		if (v0.y < 0.0f) {
+			float tc = -1.0f;
+			if (p0.y <= BALL_RADIUS + 1e-4f) {
+				tc = 0.0f;						// 已经在贴地高度且还在下落：直接落地，不能继续往下穿
 			}
+			else {
+				float disc = v0.y * v0.y + 2.0f * GRAVITY * (p0.y - BALL_RADIUS);
+				if (disc >= 0.0f) tc = (v0.y + sqrtf(disc)) / GRAVITY;
+			}
+			if (tc >= 0.0f && tc <= h + 1e-6f) tFloor = tc;
 		}
 
-		// 取最早发生的事件
-		int ev = 0;					// 0 无 / 1 台面 / 2 球网 / 3 地面
+		// 取最早发生的事件（0 无 / 1 台面 / 2 球网 / 3 地面）
+		int ev = 0;
 		float tEv = h + 1.0f;
-		if (tTable > 0.0f && tTable < tEv) { tEv = tTable; ev = 1; }
-		if (tNet > 0.0f && tNet < tEv) { tEv = tNet; ev = 2; }
-		if (tFloor > 0.0f && tFloor < tEv) { tEv = tFloor; ev = 3; }
+		if (tTable >= 0.0f && tTable < tEv) { tEv = tTable; ev = 1; }
+		if (tNet >= 0.0f && tNet < tEv) { tEv = tNet; ev = 2; }
+		if (tFloor >= 0.0f && tFloor < tEv) { tEv = tFloor; ev = 3; }
 
 		if (ev == 1) {
 			glm::vec3 hit = p0 + v0 * tEv + glm::vec3(0.0f, -0.5f * GRAVITY * tEv * tEv, 0.0f);
@@ -302,7 +316,7 @@ glm::vec3 shotTarget(int side, int action, int zone, float power)
 // 给定落点 T 与弧顶高度反解初速度（solveShot / solveShotByTiming 共用）
 static glm::vec3 solveShotToTarget(const glm::vec3& from, glm::vec3 T, float apex)
 {
-	for (int iter = 0; iter < 6; iter++) {
+	for (int iter = 0; iter < 10; iter++) {
 		float y0 = from.y;
 		float vy;
 		if (apex > y0 + 0.02f) vy = sqrtf(2.0f * GRAVITY * (apex - y0));
@@ -324,6 +338,43 @@ static glm::vec3 solveShotToTarget(const glm::vec3& from, glm::vec3 T, float ape
 				float yn = from.y + vy * tn - 0.5f * GRAVITY * tn * tn;
 				float need = TABLE_HEIGHT + NET_HEIGHT + BALL_RADIUS + 0.01f;
 				if (yn < need) { apex += 0.20f; continue; }
+			}
+		}
+
+		// 台面侧沿保护：如果出球点在球台外，球路不能从台面侧边直接钻进台面下方
+		// （贴台低球被站在台边的人打到时，偶尔会从侧面穿进桌板；这里抬高弧线让它先越过台沿）
+		{
+			const float hx = TABLE_WIDTH * 0.5f;
+			const float hz = TABLE_LENGTH * 0.5f;
+			const float tableTop = TABLE_HEIGHT + BALL_RADIUS;
+			bool insideFootprint = fabsf(from.x) <= hx && fabsf(from.z) <= hz;
+			if (!insideFootprint) {
+				float enter = 0.0f;
+				float leave = t;
+				if (fabsf(v.x) > 1e-5f) {
+					float a = (-hx - from.x) / v.x;
+					float b = (hx - from.x) / v.x;
+					if (a > b) { float tmp = a; a = b; b = tmp; }
+					if (a > enter) enter = a;
+					if (b < leave) leave = b;
+				}
+				else if (fabsf(from.x) > hx) {
+					enter = 1e9f;
+				}
+				if (fabsf(v.z) > 1e-5f) {
+					float a = (-hz - from.z) / v.z;
+					float b = (hz - from.z) / v.z;
+					if (a > b) { float tmp = a; a = b; b = tmp; }
+					if (a > enter) enter = a;
+					if (b < leave) leave = b;
+				}
+				else if (fabsf(from.z) > hz) {
+					enter = 1e9f;
+				}
+				if (enter <= leave && enter > 1e-4f && enter < t) {
+					float yEnter = from.y + vy * enter - 0.5f * GRAVITY * enter * enter;
+					if (yEnter < tableTop + 0.01f) { apex += 0.18f; continue; }
+				}
 			}
 		}
 		return v;
@@ -353,23 +404,24 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	if (action > 2) action = 2;
 
 	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
-	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长可以把它推出台外。
+	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长也会微调，但最终落点夹在台内，
+	// 不允许因为一次偏晚的击球直接把球送出桌面（旧版可推到 1.85m，是偶发「飞出桌面」的来源）。
 	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
-	if (depth > 1.26f) depth = 1.26f;			// 质量再好也先落在台内
+	if (depth > 1.18f) depth = 1.18f;			// 给时机误差留出台面余量
 	if (depth < 0.20f) depth = 0.20f;
 	depth += depthDelta;
-	if (depth < 0.12f) depth = 0.12f;
-	if (depth > 1.85f) depth = 1.85f;			// 允许偏晚时打出底线判出界
+	if (depth < 0.18f) depth = 0.18f;
+	if (depth > 1.35f) depth = 1.35f;			// 台面半长 1.37m，留 2cm 安全边
 
-	// 横向：沿用左/中/右区域，再叠加时机误差与左右偏差
+	// 横向：沿用左/中/右区域，再叠加时机误差与左右偏差；同样夹在台面宽度内
 	float lx;
 	if (zone == 0)      lx = -randRange(0.28f, 0.60f);
 	else if (zone == 2) lx = randRange(0.28f, 0.60f);
 	else                lx = randRange(-0.24f, 0.24f);
 	float wx = (side == 0) ? lx : -lx;
 	wx += aimErrX;
-	if (wx > 0.95f) wx = 0.95f;					// 允许失误打出边线
-	if (wx < -0.95f) wx = -0.95f;
+	if (wx > 0.70f) wx = 0.70f;					// 台面半宽约 0.7625m，留边不出界
+	if (wx < -0.70f) wx = -0.70f;
 
 	float wz = (side == 0) ? -depth : depth;
 	glm::vec3 T(wx, TABLE_HEIGHT + BALL_RADIUS, wz);
@@ -378,11 +430,13 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	// 力度越大高球越高、正常/扣杀越平越快；力度小只稍微影响，不会突然塌成软球。
 	float apex;
 	if (action == 0) {
-		float h = ACTION_APEX[0] + (power - 1.0f) * 0.60f;	// 1.30→1.28m，1.00→1.10m，0.90→1.04m
+		float h = ACTION_APEX[0] + (power - 1.0f) * 0.60f;	// 1.20→1.22m，1.00→1.10m，0.90→1.04m
 		apex = TABLE_HEIGHT + h;
 	}
 	else if (action == 2) {
-		apex = TABLE_HEIGHT + ACTION_APEX[2] - (power - 1.0f) * 0.28f;	// 扣杀：低平下压
+		// 扣杀：弧顶固定在网顶上方一点，靠落点打深 + 力度提速度，形成低平快速的扣杀；
+		// 不再随力度把弧顶压低后被过网保险反复抬高，否则外观会退化成普通抛物线。
+		apex = TABLE_HEIGHT + ACTION_APEX[2] + 0.02f;
 	}
 	else {
 		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
@@ -550,7 +604,7 @@ glm::vec3 predictBallPos(float t)
 
 		// 台面反弹（和 ballStep 的判据一致）
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
-			&& fabsf(np.x) <= hx && fabsf(np.z) <= hz) {
+			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {
 			p = glm::vec3(np.x, tableTop, np.z);
 			v.y = -v.y * 0.86f;
 			v.x *= 0.99f;
