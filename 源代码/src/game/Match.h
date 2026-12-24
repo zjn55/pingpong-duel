@@ -26,7 +26,7 @@ extern const float ROUND_END_PAUSE;	// 一局打完停 10 秒
 extern const float SERVE_TIME;		// 发球时限（秒）：超时不发球就判这一分输
 
 // ---- 道具（道具赛）----
-// 只做三种，选法：每局（大比分）结束时玩家发球，球落到对面台面哪一块就选哪个
+// 只做三种，选法：每局（大比分）结束时双方轮流在卡片浮层里各选一张（先手选掉一张，后手从剩下两张里选）
 enum ItemKind
 {
 	ITEM_NONE        = -1,
@@ -69,19 +69,19 @@ struct MatchState
 	float serveClock = 0.0f;	// 还剩几秒必须发出去
 	bool serveTimeout = false;	// 这一分是「发球超时」判出去的（HUD 换提示文字用）
 
-	// ---- 道具赛：每次大比分结束后发一球选道具 ----
-	// pickPhase：0 = 没在选；1 = 等本轮选的人发球打悬浮道具；2 = 展示结果
+	// ---- 道具赛：每次大比分结束后双方轮流点卡片选道具 ----
+	// pickPhase：0 = 没在选；1 = 轮到自己 / 对方点卡片（三张卡）；2 = 展示双方结果
 	int pickPhase = 0;
-	float pickClock = 0.0f;		// 阶段 1 是倒计时（超时随机选），阶段 2 是展示剩余时间
-	int pickZone = -1;			// 当前这一球击中的道具格（0 左 / 1 中 / 2 右 / -1 还没击中）
+	float pickClock = 0.0f;		// 阶段 1 是当前这一手倒计时（超时随机选），阶段 2 是展示剩余时间
+	int pickZone = -1;			// 最近一次被选走的卡片格（0 左 / 1 中 / 2 右 / -1 还没选）
 	int pickMine = -1;			// 玩家手上的道具（ItemKind）
 	int pickFoe = -1;			// 对手（AI / 对面）选到的道具
 	bool pickHalfMine = false;	// 这次玩家选的道具效果减半（上一局是玩家赢的）
 	bool pickHalfFoe = false;	// 这次对手选的道具效果减半
 	bool pickShow = false;		// 悬浮道具是否要显示
 
-	// ---- 发球选道具：单机只玩家发一发，AI 随机拿；联机双方各发一发 ----
-	int pickTurn = 0;					// 现在轮到哪一侧发球（0 / 1）
+	// ---- 卡片轮流选道具：先手选一张，后手从剩下两张里选（单机 AI 自动选）----
+	int pickTurn = 0;					// 现在轮到哪一侧选卡片（0 / 1）
 	int pickFirst = 0;					// 这一轮谁先选（0 / 1）
 	int pickBroken = -1;				// 保留字段（不再碎板，恒为 -1）
 	float pickBreakT = 0.0f;			// 保留字段
@@ -161,8 +161,8 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.20，不再分档）----
-	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.20，只由时机决定，不含道具加成）
+	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.15，不再分档）----
+	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.15，只由时机决定，不含道具加成）
 	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
 	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
@@ -191,12 +191,12 @@ void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
 // ---- 击球时机 → 连续力度 ----
-// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.20 之间连续变化，不再分三档。
+// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.15 之间连续变化，不再分三档。
 extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_POWER_WINDOW;			// ±200ms 失误归一化窗口（力度仍继续平滑渐近）
 int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
-float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.20 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.15 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
@@ -205,7 +205,7 @@ void playerServe(int zone);					// R/F/V：发球到左/中/右
 bool playerSwing(int action, int zone);		// 9 个击球键：动作 + 区域
 // 玩家按 J / K / L 击球：落点 zone 由按键决定，击球方式取消手动分类，
 // 按球飞到击球点的高度自动选（高的扣杀 / 其余正常打），时机只决定连续力度、不改变动作。
-int autoSwingActionForHeight(float ballY);	// 按球到达击球平面的高度选动作（1 正常 / 2 扣杀）
+int autoSwingActionForHeight(float ballY);	// 按球到达击球平面的高度选动作（0 低于台面高球 / 1 正常 / 2 扣杀）
 int autoSwingActionForCurrentBall(int side);	// 按球自然飞到击球平面的高度选这一拍动作（与按键时机无关）
 bool sideSwingAuto(int side, int zone);		// 自动选动作的挥拍入口（side 0 玩家 / 1 远端）
 // 带时机偏差的自动挥拍入口（玩家按下 / AI / 联机转发走这里）；tier 仅为旧联机字节兼容保留，不参与力度
@@ -216,8 +216,12 @@ bool sideSwingAutoTiered(int side, int zone, int tier, float timingOffset);
 // 返回：bool，true = 真的用掉了（手上没道具 / 不在对局中都是 false）
 bool playerUseItem();						// 空格：释放手上的道具
 bool aiUseItemTick(float dt);				// AI 的道具释放节奏（每帧调）
-bool itemPickActive();						// 现在是不是正在「发球选道具」
-int  itemPickPhase();						// 0 没在选 / 1 等发球 / 2 展示已选
+bool itemPickActive();						// 现在是不是正在「卡片选道具」
+int  itemPickPhase();						// 0 没在选 / 1 轮到自己或对方点卡片 / 2 展示双方已选
+// 卡片选道具输入：side —— 0/1 操作方；zone —— 0 左卡 / 1 中卡 / 2 右卡
+// 返回：bool，true = 这次选择被接受（不在选道具阶段 / 没轮到这一侧 / 卡片已被选走都返回 false）
+bool itemPickChoose(int side, int zone);
+int  itemPickZoneOwner(int zone);			// 这张卡被哪一侧选走了：-1 还在 / 0 / 1
 int  itemPickTurn();						// 现在轮到哪一侧选（0 / 1）
 int  itemPickFirst();						// 这一轮谁先选（0 / 1）
 int  itemPickBroken();						// 已经碎掉的那一格（-1 = 还没碎）

@@ -339,9 +339,51 @@ static bool parseCpolarAddr(const char* text, char* out, int cap)
 	}
 	int len = (int)(e - s);
 	if (len <= 0 || len >= cap) return false;
+	// 如果正好读到缓冲区末尾（后面还是 0），可能是被分块截断的半个地址，等下一块再解析
+	if (*e == '\0') return false;
 	memcpy(out, s, (size_t)len);
 	out[len] = '\0';
 	return strchr(out, ':') != NULL;
+}
+
+// cpolar 的 debug 日志刷得很快（每秒几十 KB），公网地址那一行可能几秒内就被顶出"末尾 64KB"。
+// 所以从 cpolar 启动开始按块顺序扫描日志，保留 500 字节跨块尾巴，避免漏掉 Tunnel established 行。
+static unsigned long long gCpolarScanPos = 0;
+static char gCpolarCarry[512];
+static int  gCpolarCarryLen = 0;
+
+static void resetCpolarScan()
+{
+	gCpolarScanPos = 0;
+	gCpolarCarryLen = 0;
+}
+
+static bool scanCpolarLog(const char* path, char* out, int cap)
+{
+	wchar_t pathW[MAX_PATH * 4];
+	u8ToW(path, pathW, (int)(sizeof(pathW) / sizeof(pathW[0])));
+	FILE* f = _wfopen(pathW, L"rb");
+	if (f == NULL) return false;
+	_fseeki64(f, (long long)gCpolarScanPos, SEEK_SET);
+	static char chunk[65536];
+	static char tmp[65536 + 512 + 1];
+	size_t n;
+	while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
+		gCpolarScanPos += (unsigned long long)n;
+		int total = gCpolarCarryLen + (int)n;
+		memcpy(tmp, gCpolarCarry, (size_t)gCpolarCarryLen);
+		memcpy(tmp + gCpolarCarryLen, chunk, n);
+		tmp[total] = '\0';
+		if (parseCpolarAddr(tmp, out, cap)) {
+			fclose(f);
+			return true;
+		}
+		int keep = (total > 500) ? 500 : total;
+		memmove(gCpolarCarry, tmp + (total - keep), (size_t)keep);
+		gCpolarCarryLen = keep;
+	}
+	fclose(f);
+	return false;
 }
 
 // 只清进程，不改状态
@@ -423,8 +465,9 @@ void serverHostBegin()
 	if (slash != NULL) *slash = '\0'; else snprintf(relayDir, sizeof(relayDir), ".");
 
 	char cmd[4096];
-	snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" %d", gPython, gRelayPy, SRV_RELAY_PORT);
+	snprintf(cmd, sizeof(cmd), "\"%s\" -u \"%s\" %d", gPython, gRelayPy, SRV_RELAY_PORT);
 	gRelayProc = spawnHidden(cmd, relayDir, gRelayOut, gRelayErr);
+	resetCpolarScan();
 	if (gRelayProc == NULL) {
 		failStart("中继服务器启动失败");
 		return;
@@ -459,33 +502,21 @@ void serverHostPump()
 	if (gState == 2) {
 		static char buf[65536];
 		char a[64];
+		bool gotAddr = scanCpolarLog(gCpolarOut, a, (int)sizeof(a));
+		if (!gotAddr && readLog(gCpolarErr, buf, (int)sizeof(buf))) {
+			gotAddr = parseCpolarAddr(buf, a, (int)sizeof(a));
+		}
+		if (gotAddr) {
+			snprintf(gAddr, sizeof(gAddr), "%s", a);
+			gState = 3;
+			std::cout << "[远程联机] 公网地址已就绪：" << gAddr << std::endl;
+			return;
+		}
 		if (gCpolarProc != NULL && WaitForSingleObject(gCpolarProc, 0) == WAIT_OBJECT_0) {
-			// 进程退出了：先看日志里是否已经打印过地址，没有再报错
-			readLog(gCpolarOut, buf, (int)sizeof(buf));
-			if (parseCpolarAddr(buf, a, (int)sizeof(a))) {
-				snprintf(gAddr, sizeof(gAddr), "%s", a);
-				gState = 3;
-				std::cout << "[远程联机] 公网地址已就绪：" << gAddr << std::endl;
-			}
-			else {
-				failStart("cpolar 隧道启动失败（检查登录与隧道数量）");
-			}
+			failStart("cpolar 隧道启动失败（检查登录与隧道数量）");
 			return;
 		}
-		if (readLog(gCpolarOut, buf, (int)sizeof(buf)) && parseCpolarAddr(buf, a, (int)sizeof(a))) {
-			snprintf(gAddr, sizeof(gAddr), "%s", a);
-			gState = 3;
-			std::cout << "[远程联机] 公网地址已就绪：" << gAddr << std::endl;
-			return;
-		}
-		readLog(gCpolarErr, buf, (int)sizeof(buf));
-		if (parseCpolarAddr(buf, a, (int)sizeof(a))) {
-			snprintf(gAddr, sizeof(gAddr), "%s", a);
-			gState = 3;
-			std::cout << "[远程联机] 公网地址已就绪：" << gAddr << std::endl;
-			return;
-		}
-		if (GetTickCount64() - gStartTick > 30000) {
+		if (GetTickCount64() - gStartTick > 45000) {
 			failStart("获取公网地址超时（检查 cpolar 登录）");
 		}
 	}

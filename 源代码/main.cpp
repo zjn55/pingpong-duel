@@ -264,8 +264,92 @@ static void setFrameUniforms(const glm::mat4& viewM, const glm::mat4& projM,
 	glUniform1i(uni.texture0, 0);
 }
 
+// 一行「贴图片段 + 彩色数字」混排居中（联机大厅邀请信号用）
+struct HudSeg {
+	const char* tex;		// 非空 = 画这张文字贴图
+	int number;				// >=0 = 画这个数字
+	float r, g, b;
+};
+static void drawSegLine(float cx, float y, float h, const HudSeg* segs, int n)
+{
+	float total = 0.0f;
+	for (int i = 0; i < n; i++) {
+		if (segs[i].tex != NULL) total += hudWidth(segs[i].tex, h) + 2.0f;
+		else total += hudNumberWidth(segs[i].number, h) + 4.0f;
+	}
+	float x = cx - total * 0.5f;
+	for (int i = 0; i < n; i++) {
+		if (segs[i].tex != NULL) {
+			drawHudImage(segs[i].tex, x, y, h);
+			x += hudWidth(segs[i].tex, h) + 2.0f;
+		}
+		else {
+			drawHudNumberColored(segs[i].number, x, y, h, segs[i].r, segs[i].g, segs[i].b);
+			x += hudNumberWidth(segs[i].number, h) + 4.0f;
+		}
+	}
+}
+
+// 左上角「可接受的邀请」列表项（绘制和点击判定共用同一份矩形）
+struct HallInviteRow
+{
+	float x, y, w, h;
+	uint32_t fromId;
+	int table;
+	bool pub;
+};
+
+static int hallInviteRows(HallInviteRow rows[5], float* outTitleY)
+{
+	int n = lanLobbyActive() ? lanLobbyIncomingInviteCount() : 0;
+	if (n > 5) n = 5;
+	int pc = lanLobbyRoomCount();
+	if (pc < 1) pc = 1;
+	if (pc > 6) pc = 6;
+	float titleY = 46.0f + (float)pc * 24.0f + 6.0f;
+	if (outTitleY != NULL) *outTitleY = titleY;
+	float y = titleY + 24.0f;
+	for (int i = 0; i < n; i++) {
+		uint32_t fromId = 0, targetId = 0;
+		int table = -1, bo = 3;
+		bool item = false;
+		if (!lanLobbyIncomingInviteAt(i, &fromId, &table, &item, &bo, &targetId)) break;
+		rows[i].x = 16.0f;
+		rows[i].y = y;
+		rows[i].w = 368.0f;
+		rows[i].h = 40.0f;
+		rows[i].fromId = fromId;
+		rows[i].table = table;
+		rows[i].pub = (targetId == 0);
+		y += 46.0f;
+	}
+	return n;
+}
+
+// 鼠标点左上角邀请列表：换算到虚拟画布（高 640），命中就接受该玩家的邀请
+static bool hallHudClickInvite(double mx, double my)
+{
+	if (gameState != GS_HALL || menuPageOpen() || !lanLobbyActive()) return false;
+	if (HEIGHT <= 0) return false;
+	float scale = 640.0f / (float)HEIGHT;
+	double vx = mx * scale;
+	double vy = my * scale;
+	HallInviteRow rows[5];
+	int n = hallInviteRows(rows, NULL);
+	for (int i = 0; i < n; i++) {
+		const HallInviteRow& r = rows[i];
+		if (vx >= r.x && vx <= r.x + r.w && vy >= r.y && vy <= r.y + r.h) {
+			if (lanLobbyAcceptFrom(r.fromId, -1)) {
+				audioPlay("ui", 0.6f);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // ---------------------------------------------------------------------------
-// 球馆模式（GS_HALL）的 2D 提示层：馆名 / 操作提示 / 悬停提示
+// 球馆模式（GS_HALL）的 2D 提示层：馆名 / 房间人数 / 邀请信号 / 操作提示
 // ---------------------------------------------------------------------------
 static void drawHallHud()
 {
@@ -275,36 +359,315 @@ static void drawHallHud()
 
 	hudBegin2DVirtual(VW, VH);
 	hudSetAdditive(true);
-	drawHudCenter("m_hall_title", VW * 0.5f, 22.0f, 30.0f);
+
+	// 右上角远程房主面板的显示条件（标题排布和后面画面板共用）
+	const char* rc = netRoomCode();
+	const char* pubAddr = serverHostAddr();
+	bool showRemoteHostPanel = lanLobbyActive() && lanLobbyRemote() && netIsHost()
+		&& rc != NULL && rc[0] != '\0' && pubAddr != NULL && pubAddr[0] != '\0';
+	// 大厅状态行统一放屏幕底部（操作提示上方）：上方要留给左上玩家列表 /
+	// 邀请列表和右上远程房间面板，居中压在顶部会互相遮挡。
+	float statusY = VH - 80.0f;
+
+	// 馆名：联机大厅里上移到玩家列表上方，并避开右上房间面板与左上房间人数
+	// （窗口较窄时标题会自动左移 / 等比缩小，不会钻到面板底下）
+	{
+		float titleH = 30.0f;
+		float titleCx = VW * 0.5f;
+		float titleY = lanLobbyActive() ? 8.0f : 22.0f;
+		if (lanLobbyActive()) {
+			float leftEdge = 150.0f;
+			float rightEdge = showRemoteHostPanel ? (VW - 280.0f - 16.0f - 12.0f) : (VW - 24.0f);
+			float avail = rightEdge - leftEdge;
+			if (avail < 120.0f) {
+				leftEdge = 24.0f;
+				avail = rightEdge - leftEdge;
+				if (avail < 80.0f) avail = 80.0f;
+			}
+			float tw = hudWidth("m_hall_title", titleH);
+			if (tw > avail && tw > 1.0f) {
+				titleH *= avail / tw;
+				tw = hudWidth("m_hall_title", titleH);
+			}
+			if (titleCx + tw * 0.5f > rightEdge) titleCx = rightEdge - tw * 0.5f;
+			if (titleCx - tw * 0.5f < leftEdge) titleCx = leftEdge + tw * 0.5f;
+		}
+		drawHudCenter("m_hall_title", titleCx, titleY, titleH);
+	}
 	if (lanLobbyActive()) {
-		// ---- 联机大厅：馆名下面一行状态（等待队友 / 队友就位 / 收到邀请 / 已发邀请 / 正在连接）----
-		int peerInv = lanLobbyPeerInviteTable();
-		int myInv = lanLobbyMyInviteTable();
+		// ---- 左上角：房间人数 / 最多 6 人 ----
+		{
+			float h = 20.0f;
+			float x = 24.0f, y = 22.0f;
+			drawHudImage("m_room_pre", x, y, h);
+			x += hudWidth("m_room_pre", h) + 8.0f;
+			int rc = lanLobbyRoomCount();
+			drawHudNumberColored(rc, x, y, h, 0.55f, 0.95f, 1.0f);
+			x += hudNumberWidth(rc, h) + 6.0f;
+			drawHudImage("m_room_suf", x, y + 1.0f, 17.0f);
+		}
+
+		// ---- 左上角：玩家列表（编号 + 昵称；没起昵称显示「玩家 N」；自己那行标「你」）----
+		// 排序按玩家编号（1..6），保证同房间所有人看到的列表顺序一致
+		{
+			uint32_t ids[6];
+			int pc = 0;
+			uint32_t me = lanLobbyMyId();
+			ids[pc++] = me;
+			int peerN = lanLobbyPeerCount();
+			for (int i = 0; i < peerN && pc < 6; i++) {
+				uint32_t pid = 0;
+				glm::vec3 ppos(0.0f), pbody(0.0f);
+				float pyaw = 0.0f;
+				bool busy = false, aiP = false;
+				int bt = -1;
+				if (lanLobbyPeerAt(i, pid, ppos, pyaw, pbody, busy, bt, aiP)) ids[pc++] = pid;
+			}
+			for (int i = 1; i < pc; i++) {
+				uint32_t key = ids[i];
+				int kn = lanLobbyPlayerNo(key);
+				int j = i - 1;
+				while (j >= 0 && lanLobbyPlayerNo(ids[j]) > kn) {
+					ids[j + 1] = ids[j];
+					j--;
+				}
+				ids[j + 1] = key;
+			}
+			static const char* pnumTex[6] = { "m_pnum1", "m_pnum2", "m_pnum3", "m_pnum4", "m_pnum5", "m_pnum6" };
+			float ly = 46.0f;
+			for (int k = 0; k < pc; k++) {
+				uint32_t pid = ids[k];
+				int no = lanLobbyPlayerNo(pid);
+				if (no < 1) no = 1;
+				if (no > 6) no = 6;
+				bool self = (pid == me);
+				hudSetAdditive(false);
+				if (self) hudDrawRect(18.0f, ly, 250.0f, 22.0f, 0.10f, 0.24f, 0.28f, 0.80f);
+				else      hudDrawRect(18.0f, ly, 250.0f, 22.0f, 0.04f, 0.06f, 0.09f, 0.62f);
+				hudSetAdditive(true);
+				if (self) drawHudNumberColored(no, 26.0f, ly + 2.0f, 18.0f, 0.50f, 0.98f, 0.92f);
+				else      drawHudNumberColored(no, 26.0f, ly + 2.0f, 18.0f, 1.00f, 0.84f, 0.40f);
+				const char* nick = self ? lanLobbyMyNickname() : lanLobbyPeerNickname(pid);
+				float nx = 46.0f;
+				float nw = 0.0f;
+				if (nick != NULL && nick[0] != '\0') {
+					menuDrawGlyph(nick, nx, ly + 2.5f, 17.0f, true);
+					nw = menuGlyphWidth(nick, 17.0f);
+					hudSetAdditive(true);
+				}
+				else {
+					hudSetAdditive(true);
+					drawHudImage(pnumTex[no - 1], nx, ly + 2.0f, 18.0f);
+					nw = hudWidth(pnumTex[no - 1], 18.0f);
+				}
+				if (self) {
+					hudSetAdditive(true);
+					drawHudImage("m_lobby_you", nx + nw + 8.0f, ly + 2.5f, 16.0f);
+				}
+				ly += 24.0f;
+			}
+		}
+
+		// ---- 玩家列表下方：可点击的邀请列表（直接点「接受」就能接，不用跑回球台）----
+		{
+			HallInviteRow rows[5];
+			float titleY = 0.0f;
+			int n = hallInviteRows(rows, &titleY);
+			if (n > 0) {
+				static const char* pnumTex[6] = { "m_pnum1", "m_pnum2", "m_pnum3", "m_pnum4", "m_pnum5", "m_pnum6" };
+				hudSetAdditive(true);
+				drawHudImage("m_inv_title", 20.0f, titleY, 18.0f);
+				for (int i = 0; i < n; i++) {
+					const HallInviteRow& r = rows[i];
+					hudSetAdditive(false);
+					hudDrawRect(r.x, r.y, r.w, r.h, 0.08f, 0.16f, 0.15f, 0.88f);
+					hudDrawRect(r.x, r.y, r.w, 2.0f, 0.35f, 0.80f, 0.55f, 0.90f);
+					hudDrawRect(r.x, r.y + r.h - 2.0f, r.w, 2.0f, 0.35f, 0.80f, 0.55f, 0.90f);
+					hudDrawRect(r.x, r.y, 2.0f, r.h, 0.35f, 0.80f, 0.55f, 0.90f);
+					hudDrawRect(r.x + r.w - 2.0f, r.y, 2.0f, r.h, 0.35f, 0.80f, 0.55f, 0.90f);
+					hudSetAdditive(true);
+
+					float cx = r.x + 10.0f;
+					float ty = r.y + 11.0f;
+					int fromNo = lanLobbyPlayerNo(r.fromId);
+					if (fromNo < 1) fromNo = 1;
+					if (fromNo > 6) fromNo = 6;
+					drawHudNumberColored(fromNo, cx, ty, 17.0f, 0.55f, 0.95f, 1.0f);
+					cx += hudNumberWidth(fromNo, 17.0f) + 5.0f;
+					const char* nick = lanLobbyPeerNickname(r.fromId);
+					if (nick != NULL && nick[0] != '\0') {
+						menuDrawGlyph(nick, cx, ty, 16.0f, true);
+						cx += menuGlyphWidth(nick, 16.0f) + 8.0f;
+						hudSetAdditive(true);
+					}
+					else {
+						hudSetAdditive(true);
+						drawHudImage(pnumTex[fromNo - 1], cx, r.y + 10.0f, 18.0f);
+						cx += hudWidth(pnumTex[fromNo - 1], 18.0f) + 8.0f;
+					}
+					drawHudImage("m_sig_at", cx, ty, 17.0f);
+					cx += hudWidth("m_sig_at", 17.0f) + 2.0f;
+					drawHudNumberColored(r.table + 1, cx, ty, 17.0f, 1.0f, 0.84f, 0.40f);
+					cx += hudNumberWidth(r.table + 1, 17.0f) + 2.0f;
+					drawHudImage("m_myinv_end", cx, ty, 17.0f);
+					cx += hudWidth("m_myinv_end", 17.0f) + 5.0f;
+					if (r.pub) drawHudImage("m_inv_public", cx, ty + 1.0f, 15.0f);
+
+					// 右侧「接受」小按钮
+					float bx = r.x + r.w - 78.0f, by = r.y + 6.0f, bw = 68.0f, bh = 28.0f;
+					hudSetAdditive(false);
+					hudDrawRect(bx, by, bw, bh, 0.16f, 0.52f, 0.30f, 0.95f);
+					hudDrawRect(bx, by, bw, 2.0f, 0.55f, 0.95f, 0.65f, 0.95f);
+					hudDrawRect(bx, by + bh - 2.0f, bw, 2.0f, 0.55f, 0.95f, 0.65f, 0.95f);
+					hudSetAdditive(true);
+					float ah = 16.0f;
+					float aw = hudWidth("m_hall_accept", ah);
+					drawHudImage("m_hall_accept", bx + (bw - aw) * 0.5f, by + (bh - ah) * 0.5f, ah);
+				}
+			}
+		}
+
+		// 右上角：远程联机房主信息（地址 + 6 位房间号一直显示，方便随时发给朋友）
+		{
+			if (showRemoteHostPanel) {
+				float pw = 280.0f, ph = 80.0f;
+				float px = VW - pw - 16.0f, py = 18.0f;
+				hudSetAdditive(false);
+				hudDrawRect(px, py, pw, ph, 0.04f, 0.08f, 0.11f, 0.82f);
+				hudDrawRect(px, py, pw, 2.0f, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px, py + ph - 2.0f, pw, 2.0f, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px, py, 2.0f, ph, 0.35f, 0.80f, 0.90f, 0.90f);
+				hudDrawRect(px + pw - 2.0f, py, 2.0f, ph, 0.35f, 0.80f, 0.90f, 0.90f);
+
+				hudSetAdditive(true);
+				float lh = 15.0f;
+				drawHudImage("m_srv_code", px + 10.0f, py + 9.0f, lh);
+				float cw = hudWidth("m_srv_code", lh);
+				menuDrawGlyph(rc, px + 10.0f + cw + 8.0f, py + 5.0f, 24.0f, false);
+
+				hudSetAdditive(true);
+				float ah = 13.0f;
+				float labW = hudWidth("m_srv_addr", ah);
+				drawHudImage("m_srv_addr", px + 10.0f, py + 39.0f, ah);
+				float avail = pw - 20.0f - labW - 6.0f;
+				float addrH = ah;
+				float addrW = menuGlyphWidth(pubAddr, addrH);
+				if (addrW > avail && addrW > 1.0f) {
+					addrH *= avail / addrW;
+					addrW = menuGlyphWidth(pubAddr, addrH);
+				}
+				menuDrawGlyph(pubAddr, px + 10.0f + labW + 6.0f, py + 39.0f, addrH, true);
+
+				hudSetAdditive(true);
+				float tipH = 12.0f;
+				float tipW = hudWidth("m_lobby_remote_tip", tipH);
+				float tipAvail = pw - 20.0f;
+				if (tipW > tipAvail && tipW > 1.0f) tipH *= tipAvail / tipW;
+				drawHudImage("m_lobby_remote_tip", px + 10.0f, py + 60.0f, tipH);
+			}
+		}
+
+		// ---- 馆名下面一行：优先显示发给我的邀请 / 等待接受 / 其他邀请信号 / 正在对局 ----
+		uint32_t incFrom = 0;
+		int incTable = -1;
+		bool incItem = false;
+		int incBo = 3;
+		bool hasIncoming = lanLobbyIncomingInvite(&incFrom, &incTable, &incItem, &incBo);
+		uint32_t sigFrom = 0, sigTarget = 0;
+		int sigTable = -1;
+		uint32_t ma = 0, mb = 0;
+		int mTable = -1;
 		if (lanLobbyConnecting()) {
-			drawHudCenter("m_lan_conn", VW * 0.5f, 62.0f, 28.0f);
+			drawHudCenter("m_lan_conn", VW * 0.5f, statusY, 28.0f);
 		}
-		else if (peerInv >= 0) {
-			// 「对方邀请你在 [N] 号球台对战 · 走过去按空格接受」——桌号用金色数字拼在中间
-			float h = 26.0f;
-			float wPre = hudWidth("m_lan_inv_pre", h);
-			float wNum = hudNumberWidth(peerInv + 1, h);
-			float wSuf = hudWidth("m_lan_inv_suf", h);
-			float x0 = VW * 0.5f - (wPre + wNum + wSuf) * 0.5f;
-			drawHudImage("m_lan_inv_pre", x0, 62.0f, h);
-			drawHudNumberColored(peerInv + 1, x0 + wPre + 2.0f, 62.0f, h, 1.0f, 0.84f, 0.40f);
-			drawHudImage("m_lan_inv_suf", x0 + wPre + wNum + 4.0f, 62.0f, h);
+		else if (lanLobbyPublicWait()) {
+			// 公开邀请：我已经点了接受，等发起人确认选中我（多人同时点只会成一人）
+			drawHudCenter("m_hall_wait_confirm", VW * 0.5f, statusY, 24.0f);
 		}
-		else if (myInv >= 0) {
-			drawHudCenter("m_lan_wait", VW * 0.5f, 62.0f, 24.0f);
+		else if (hasIncoming) {
+			float h = 25.0f;
+			int fromNo = lanLobbyPlayerNo(incFrom);
+			HudSeg segs[5] = {
+				{ "m_sig_who", 0, 0, 0, 0 },
+				{ NULL, fromNo, 1.0f, 0.84f, 0.40f },
+				{ "m_sig_me_mid", 0, 0, 0, 0 },
+				{ NULL, incTable + 1, 1.0f, 0.84f, 0.40f },
+				{ "m_sig_me_end", 0, 0, 0, 0 }
+			};
+			drawSegLine(VW * 0.5f, statusY, h, segs, 5);
+		}
+		else if (lanLobbyActiveInvite(sigFrom, sigTable, sigTarget)) {
+			if (sigFrom == lanLobbyMyId()) {
+				float h = 24.0f;
+				if (sigTarget == 0) {
+					// 我发出的公开邀请：不点名，等任意空闲玩家接受
+					HudSeg segs[3] = {
+						{ "m_myinv_any_pre", 0, 0, 0, 0 },
+						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
+						{ "m_myinv_end", 0, 0, 0, 0 }
+					};
+					drawSegLine(VW * 0.5f, statusY + 2.0f, 23.0f, segs, 3);
+				}
+				else {
+					HudSeg segs[5] = {
+						{ "m_myinv_pre", 0, 0, 0, 0 },
+						{ NULL, lanLobbyPlayerNo(sigTarget), 0.55f, 0.95f, 1.0f },
+						{ "m_myinv_mid", 0, 0, 0, 0 },
+						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
+						{ "m_myinv_end", 0, 0, 0, 0 }
+					};
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 5);
+				}
+			}
+			else {
+				float h = 24.0f;
+				if (sigTarget == 0) {
+					HudSeg segs[5] = {
+						{ "m_sig_who", 0, 0, 0, 0 },
+						{ NULL, lanLobbyPlayerNo(sigFrom), 0.55f, 0.95f, 1.0f },
+						{ "m_sig_at", 0, 0, 0, 0 },
+						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
+						{ "m_sig_all_inv_end", 0, 0, 0, 0 }
+					};
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 5);
+				}
+				else {
+					HudSeg segs[8] = {
+						{ "m_sig_who", 0, 0, 0, 0 },
+						{ NULL, lanLobbyPlayerNo(sigFrom), 0.55f, 0.95f, 1.0f },
+						{ "m_sig_at", 0, 0, 0, 0 },
+						{ NULL, sigTable + 1, 1.0f, 0.84f, 0.40f },
+						{ "m_sig_inv_mid", 0, 0, 0, 0 },
+						{ "m_sig_who", 0, 0, 0, 0 },
+						{ NULL, lanLobbyPlayerNo(sigTarget), 0.55f, 0.95f, 1.0f },
+						{ "m_sig_inv_end", 0, 0, 0, 0 }
+					};
+					drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 8);
+				}
+			}
+		}
+		else if (lanLobbyActiveMatch(ma, mb, mTable)) {
+			float h = 24.0f;
+			HudSeg segs[8] = {
+				{ "m_sig_who", 0, 0, 0, 0 },
+				{ NULL, lanLobbyPlayerNo(ma), 0.55f, 0.95f, 1.0f },
+				{ "m_match_and", 0, 0, 0, 0 },
+				{ NULL, lanLobbyPlayerNo(mb), 0.80f, 0.70f, 1.0f },
+				{ "m_sig_at", 0, 0, 0, 0 },
+				{ NULL, mTable + 1, 1.0f, 0.84f, 0.40f },
+				{ "m_match_sig_end", 0, 0, 0, 0 },
+				{ NULL, -1, 0, 0, 0 }
+			};
+			drawSegLine(VW * 0.5f, statusY + 2.0f, h, segs, 7);
 		}
 		else if (lanLobbyPeerOnline()) {
-			drawHudCenter("m_lan_peer_ok", VW * 0.5f, 62.0f, 24.0f);
+			drawHudCenter("m_lan_peer_ok", VW * 0.5f, statusY, 24.0f);
 		}
 		else if (lanLobbyDirectWaiting()) {
-			drawHudCenter("m_lan_direct_wait", VW * 0.5f, 62.0f, 19.0f);
+			drawHudCenter("m_lan_direct_wait", VW * 0.5f, statusY, 19.0f);
 		}
 		else {
-			drawHudCenter("m_lan_wait_peer", VW * 0.5f, 62.0f, 24.0f);
+			drawHudCenter("m_lan_wait_peer", VW * 0.5f, statusY, 24.0f);
 		}
 		drawHudCenter("m_lan_hint", VW * 0.5f, VH - 46.0f, 20.0f);
 	}
@@ -428,11 +791,11 @@ void display()
 		int trailNodes = 8;						// 正常基准力度（1.00）：适中拖尾，不挡视野
 		if (trailOn && (ball.lastHitter == 0 || ball.lastHitter == 1)) {
 			const PlayerState& hs = (ball.lastHitter == 1) ? aiState : playerState;
-			// 连续力度渐近 0.90~1.20 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
+			// 连续力度渐近 0.90~1.15 → 拖尾 6~14 颗：力度越大拖尾越长，球越好越显眼
 			float p = hs.lastShotPower;
 			if (p < 0.90f) p = 0.90f;
-			if (p > 1.20f) p = 1.20f;
-			trailNodes = 6 + (int)((p - 0.90f) / 0.30f * 8.0f + 0.5f);
+			if (p > 1.15f) p = 1.15f;
+			trailNodes = 6 + (int)((p - 0.90f) / 0.25f * 8.0f + 0.5f);
 		}
 		updateBallTrail(ball.pos, trailOn, trailNodes);
 		if (trailOn) {
@@ -530,17 +893,18 @@ void printHelp()
 	std::cout << "            J / K / L = 击球：按下立刻打向左侧 / 中间 / 右侧（轮到自己发球时也是按下就发）" << std::endl;
 	std::cout << "            单机对局中右上角有「暂停」按钮（继续游戏 / 结束对局回球馆 / 返回菜单）" << std::endl;
 	std::cout << "            Tab = 返回球馆；Esc = 通用退出键，逐级退出：对局→球馆→主菜单→退出游戏；单机对局按 P 暂停 / 继续" << std::endl;
-	std::cout << "            击球方式不用选：来球够高自动扣杀，其余正常击球（贴台低球也能正常平打）" << std::endl;
-	std::cout << "            按下时机连续决定力度（90%~120%）：越准越有力，太早 / 太晚只是变弱，不会变成高球" << std::endl;
+	std::cout << "            击球方式不用选：低于台面的球自动放高球，来球够高自动扣杀，其余正常击球" << std::endl;
+	std::cout << "            按下时机连续决定力度（90%~115%）：越准越有力，太早 / 太晚只是变弱，不会把正常击球变成高球" << std::endl;
 	std::cout << "            屏幕底部有固定的「J 左 · K 中 · L 右」指示条，随时对照" << std::endl;
 	std::cout << "            猜球定发球：随机一人把球藏到球台下左边/右边（J 放左 / L 放右），另一人猜（J 猜左 / L 猜右）；空格 = 释放手上的道具" << std::endl;
+	std::cout << "            道具赛选道具：三张卡片轮流选（J/K/L 或点击卡片，选过的卡会变灰并标明归属），双方都选完后开下一局" << std::endl;
 	std::cout << "【球馆】    WASD 走动，拖动鼠标转视角；走近球台后球台亮起，按 空格 开局（点球台也行）" << std::endl;
-	std::cout << "【联机大厅】主菜单点「联机对战」→ 进入大厅入口页：同网段点「自动发现」，跨网段填对方 IP 点「直接连接」" << std::endl;
-	std::cout << "            同网段自动发现的人会出现在同一座球馆；只填一端的 IP 也能互通（对方会自动单播回包）" << std::endl;
-	std::cout << "            在这里照常 WASD 逛馆；走近球台按空格 → 点「开始比赛」可以先用 AI 练球等队友（Esc 回大厅）" << std::endl;
-	std::cout << "            人齐了：一人在球台面板点下方绿色按钮「邀请对方在这张球台对战」" << std::endl;
-	std::cout << "            另一人走到同一张球台按空格接受（或面板里点「接受对方对战邀请」）→ 自动握手开局（经典模式、三局两胜）" << std::endl;
-	std::cout << "            联机对局里 Esc / Tab = 退出对局回联机大厅；大厅里 Esc = 取消邀请 / 离开大厅回主菜单" << std::endl;
+	std::cout << "【联机大厅】主菜单点「联机对战」→ 选「局域网联机」或「远程联机」；建房/加入后直接进入球馆大厅（最多 6 人）" << std::endl;
+	std::cout << "            左上角显示「房间人数 N / 6」+ 玩家列表（编号 / 昵称，外观页可起昵称），下面直接列出可接受的邀请，点「接受」即可" << std::endl;
+	std::cout << "            开局都在球台面板里设置（面板顶部写明几号球台）：模式（经典/道具）、赛制（BO1/3/5/7）；和 AI 对练 / 邀请按钮同一行居中" << std::endl;
+	std::cout << "            邀请对象可选「任意玩家」（公开邀请，任何空闲玩家都能接）或指定某位玩家；发出后 HUD 会提示，左上邀请列表点接受 → 开局" << std::endl;
+	std::cout << "            对局中 Esc / Tab = 回球馆（仍在原房间），可重新选台改模式 / 赛制再开；大厅里 Esc = 离开房间回主菜单" << std::endl;
+	std::cout << "            对局右上角显示网络信号（远程看中继延迟，局域网看 UDP 延迟）" << std::endl;
 	std::cout << "            大厅走 UDP 45682（广播 + 可单播直连），打球走 UDP 45678；跨网段直连需允许 Windows 防火墙" << std::endl;
 	std::cout << "            F1 显示/隐藏「击球范围盒」（拍面前方的长方体判定区）" << std::endl;
 	std::cout << "【相机调试】比赛中按住 Shift：↑↓ 调前后、←→ 调左右、W/S 调上下" << std::endl;
@@ -548,11 +912,11 @@ void printHelp()
 	std::cout << "【音效】    击球「啪」、球落台、脚步、回合开始提示音" << std::endl;
 	std::cout << "【联机】    主菜单「联机对战」→ 先选「局域网联机」或「远程联机」" << std::endl;
 	std::cout << "            局域网：自动发现同网段队友，或填对方 IP 直连（UDP 45682）" << std::endl;
-	std::cout << "            远程（异地）：房主在游戏内点「创建房间」，自动后台启动中继 + cpolar 隧道并显示公网地址；" << std::endl;
-	std::cout << "            客机复制房主发来的地址到剪贴板，进「远程联机」自动填好，再填 6 位房间号进房" << std::endl;
+	std::cout << "            远程：房主在游戏内点「创建房间」，自动后台启动中继 + cpolar 隧道并直接进球馆；" << std::endl;
+	std::cout << "            房主建房进入球馆后，球馆右上角常驻显示「联机地址 + 6 位房间号」，把这两项发给朋友即可；客机填地址 + 房间号进房即进球馆" << std::endl;
+	std::cout << "            客机填服务器地址 + 6 位房间号进房即进球馆，流程与局域网完全一致；最多 6 人，开局中也能加入" << std::endl;
 	std::cout << "            本机未安装 Python / cpolar 或未配置 cpolar authtoken 时，「创建房间」会禁用" << std::endl;
-	std::cout << "            赛末按 Enter = 提议「再来一局」，对方按 Y 同意才一起开下一场" << std::endl;
-	std::cout << "            （谁都不能单边重开；对面退出会立刻显示「对方已离开」并回主菜单）" << std::endl;
+	std::cout << "            对局中 Esc / Tab 回球馆（保留房间连接），可重新选台设模式；不再用 Enter 单边重赛" << std::endl;
 	std::cout << "【规则】    11 分制，必须领先 2 分；每 2 分换发球，10:10 后每 1 分换发球" << std::endl;
 	std::cout << "            球必须先在自己半场弹一下才能击打；每得一分停 2 秒并回到中间站位" << std::endl;
 	std::cout << "==========================================" << std::endl;
@@ -621,14 +985,53 @@ static int timingCodeFor(float offset, bool valid)
 }
 
 // ---------------------------------------------------------------------------
+// 道具赛卡片选道具：本机点选 / 按键选走一张卡（联机客机把选择报给主机）
+// 参数：zone —— int，0 左卡 / 1 中卡 / 2 右卡
+// 说明：只有轮到自己选、且这张卡还没被选走时才生效；联机时由主机统一判定与广播。
+// ---------------------------------------------------------------------------
+static void pickCardNow(int zone)
+{
+	if (gameState != GS_PLAYING || match.pickPhase != 1) return;
+	int ls = netInMatch() ? netLocalPlaySide() : 0;
+	if (ls < 0 || ls != match.pickTurn) return;
+	if (itemPickZoneOwner(zone) >= 0) return;
+	if (netInMatch() && !netIsHost()) {
+		netPushServe(zone, 1);				// 客机：选择随输入帧发给主机
+		audioPlay("bounce", 0.55f);
+	}
+	else {
+		itemPickChoose(ls, zone);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 开局猜球：本机选左/右卡（按键或鼠标点击都走这里）
+// 参数：choice —— int，0 = 左卡 / 1 = 右卡
+// 说明：藏球方先选球藏哪边，猜球方再猜哪边；联机客机把选择报给主机判定。
+// ---------------------------------------------------------------------------
+static void coinCardNow(int choice)
+{
+	if (gameState != GS_PLAYING) return;
+	if (match.coinPhase != 1 && match.coinPhase != 2) return;
+	int ls = netInMatch() ? netLocalPlaySide() : 0;
+	if (ls < 0) return;
+	bool myTurn = (match.coinPhase == 1) ? (ls == match.coinHider) : (ls == match.coinGuesser);
+	if (!myTurn) return;
+	int zone = (choice == 0) ? 0 : 2;
+	if (netInMatch() && !netIsHost()) netPushServe(zone, 1);	// 客机把选择报给主机
+	else coinAction(ls, choice);
+}
+
+// ---------------------------------------------------------------------------
 // 键盘击球 / 发球（J / K / L = 打向左侧 / 中间 / 右侧）
 // 参数：zone —— int，0 左（J）/ 1 中（K）/ 2 右（L）
 // 返回值：无
 // 说明：按下就立刻挥拍，不需要蓄力，也不等松开。
-//       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.20 之间连续变化（不再分档）；
+//       按下时机只决定击球质量：越靠近最佳时机力度越大，在渐近 0.90~1.15 之间连续变化（不再分档）；
 //       偏早球偏短，偏晚球偏长，时机越差左右/纵深误差也越大。
 //       落点直接由按的键决定；击球方式（高球 / 正常 / 扣杀）按来球高度自动选。
-//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛猜球时 J = 左、L = 右。
+//       轮到本地发球时这一下是发球（同样的 J / K / L 定落点）；道具赛选卡片时 J/K/L = 左/中/右卡；
+//       猜球时 J = 左、L = 右。
 //       单机：永远打近端（0）；联机：我在哪一侧就控制哪一侧，观战（-1）不参与。
 //       客机与原来一样：本地先演这一拍（不等一个来回的快照），同时把按键报给主机。
 // ---------------------------------------------------------------------------
@@ -639,15 +1042,16 @@ static void keyboardHitNow(int zone)
 	if (ls < 0) return;
 	if (match.pointPause > 0.0f) return;
 
+	// 道具赛卡片选道具阶段：J/K/L 选左/中/右卡
+	if (match.pickPhase == 1) {
+		pickCardNow(zone);
+		return;
+	}
+
 	// 猜球阶段：J（左）= 选左边 / L（右）= 选右边（藏球方选放哪边，猜球方猜哪边）
 	if (match.coinPhase == 1 || match.coinPhase == 2) {
-		int ls = netInMatch() ? netLocalPlaySide() : 0;
-		if (ls < 0 || zone == 1) return;			// K 不参与
-		bool myTurn = (match.coinPhase == 1) ? (ls == match.coinHider) : (ls == match.coinGuesser);
-		if (!myTurn) return;
-		int choice = (zone == 0) ? 0 : 1;
-		if (netInMatch() && !netIsHost()) netPushServe(zone, 1);	// 客机把选择报给主机
-		else coinAction(ls, choice);
+		if (zone == 1) return;			// K 不参与
+		coinCardNow((zone == 0) ? 0 : 1);
 		return;
 	}
 	bool guest = netInMatch() && !netIsHost();
@@ -759,11 +1163,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			if (t < 0) t = hallWalkPickAtMouse();
 			if (t < 0) t = hallWalkHover();
 			if (t >= 0) {
-				// 联机大厅里：对方正好在这张球台邀请我 → 空格直接接受，开始握手开局
-				if (lanLobbyActive() && lanLobbyAccept(t)) {
-					audioPlay("bounce", 0.5f);
-					return;
-				}
+				// 联机大厅里：收到邀请也先打开球台面板，让按钮明确显示「接受邀请」，不再直接开局
 				audioPlay("bounce", 0.5f);
 				menuOpenForTable(t);
 			}
@@ -872,6 +1272,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		// 联机赛末：Enter 不再「自己开一局」（那样只有本机重开、两边状态错位），
 		// 而是发一个「要不要再来一局」的请求，等对面点头才真的开（见 net/NetGame.cpp）
 		if (netRematchEnter()) break;
+		if (lanLobbyActive()) break;					// 球馆模式：结束/练球后按 Esc/Tab 回球馆，不在这里单机重开
 		matchStart();								// 单机：重开一局
 		break;
 
@@ -987,6 +1388,11 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 				dragging = false;
 				return;
 			}
+			// 左上角可点击的邀请列表：点一下就接受，不用跑回球台
+			if (button == GLFW_MOUSE_BUTTON_LEFT && hallHudClickInvite(mx, my)) {
+				dragging = false;
+				return;
+			}
 			dragging = true;
 			lastMouseX = rx;
 			lastMouseY = ry;
@@ -1047,6 +1453,26 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 		glfwGetCursorPos(window, &rx, &ry);
 		double mx = rx, my = ry;
 		cursorToFramebuffer(window, mx, my);
+
+		// 开局猜球：左键点左/右卡片 = 选那一边（藏球 / 猜球都能点）
+		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && gameState == GS_PLAYING
+			&& (match.coinPhase == 1 || match.coinPhase == 2) && !pauseActive()) {
+			int card = coinHudHitCard((float)mx, (float)my);
+			if (card >= 0) {
+				coinCardNow(card);
+				return;
+			}
+		}
+
+		// 道具赛卡片选道具：左键点中亮着的卡片 = 选走它（不需要拖视角）
+		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && gameState == GS_PLAYING
+			&& match.pickPhase == 1 && !pauseActive()) {
+			int card = itemPickHitCard((float)mx, (float)my);
+			if (card >= 0) {
+				pickCardNow(card);
+				return;
+			}
+		}
 
 		if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && !netInMatch() && !tutorialActive()) {
 			if (pauseActive()) {
@@ -1719,62 +2145,240 @@ int main(int argc, char** argv)
 		netPoll(dt);
 		serverHostPump();				// 远程房主：进了等待页/球馆后也继续推进后台中继与隧道
 
-		// ---- 远程联机：两人到齐后直接进和局域网一样的球馆大厅（选球台、邀请开打）----
-		if (gameState == GS_MENU && menuPage == MP_SERVER && netReady() && netRoomMemberCount() >= 2) {
+		// ---- 远程联机：房间一建好 / 一进房就立刻进和局域网一样的球馆大厅，不等第二个人 ----
+		if (gameState == GS_MENU && menuPage == MP_SERVER && netRelayRoomOpen()) {
 			if (lanLobbyEnterRemote()) {
 				audioPlay("bounce", 0.5f);
-				std::cout << "[远程联机] 房间两人到齐，进入球馆大厅" << std::endl;
+				std::cout << "[远程联机] 已进入球馆大厅（可等人加入，也可先选球台）" << std::endl;
 			}
 		}
 
 		// ---- 联机大厅：收发广播、推进邀请/握手（不管在球馆还是练球都在跑）----
 		lanLobbyUpdate(dt);
 
-		// ---- 联机大厅：双方约好桌号且握手完成 → 球馆对齐那张台，双方同时开局 ----
+		// ---- 联机大厅：双方接受邀请（局域网握手完成）→ 对齐球台并同时开局 ----
 		if (lanLobbyActive()) {
-			int lanTable = lanLobbyPendingStart();
-			if (lanTable >= 0 && !netInMatch()) {
-				hallWalkBeginMatch(lanTable);		// 藏馆内角色、放出比赛场地、球馆平移到约定球台
+			LobbyStartInfo startInfo;
+			if (!netInMatch() && lanLobbyTakeStart(startInfo)) {
+				hallWalkBeginMatch(startInfo.table);		// 藏馆内角色、放出比赛场地、球馆平移到约定球台
 				menuPage = MP_NONE;
-				netBeginMatchNow();					// 主机权威：主机算物理发快照，客机发按键收快照
-				lanLobbyOnMatchStarted(lanTable);
+				if (startInfo.remote) {
+					// 远程球馆：任意两人开打，物理主机不一定是房主 0 号位
+					netBeginLobbyMatch(startInfo.itemMode ? 1 : 0, startInfo.bo,
+						startInfo.authoritySlot, startInfo.opponentSlot, startInfo.matchId);
+				}
+				else {
+					netSetLanMatchConfig(startInfo.itemMode, startInfo.bo, startInfo.matchId);
+					netBeginMatchNow();					// 局域网：主机算物理发快照，客机发按键收快照
+				}
+				lanLobbyOnMatchStarted(startInfo.table);
 				audioPlay("round", 0.8f);
-				std::cout << "[联机大厅] 联机对局开始：" << lanTable << " 号球台" << std::endl;
+				std::cout << "[联机大厅] 联机对局开始：" << startInfo.table << " 号球台（"
+					<< (startInfo.itemMode ? "道具赛" : "经典模式") << "，BO" << startInfo.bo << "）" << std::endl;
 			}
 		}
 
-		// ---- 联机里对方退出了：立刻收拾干净回主菜单，别让人对着一个不再更新的画面 ----
-		// （收到 BYE 才知道；等待重赛时对面直接关窗就是这条路径）
+		// ---- 对局里对手退出 / 掉线：大厅模式下回球馆（房间继续），不在大厅时才回主菜单 ----
 		if (netTakePeerGone()) {
-			if (lanLobbyActive() && lanLobbyRemote()) {
-				// 远程大厅：TCP 房间已不可用（对方/主机断开）——收掉大厅与房间，回主菜单
-				lanLobbyLeave();
-				menuOpen();
-				menuShowNotice("m_rm_back", 4.5f);
-				std::cout << "[远程联机] 对方已离开，回到主菜单" << std::endl;
+			if (lanLobbyActive()) {
+				if (lanLobbyRemote()) {
+					if (!netRelayRoomOpen()) {
+						lanLobbyLeave();
+						menuOpen();
+						menuShowNotice("m_rm_back", 4.5f);
+						std::cout << "[远程联机] 房间连接已断开，回到主菜单" << std::endl;
+					}
+					else {
+						lanLobbyReturnToHall();
+						std::cout << "[远程联机] 对手已离开对局，回到球馆大厅（房间继续）" << std::endl;
+					}
+				}
+				else {
+					lanLobbyReturnToHall();
+					std::cout << "[联机大厅] 对手已离开对局，回到联机大厅球馆" << std::endl;
+				}
 			}
 			else {
 				netShutdown();
 				serverHostShutdown();
-				if (lanLobbyActive()) {
-					// 局域网大厅：对方离开对局 → 自己回联机大厅球馆继续等（大厅不掉线）
-					lanLobbyReturnToHall();
-					std::cout << "[联机大厅] 对方已离开对局，回到联机大厅" << std::endl;
-				}
-				else {
-					menuOpen();
-					menuShowNotice("m_rm_back", 4.5f);
-					std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
-				}
+				menuOpen();
+				menuShowNotice("m_rm_back", 4.5f);
+				std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
 			}
 		}
 
-		// 远程大厅里连接断了（例如房主解散房间 / 中继断开）：别把人困在空球馆里
-		if (lanLobbyActive() && lanLobbyRemote() && netStatusCode() != 2) {
+		// 远程大厅里连接断了（房主解散房间 / 中继断开）：别把人困在空球馆里
+		if (lanLobbyActive() && lanLobbyRemote() && !netRelayRoomOpen()) {
 			lanLobbyLeave();
 			menuOpen();
 			menuShowNotice("m_rm_back", 4.5f);
 			std::cout << "[远程联机] 房间连接已断开，回到主菜单" << std::endl;
+		}
+
+		// ---- 自动联机大厅自检（无键鼠注入，仅用真实大厅 API 驱动流程；由环境变量打开）----
+		// LT_ROLE=host|guest|watch  LT_TARGET_NO=N  LT_RETURN_ROUND=N  LT_EXIT=秒  LT_TABLE=N
+		if (getenv("LT_ROLE") != NULL) {
+			static double ltStart = glfwGetTime();
+			static bool ltWasMatch = false;
+			static int ltMatches = 0;
+			static double ltNextTry = 0.0;
+			static double ltAcceptAt = -1.0;
+			static double ltReturnAt = -1.0;
+			static double ltWatchLog = 0.0;
+			static bool ltInited = false;
+			double ltInviteAt = 0.0;
+			if (const char* ia = getenv("LT_INVITE_AT")) ltInviteAt = atof(ia);
+			if (!ltInited) {
+				ltInited = true;
+				if (const char* nn = getenv("LT_NICK")) lanLobbySetNickname(nn);
+				if (const char* av = getenv("LT_AVATAR")) {
+					int a = atoi(av);
+					if (a >= 0 && a < 8) lookLocal.avatar = a;
+				}
+			}
+			double ltNow = glfwGetTime() - ltStart;
+			static bool ltOpenedPanel = false;
+			if (getenv("LT_OPEN_PANEL") && !ltOpenedPanel && gameState == GS_HALL && lanLobbyActive()
+				&& !menuPageOpen() && ltNow > 1.5) {
+				ltOpenedPanel = true;
+				int pt = 2;
+				if (const char* tb = getenv("LT_TABLE")) pt = atoi(tb);
+				menuOpenForTable(pt);
+			}
+			const char* ltRole = getenv("LT_ROLE");
+			static bool ltShotDone = false;
+			if (const char* sp = getenv("LT_SHOT")) {
+				double shotAt = 3.0;
+				if (const char* sa = getenv("LT_SHOT_AT")) shotAt = atof(sa);
+				if (!ltShotDone && ltNow >= shotAt) {
+					ltShotDone = true;
+					saveScreenshotBMP(sp, WIDTH, HEIGHT);
+					std::cout << "[LT] shot saved: " << sp << std::endl;
+				}
+			}
+			// 自检：道具卡片选道具阶段替本机点一张卡（LT_PICK=0/1/2）
+			if (const char* lp = getenv("LT_PICK")) {
+				static bool ltPickDone = false;
+				if (!ltPickDone && match.pickPhase == 1 && ltNow > 0.5 && match.pickTurn == 0) {
+					ltPickDone = true;
+					int z = atoi(lp);
+					itemPickChoose(0, z);
+				}
+			}
+
+			if (const char* ex = getenv("LT_EXIT")) {
+				double lim = atof(ex);
+				if (lim > 0.0 && ltNow >= lim) glfwSetWindowShouldClose(window, 1);
+			}
+
+			if (netInMatch()) {
+				if (!ltWasMatch) {
+					ltWasMatch = true;
+					ltMatches++;
+					ltNextTry = 0.0;
+					std::cout << "[LT] match start #" << ltMatches
+						<< " matchId=" << netMatchId() << " host=" << (netIsMatchHost() ? 1 : 0)
+						<< " room=" << lanLobbyRoomCount() << std::endl;
+				}
+				else if (ltReturnAt < 0.0 && ltRole != NULL && strcmp(ltRole, "watch") != 0) {
+					const char* rr = getenv("LT_RETURN_ROUND");
+					int wantRound = (rr != NULL) ? atoi(rr) : 0;
+					if (wantRound == ltMatches) ltReturnAt = ltNow + 4.5;
+				}
+				if (ltReturnAt > 0.0 && ltNow >= ltReturnAt) {
+					ltReturnAt = -1.0;
+					std::cout << "[LT] call lanLobbyReturnToHall at t=" << ltNow << std::endl;
+					lanLobbyReturnToHall();
+					ltNextTry = ltNow + 3.0;
+				}
+			}
+			else if (ltWasMatch) {
+				ltWasMatch = false;
+				ltReturnAt = -1.0;
+				std::cout << "[LT] back to hall state=" << (int)gameState << " netInMatch=" << (netInMatch() ? 1 : 0)
+					<< " lobbyActive=" << (lanLobbyActive() ? 1 : 0) << " room=" << lanLobbyRoomCount()
+					<< " peers=" << lanLobbyPeerCount() << std::endl;
+			}
+
+			if (ltRole != NULL && strcmp(ltRole, "host") == 0) {
+				if (gameState == GS_HALL && lanLobbyActive() && !netInMatch() && !lanLobbyConnecting()
+					&& lanLobbyMyInviteTable() < 0 && ltMatches < 2 && ltNow >= ltNextTry && ltNow >= ltInviteAt) {
+					int targetNo = 2;
+					if (const char* tn = getenv("LT_TARGET_NO")) targetNo = atoi(tn);
+					bool pub = (getenv("LT_PUBLIC") != NULL);
+					uint32_t targetId = 0;
+					bool anyIdle = false;
+					for (int i = 0; i < 5; i++) {
+						uint32_t pid = 0;
+						glm::vec3 pos(0.0f), body(0.0f);
+						float yaw = 0.0f;
+						bool busy = false, ai = false;
+						int bt = -1;
+						if (!lanLobbyPeerAt(i, pid, pos, yaw, body, busy, bt, ai)) break;
+						if (busy) continue;
+						anyIdle = true;
+						if (!pub && (targetNo <= 0 || lanLobbyPlayerNo(pid) == targetNo)) { targetId = pid; break; }
+					}
+					if (pub) targetId = 0;		// 公开邀请：不指定任何人，谁先接受谁打
+					if (pub ? anyIdle : (targetId != 0)) {
+						int table = 2;
+						if (const char* tb = getenv("LT_TABLE")) table = atoi(tb);
+						bool item = (ltMatches >= 1);
+						int bo = (ltMatches >= 1) ? 5 : 3;
+						if (lanLobbyInvite(table, targetId, item, bo)) {
+							std::cout << "[LT] host invited " << (pub ? "ANY(public)" : "target")
+								<< (pub ? "" : (" p" + std::to_string(targetNo)).c_str())
+								<< " table=" << table
+								<< " item=" << (item ? 1 : 0) << " bo=" << bo << " t=" << ltNow << std::endl;
+							ltNextTry = ltNow + 2.0;
+						}
+						else {
+							ltNextTry = ltNow + 0.5;
+						}
+					}
+				}
+			}
+			else if (ltRole != NULL && strcmp(ltRole, "guest") == 0) {
+				uint32_t incFrom = 0;
+				int incTable = -1;
+				bool incItem = false;
+				int incBo = 3;
+				if (gameState == GS_HALL && lanLobbyActive() && !netInMatch()
+					&& lanLobbyIncomingInvite(&incFrom, &incTable, &incItem, &incBo)) {
+					if (ltAcceptAt < 0.0) {
+						ltAcceptAt = ltNow + 0.6;
+						std::cout << "[LT] guest sees invite from p" << lanLobbyPlayerNo(incFrom)
+							<< " nick=" << lanLobbyPeerNickname(incFrom)
+							<< " avatar=" << lanLobbyPeerAvatar(incFrom)
+							<< " table=" << incTable << " item=" << (incItem ? 1 : 0) << " bo=" << incBo << std::endl;
+					}
+					else if (ltNow >= ltAcceptAt) {
+						ltAcceptAt = -1.0;
+						bool ok = (getenv("LT_ACCEPT_FROM") != NULL)
+							? lanLobbyAcceptFrom(incFrom, -1) : lanLobbyAccept(-1);
+						std::cout << "[LT] guest accept=" << (ok ? 1 : 0) << " publicWait=" << (lanLobbyPublicWait() ? 1 : 0)
+							<< " t=" << ltNow << std::endl;
+					}
+				}
+				else {
+					ltAcceptAt = -1.0;
+				}
+			}
+			else if (ltRole != NULL && strcmp(ltRole, "watch") == 0) {
+				if (ltNow >= ltWatchLog) {
+					ltWatchLog = ltNow + 2.0;
+					uint32_t a = 0, b = 0;
+					int tb = -1;
+					bool am = lanLobbyActiveMatch(a, b, tb);
+					uint32_t inf = 0, tgt = 0;
+					int itb = -1;
+					bool ai2 = lanLobbyActiveInvite(inf, itb, tgt);
+					std::cout << "[LT] watch t=" << ltNow << " state=" << (int)gameState
+						<< " room=" << lanLobbyRoomCount() << " peers=" << lanLobbyPeerCount()
+						<< " activeMatch=" << (am ? 1 : 0) << (am ? (" table=" + std::to_string(tb)).c_str() : "")
+						<< " activeInv=" << (ai2 ? 1 : 0) << std::endl;
+				}
+			}
 		}
 
 		// 自检：人数凑够之后自动开局（不用手动按 Enter）
@@ -1794,14 +2398,29 @@ int main(int argc, char** argv)
 		// ---- 球馆内的第三人称走动 + 悬停选台 + 联机大厅队友角色 ----
 		if (gameState == GS_HALL) {
 			hallWalkUpdate(dt);
-			glm::vec3 peerPos(0.0f), peerBody(0.0f);
-			float peerYaw = 0.0f;
-			bool peerOn = lanLobbyActive() && lanLobbyPeerPose(peerPos, peerYaw) && lanLobbyPeerBody(peerBody);
-			hallWalkPeerSync(peerOn, peerPos, peerYaw, peerBody, dt);	// 队友在线就画出来并跟着他的广播位置走
+			// 联机大厅：把所有在线玩家角色都画出来（最多 5 个其他人）
+			if (lanLobbyActive()) {
+				glm::vec3 pPos[5], pBody[5];
+				float pYaw[5];
+				int pAvatar[5];
+				int n = 0;
+				for (int i = 0; i < 5; i++) {
+					uint32_t pid = 0;
+					bool busy = false, ai = false;
+					int btable = -1;
+					if (!lanLobbyPeerAt(i, pid, pPos[n], pYaw[n], pBody[n], busy, btable, ai)) break;
+					pAvatar[n] = lanLobbyPeerAvatar(pid);
+					n++;
+				}
+				hallWalkPeersSync(n, pPos, pYaw, pBody, pAvatar, dt);
+			}
+			else {
+				hallWalkPeersSync(0, NULL, NULL, NULL, NULL, dt);
+			}
 		}
 		else {
-			// 不在球馆里（比赛 / 菜单）：队友角色藏起来（对局场地里用不上）
-			hallWalkPeerSync(false, hallWalkPos, 0.0f, glm::vec3(0.0f), dt);
+			// 不在球馆里（比赛 / 菜单）：其他玩家角色藏起来
+			hallWalkPeersSync(0, NULL, NULL, NULL, NULL, dt);
 		}
 
 		// ---- 菜单状态下不推进玩法，只让相机慢慢绕场，画面不至于死板 ----

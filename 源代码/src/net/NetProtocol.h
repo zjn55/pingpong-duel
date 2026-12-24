@@ -33,7 +33,7 @@ static const float NET_TICK_DT = 1.0f / 120.0f;
 
 // 一个房间最多几个座位（和 服务器/relay_server.py 的 MAX_MEMBERS 必须一致）
 // 座位 0 固定是房主；2 个人在场上打，其余坐椅子
-static const int NET_MAX_MEMBERS = 4;
+static const int NET_MAX_MEMBERS = 6;
 
 // ---------------------------------------------------------------------------
 // 一 tick 的输入（4 字节）
@@ -65,7 +65,9 @@ enum NetPktType
 	NETPKT_REMATCH = 7,		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
 	NETPKT_ROOM    = 8,		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
 	NETPKT_HALL    = 9,		// 双向：远程联机球馆大厅的在场/位置/邀请状态（走中继 TCP 转发）
-	NETPKT_HALL_BACK = 10	// 双向：一方从对局返回球馆大厅，通知对面也回大厅
+	NETPKT_HALL_BACK = 10,	// 双向：一方从对局返回球馆大厅，通知对面也回大厅
+	NETPKT_PING    = 12,	// 局域网 UDP：测往返延迟（信号格用）
+	NETPKT_PONG    = 13
 };
 
 // ---------------------------------------------------------------------------
@@ -107,6 +109,7 @@ struct NetInputPkt
 	uint32_t baseTick;
 	uint8_t  count;			// 有效条数（≤ NET_MAX_ENTRIES）
 	uint8_t  pad[3];
+	uint32_t matchId;		// 对局编号：远程换对手/回球馆重开时丢弃上一场的残留按键
 	uint32_t hashTick;		// 发送方最近算完的 tick
 	uint32_t hashValue;		// 那个 tick 跑完后的状态指纹
 	NetEntry e[NET_MAX_ENTRIES];
@@ -142,8 +145,9 @@ struct NetSideSnap
 
 struct NetSnapshotPkt
 {
-	NetPktHeader h;			// type = NETPKT_SNAP, side = 0（主机）
+	NetPktHeader h;			// type = NETPKT_SNAP, side = 本次对局的主机座位号
 	uint32_t tick;			// 这个快照对应的主机固定物理 tick
+	uint32_t matchId;		// 对局编号：球馆里换一对人开打时用来丢弃上一场残留快照
 	NetBallSnap ball;
 	uint32_t ballHash;		// 主机这个 tick 算完后的球状态指纹（客机本地算完对比）
 
@@ -311,4 +315,21 @@ struct NetHallPkt
 	float    x, z;			// 球馆里的脚底位置
 	float    yaw;			// 朝向（度）
 	uint8_t  bodyR, bodyG, bodyB, pad2;	// 身体颜色（0~255）
+	uint32_t inviteTarget;	// 邀请发给谁的 playerId（0 = 不指定）
+	uint32_t acceptTarget;	// 接受了谁的邀请（对方 playerId）
+	uint8_t  inviteItem;	// 邀请里定的模式：0 经典 / 1 道具
+	uint8_t  inviteBo;		// 邀请里定的赛制：1 / 3 / 5 / 7
+	uint8_t  myPlaying;		// 1 = 正在球台上对局
+	uint8_t  myPlayingTable;	// 对局球台号 0..7（255 = 无）
+	uint32_t matchId;		// 本次对局的唯一编号
+	uint8_t  avatar;		// 表情头像编号 0..7（球馆里贴到脸上）
+	uint8_t  padAvatar[3];
+	char     nick[16];		// 玩家昵称（ASCII 字母/数字/'-'，最多 12 个，空串 = 默认「玩家 N」）
+};
+
+// 局域网 UDP 测延迟
+struct NetPingPkt
+{
+	NetPktHeader h;
+	uint32_t stamp;
 };

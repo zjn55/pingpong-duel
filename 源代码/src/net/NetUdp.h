@@ -61,6 +61,8 @@ public:
 	int  statusCode() const { return status; }
 	// 心跳：超过 NET_PEER_TIMEOUT_MS 没收到对方任何包，就当对面已经关了
 	bool peerAlive() const;
+	// 到对手的往返延迟（毫秒，平滑后的值）；-1 = 还没测出来
+	int rttMs() const { return rtt; }
 
 	const char* lastError() const { return errText; }
 
@@ -96,6 +98,9 @@ private:
 
 	// 最近一次收到对方包的时刻（GetTickCount64，毫秒）：peerAlive() 用它判超时
 	unsigned long long lastRecvMs;
+	// 局域网对局信号（RTT 探针）
+	double pingClock;
+	int    rtt;
 
 	// 约好的球台号：主机自己记一份，客机从 WELCOME 里收
 	int m_hostTable;

@@ -29,7 +29,7 @@ NetUdp::NetUdp()
 	: sock(INVALID_SOCKET), havePeer(false), isHost(false), mySide(0),
 	  status(0), helloClock(0.0), beginFlag(false), beginSent(false),
 	  hashTick(0), hashValue(0), snapNew(false), rematchCount(0), lastRecvMs(0),
-	  m_hostTable(-1), m_peerTable(-1)
+	  pingClock(0.0), rtt(-1), m_hostTable(-1), m_peerTable(-1)
 {
 	errText[0] = '\0';
 	memset(&peerAddr, 0, sizeof(peerAddr));
@@ -85,6 +85,8 @@ bool NetUdp::startHost(int table)
 	isHost = true;
 	mySide = 0;
 	status = 1;					// 连接中（等人进来）
+	rtt = -1;
+	pingClock = 0.0;
 	return true;
 }
 
@@ -118,6 +120,8 @@ bool NetUdp::startJoin(const char* ip)
 	mySide = 1;
 	havePeer = true;
 	status = 1;
+	rtt = -1;
+	pingClock = 0.0;
 	helloClock = 0.0;			// 下一帧立刻喊第一声
 	return true;
 }
@@ -149,7 +153,21 @@ void NetUdp::update()
 		return;
 	}
 
-	if (status == 2) sendInputs();
+	if (status == 2) {
+		// 每 0.5 秒探一次往返延迟，对局右上角网络信号用它
+		double now = (double)GetTickCount64();
+		if (now - pingClock > 500.0) {
+			pingClock = now;
+			NetPingPkt pp;
+			memset(&pp, 0, sizeof(pp));
+			pp.h.magic = NET_MAGIC;
+			pp.h.type = NETPKT_PING;
+			pp.h.side = (uint16_t)mySide;
+			pp.stamp = (uint32_t)GetTickCount64();
+			sendToPeer(&pp, (int)sizeof(pp));
+		}
+		sendInputs();
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +257,27 @@ void NetUdp::recvAll()
 				uint8_t code = ((NetRematchPkt*)buf)->code;
 				if (rematchCount < (int)(sizeof(rematchRx) / sizeof(rematchRx[0])))
 					rematchRx[rematchCount++] = code;
+			}
+			break;
+
+		case NETPKT_PING:
+			if (n < (int)sizeof(NetPingPkt)) break;
+			{
+				NetPingPkt pong = *(NetPingPkt*)buf;
+				pong.h.type = NETPKT_PONG;
+				pong.h.side = (uint16_t)mySide;
+				sendToPeer(&pong, (int)sizeof(pong));
+			}
+			break;
+
+		case NETPKT_PONG:
+			if (n < (int)sizeof(NetPingPkt)) break;
+			{
+				uint32_t stamp = ((NetPingPkt*)buf)->stamp;
+				uint32_t now32 = (uint32_t)GetTickCount64();
+				int sample = (int)(now32 - stamp);
+				if (sample >= 0 && sample < 5000)
+					rtt = (rtt < 0) ? sample : (rtt * 3 + sample) / 4;
 			}
 			break;
 
