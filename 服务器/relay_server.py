@@ -2,9 +2,9 @@
 """
 乒乓对决 · 中继服务器（TCP，多人房间版）
 --------------------------------------------------------------------------
-一个房间最多 4 个座位（slot 0~3）：
+一个房间最多 2 个座位（slot 0~1，1v1 进馆选台）：
     slot 0 固定是房主（建房的那位），房主一断，整个房间解散
-    其余 3 个座位谁先到谁坐，人走了座位就空出来，后面的人可以补上
+    slot 1 给客机，人走了座位就空出来，后面的人可以补上
 
 服务器只干三件事：
     1) 管房间：开房、分配座位、记录谁在
@@ -28,7 +28,7 @@
 服务器 → 客户端：
     11 CREATED     + 6 字节房间号        （房主建房成功，座位固定 0）
     12 JOINED      + 1 字节我的座位号
-    13 FULL        房间四个座位都满了
+    13 FULL        房间两个座位都满了
     14 NOROOM      没有这个房间号
     15 PEER_JOINED + 1 字节座位号        有人进来了
     16 PEER_LEFT   + 1 字节座位号        有人走了（房间还在，别断线）
@@ -54,7 +54,7 @@ import sys
 import threading
 import time
 
-MAX_MEMBERS = 4             # 房间座位数：2 人打、最多 2 人坐椅子
+MAX_MEMBERS = 2             # 1v1 球馆大厅：房主 + 一名客机
 
 C_CREATE, C_JOIN, C_DATA, C_LEAVE, C_LIST = 1, 2, 3, 4, 5
 S_CREATED, S_JOINED, S_FULL, S_NOROOM = 11, 12, 13, 14
@@ -65,7 +65,7 @@ S_ROOM_CLOSED, S_ROOM_INFO, S_LIST = 19, 20, 21
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 # code -> {
-#     "members": [conn0, conn1, conn2, conn3]（没人坐的位置是 None）
+#     "members": [conn0, conn1, None, None]（只用前 2 个座位，其余占位）
 #     "host":   房主的 conn（等于 members[0]，单独存一份好判断）
 #     "bo":     整场打几局（1/3/5/7），建房时定的，房主开局时用它
 #     "born":   建立时刻

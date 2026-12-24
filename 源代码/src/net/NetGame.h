@@ -55,6 +55,17 @@ int  netRoomPhase();					// NetRoomPhase：0 等待 / 1 比赛 / 2 轮换
 // 离开房间：客机/观战者调用 = 退出，房间继续；房主调用 = 解散整个房间
 void netLeaveRoom();
 
+// ---- 远程联机车馆大厅（走中继 TCP，和局域网大厅共用同一套邀请/选台逻辑）----
+bool netServerMode();					// 当前会话是不是中继服务器模式（NetTcp）
+void netSendHall(const NetHallPkt& p);	// 发一条大厅状态包给同房间的人
+// 参数：out —— NetHallPkt&，收到的最新大厅包；fromSlot —— int&，发送者座位号
+// 返回：bool，true = 收到新包
+bool netPollHall(NetHallPkt& out, int& fromSlot);
+void netSendHallBack();					// 通知对面：我回球馆大厅了
+bool netTakeHallBack();					// 取一次「对面回大厅了」的通知并清掉
+// 联机对局结束/中途回球馆：只收掉比赛状态，不关 TCP 房间连接（远程大厅继续用）
+void netEndMatchKeepSession();
+
 // ---- 状态（菜单用）----
 int  netStatusCode();					// 0 未连接 / 1 连接中 / 2 已连接 / 3 出错
 bool netReady();						// 双端握手完成

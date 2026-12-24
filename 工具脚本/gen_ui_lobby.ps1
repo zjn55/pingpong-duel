@@ -73,3 +73,7 @@ New-UiText "很差" "m_sig_bad.png" 20
 New-UiText "把地址和房间号发给朋友 · 最多 4 人" "m_lobby_tip.png" 18
 New-UiText "观战中 · 拖动鼠标环绕球场" "m_lobby_watch_tip.png" 20
 New-UiText "两人先打 · 输的下场排队 · 房主退出即解散" "m_lobby_rule.png" 18
+
+# 远程联机改成 1v1 球馆大厅流程：等待页提示两人到齐后自动进馆
+New-UiText "两人到齐后自动进入球馆 · 选球台邀请开打" "m_srv_hall_auto.png" 20
+New-UiText "把地址和房间号发给朋友 · 1v1 对战" "m_lobby_remote_tip.png" 18

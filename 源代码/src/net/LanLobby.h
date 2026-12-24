@@ -38,6 +38,12 @@ bool lanLobbyDirectTarget(char* out, int maxLen);
 // 返回 bool：true = 已指定直连目标但队友尚未出现；false = 普通等待 / 已连上 / 未进大厅
 bool lanLobbyDirectWaiting();
 
+// 远程联机：走已经连好的中继 TCP 房间进入同一个球馆大厅（1v1，和局域网联机流程一致）
+// 返回 bool：true = 已进入大厅；false = 当前不是已连接的中继房间
+bool lanLobbyEnterRemote();
+// 当前大厅是不是远程中继模式（而不是局域网 UDP 广播）
+bool lanLobbyRemote();
+
 // 离开大厅（回主菜单 / 退出程序）：广播一句「我走了」、关会话、清状态
 void lanLobbyLeave();
 
