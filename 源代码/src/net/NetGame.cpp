@@ -1814,11 +1814,11 @@ static void decodeSwingInput(int code, int& action, int& zone, int& tier, int& t
 static float timingOffsetFromCode(int timingCode)
 {
 	switch (timingCode) {
-	case 0: return 0.0f;		// 最佳时机：力度 1.15
-	case 1: return 0.08f;		// 正常偏早：新曲线力度约 1.08
-	case 2: return -0.08f;		// 正常偏晚：新曲线力度约 1.13
+	case 0: return 0.0f;		// 最佳时机：力度 1.10
+	case 1: return 0.08f;		// 正常偏早：新曲线力度约 1.04
+	case 2: return -0.08f;		// 正常偏晚：新曲线力度约 1.08
 	case 3: return 0.20f;		// 勉强偏早：新曲线力度约 0.90
-	default: return -0.20f;		// 勉强偏晚：新曲线力度约 1.00
+	default: return -0.20f;		// 勉强偏晚：新曲线力度约 0.99
 	}
 }
 

@@ -89,7 +89,7 @@ void ballHoldAt(const glm::vec3& handPos)
 //   from   —— glm::vec3，出球点（就是击球瞬间球所在的位置，绝不改写它）
 //   vel    —— glm::vec3，初速度（m/s）
 //   hitter —— int，这一拍是谁打的（0 玩家 / 1 AI）
-//   power  —— float，连续击球力度倍率（0.90~1.15），决定播放哪一档强度的击球音效
+//   power  —— float，连续击球力度倍率（0.90~1.10），决定播放哪一档强度的击球音效
 // ---------------------------------------------------------------------------
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power)
 {
@@ -113,18 +113,18 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float p
 
 	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间；
 	// 用轻 / 中 / 重三种采样覆盖连续力度区间，并让音量随力度轻微变化，避免所有球一个响度
-	// 连续音色过渡：0.90 纯轻音，1.00 纯中音，1.15 纯重音，中间按权重交叉混合两套采样；
-	// 不再在 1.00 / 1.10 处突然换文件，力度变化听起来是连续的。
+	// 连续音色过渡：0.90 纯轻音，1.00 纯中音，1.10 纯重音，中间按权重交叉混合两套采样；
+	// 不再在 1.00 / 1.05 处突然换文件，力度变化听起来是连续的。
 	float p = power;
 	if (p < 0.90f) p = 0.90f;
-	else if (p > 1.15f) p = 1.15f;
+	else if (p > 1.10f) p = 1.10f;
 	if (p < 1.00f) {
 		float u = (p - 0.90f) / 0.10f;				// 0=轻，1=中
 		if (u < 0.999f) audioPlay("hit_light", 0.78f * (1.0f - u));
 		if (u > 0.001f) audioPlay("hit_mid", 0.90f * u);
 	}
 	else {
-		float u = (p - 1.00f) / 0.15f;				// 0=中，1=重
+		float u = (p - 1.00f) / 0.10f;				// 0=中，1=重
 		if (u < 0.999f) audioPlay("hit_mid", 0.90f * (1.0f - u));
 		if (u > 0.001f) audioPlay("hit_heavy", 0.98f * u);
 	}
@@ -500,7 +500,7 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	// 力度越大高球越高、正常/扣杀越平越快；力度小只稍微影响，不会突然塌成软球。
 	float apex;
 	if (action == 0) {
-		float h = ACTION_APEX[0] + (power - 1.0f) * 0.60f;	// 1.15→1.19m，1.00→1.10m，0.90→1.04m
+		float h = ACTION_APEX[0] + (power - 1.0f) * 0.60f;	// 1.10→1.16m，1.00→1.10m，0.90→1.04m
 		apex = TABLE_HEIGHT + h;
 	}
 	else if (action == 2) {

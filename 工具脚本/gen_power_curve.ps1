@@ -1,6 +1,6 @@
 # 生成《乒乓对决》击球力度函数图（当前规则：左右不对称渐近曲线）
-# 偏晚 Δ<0 更缓并渐近 0.95；偏早 Δ>0 更快并渐近 0.90；0ms 最高 1.15；全程无水平截断
-# w(Δ)=200-40·tanh(Δ/25)，L(Δ)=0.925-0.025·tanh(Δ/25)，t=Δ/w，P=L+(1.15-L)·exp(-t²-1.5·t⁴)
+# 偏晚 Δ<0 更缓并渐近 0.95；偏早 Δ>0 更快并渐近 0.90；0ms 最高 1.10；全程无水平截断
+# w(Δ)=200-40·tanh(Δ/25)，L(Δ)=0.925-0.025·tanh(Δ/25)，t=Δ/w，P=L+(1.10-L)·exp(-t²-1.5·t⁴)
 # 运行：pwsh -NoProfile -ExecutionPolicy Bypass -File 工具脚本\gen_power_curve.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -49,7 +49,7 @@ $cShade = Color 255 17 44 64
 $g.Clear($cBg)
 
 Text $g '最终方案 · 单函数渐近版' (Font 34 $true) $cWhite 54 28
-Text $g 'Δ < 0 = 偏晚，渐近 0.95　｜　Δ > 0 = 偏早，渐近 0.90　｜　0ms = 1.15　｜　全程无平段' (Font 16 $false) $cGray 56 82
+Text $g 'Δ < 0 = 偏晚，渐近 0.95　｜　Δ > 0 = 偏早，渐近 0.90　｜　0ms = 1.10　｜　全程无平段' (Font 16 $false) $cGray 56 82
 
 # 图例
 $brLate = New-Object System.Drawing.SolidBrush($cLate); $g.FillRectangle($brLate, 1100, 36, 26, 6); $brLate.Dispose()
@@ -61,7 +61,7 @@ Text $g '偏早 Δ>0（更快，渐近 0.90）' (Font 14 $true) $cEarly 1136 55
 # w(Δ) = 200 - 40*tanh(Δ/25)
 # L(Δ) = 0.925 - 0.025*tanh(Δ/25)
 # t = Δ / w
-# P = L + (1.15 - L) * exp(-t² - 1.5*t⁴)
+# P = L + (1.10 - L) * exp(-t² - 1.5*t⁴)
 function PowerAt([double]$ms) {
     $th = [Math]::Tanh($ms / 25.0)
     $w = 200.0 - 40.0 * $th
@@ -69,11 +69,11 @@ function PowerAt([double]$ms) {
     $t = $ms / $w
     $t2 = $t * $t
     $expo = -$t2 - 1.5 * $t2 * $t2
-    return $L + (1.15 - $L) * [Math]::Exp($expo)
+    return $L + (1.10 - $L) * [Math]::Exp($expo)
 }
 
 $px0 = 112.0; $pt0 = 148.0; $pw = 1300.0; $ph = 590.0
-$xMin = -320.0; $xMax = 260.0; $yMin = 0.88; $yMax = 1.24
+$xMin = -320.0; $xMax = 260.0; $yMin = 0.88; $yMax = 1.18
 function X([double]$ms) { return $px0 + ($ms - $xMin) / ($xMax - $xMin) * $pw }
 function Y([double]$p)  { return $pt0 + $ph - ($p - $yMin) / ($yMax - $yMin) * $ph }
 
@@ -96,7 +96,7 @@ foreach ($ms in @(-300, -200, -100, 0, 100, 200)) {
     $g.DrawLine($penGrid, $gx, [float]$pt0, $gx, [float]($pt0 + $ph))
     TextCenter $g ("{0}" -f $ms) (Font 13 $false) $cGray $gx ([float]($pt0 + $ph + 8))
 }
-foreach ($yv in @(0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20)) {
+foreach ($yv in @(0.90, 0.95, 1.00, 1.05, 1.10, 1.15)) {
     $gy = [float](Y $yv)
     $g.DrawLine($penGrid, [float]$px0, $gy, [float]($px0 + $pw), $gy)
     TextRight $g ('{0:F2}' -f $yv) (Font 13 $false) $cGray ([float]($px0 - 10)) ([float]($gy - 10))
@@ -149,17 +149,17 @@ function DrawDot([double]$ms, [double]$p, $color) {
     $br.Dispose()
 }
 
-DrawDot 0 1.15 $cGold
-Text $g '0ms → 1.15' (Font 14 $true) $cGold ([float]((X 0) + 10)) ([float]((Y 1.15) - 26))
+DrawDot 0 1.10 $cGold
+Text $g '0ms → 1.10' (Font 14 $true) $cGold ([float]((X 0) + 10)) ([float]((Y 1.10) - 26))
 
 DrawDot -200 (PowerAt -200) $cLate
-TextRight $g '−200ms → 0.998' (Font 13 $true) $cLate ([float]((X -200) - 10)) ([float]((Y (PowerAt -200)) - 27))
+TextRight $g '−200ms → 0.986' (Font 13 $true) $cLate ([float]((X -200) - 10)) ([float]((Y (PowerAt -200)) - 27))
 
 DrawDot 100 (PowerAt 100) $cEarly
-Text $g '+100ms → 1.035' (Font 13 $true) $cEarly ([float]((X 100) + 10)) ([float]((Y (PowerAt 100)) - 27))
+Text $g '+100ms → 1.008' (Font 13 $true) $cEarly ([float]((X 100) + 10)) ([float]((Y (PowerAt 100)) - 27))
 
 DrawDot 160 (PowerAt 160) $cEarly
-Text $g '+160ms → 0.921' (Font 13 $true) $cEarly ([float]((X 160) + 10)) ([float]((Y (PowerAt 160)) - 27))
+Text $g '+160ms → 0.916' (Font 13 $true) $cEarly ([float]((X 160) + 10)) ([float]((Y (PowerAt 160)) - 27))
 
 DrawDot 200 (PowerAt 200) $cEarly
 Text $g '+200ms → 0.901' (Font 13 $true) $cEarly ([float]((X 200) + 10)) ([float]((Y 0.901) - 27))
@@ -173,7 +173,7 @@ TextCenter $g '按键时机偏差 Δ（ms）　← 偏晚　｜　偏早 →' (F
 # 底部公式
 Text $g '统一单函数：' (Font 16 $true) $cWhite 58 818
 Text $g 'w(Δ) = 200 − 40·tanh(Δ/25)　　L(Δ) = 0.925 − 0.025·tanh(Δ/25)' (Font 16 $false) $cGold 186 816
-Text $g 't(Δ) = Δ / w(Δ)　　P(Δ) = L(Δ) + (1.15 − L(Δ)) · exp( −t(Δ)² − 1.5·t(Δ)⁴ )' (Font 16 $false) $cGold 58 858
+Text $g 't(Δ) = Δ / w(Δ)　　P(Δ) = L(Δ) + (1.10 − L(Δ)) · exp( −t(Δ)² − 1.5·t(Δ)⁴ )' (Font 16 $false) $cGold 58 858
 Text $g 'Δ 单位 ms；L 为左右渐近下限（偏晚 0.95 / 偏早 0.90）；w 为左右尺度（偏晚 240 / 偏早 160）；1.5 让尾部更平稳地贴近下限；不再用 clamp，无任何水平截断段。' (Font 13 $false) $cGray2 58 906
 
 $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)

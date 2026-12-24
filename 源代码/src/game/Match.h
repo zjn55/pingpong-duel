@@ -161,8 +161,8 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.15，不再分档）----
-	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.15，只由时机决定，不含道具加成）
+	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.10，不再分档）----
+	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.10，只由时机决定，不含道具加成）
 	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
 	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
@@ -191,12 +191,12 @@ void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
 // ---- 击球时机 → 连续力度 ----
-// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.15 之间连续变化，不再分三档。
+// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.10 之间连续变化，不再分三档。
 extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_POWER_WINDOW;			// ±200ms 失误归一化窗口（力度仍继续平滑渐近）
 int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
-float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.15 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.10 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
