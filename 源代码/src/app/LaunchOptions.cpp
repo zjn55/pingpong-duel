@@ -38,7 +38,7 @@ LaunchOptions parseLaunchOptions(int argc, char** argv)
 		std::string a = argv[i];
 		if (a == "--auto") autoMode = true;
 		if (a == "--auto-game") { autoMode = true; autoGame = true; }
-		if (a == "--pick") { autoMode = true; autoGame = true; opts.debugPick = true; itemMode = true; }	// 自检：直接看选道具界面
+		if (a == "--pick") { autoMode = true; autoGame = true; opts.debugPick = true; itemMode = true; }	// 自检：看台面随机道具
 		if (a == "--coin") { autoMode = true; autoGame = true; opts.debugCoin = true; itemMode = true; }	// 自检：直接看猜球界面
 		if (a == "--item-mode") { itemMode = true; }						// 自检：按道具模式跑整局
 		if (a == "--item" && i + 1 < argc) { autoMode = true; autoGame = true; opts.debugItem = atoi(argv[i + 1]); itemMode = true; }

@@ -177,7 +177,7 @@ struct NetSnapshotPkt
 	uint8_t  pad2[2];		// 对齐，别让 sizeof 变奇数
 
 	// ---- 道具赛（联机）：主机跑规则，客机照抄着画 ----
-	// 猜球、选道具、道具效果全都由主机算，客机只负责显示和自己的按键
+	// 猜球、台面道具刷新与效果全都由主机算，客机只负责显示和自己的按键
 	uint8_t  coinPhase;		// 0 没有 / 1 等藏球 / 2 等猜 / 3 展示结果
 	uint8_t  coinServFirst;	// 猜球结果：谁先发球（0 / 1）
 	float    coinClock;		// 猜球倒计时
@@ -185,34 +185,28 @@ struct NetSnapshotPkt
 	int8_t   coinHider;		// 藏球方 = 1 - coinGuesser
 	int8_t   coinSide;		// 球藏在哪边 (-1 还没藏 / 0 左 / 1 右)
 	int8_t   coinGuess;		// 猜球方猜的边 (-1 还没猜 / 0 左 / 1 右)
-	uint8_t  pickPhase;		// 0 / 1 等发球 / 2 展示
-	uint8_t  pickTurn;		// 轮到哪一侧
-	uint8_t  pickFirst;		// 谁先选
-	int8_t   pickBroken;	// 已经碎掉的那一格（-1 无）
-	int8_t   pickZone;		// 这一球穿到哪格
-	int8_t   pickGot0;		// 0 侧选到的道具
-	int8_t   pickGot1;
-	uint8_t  pickHalf0;		// 0 侧这次是否减半
-	uint8_t  pickHalf1;
-	float    pickClock;		// 选道具倒计时
-	int8_t   itemHeld0;		// 0 侧手上还没用的道具
-	int8_t   itemHeld1;
-	uint8_t  itemHalf0;
-	uint8_t  itemHalf1;
+	// 台面道具：kind = ITEM_NONE 表示当前没有；位置只传 x/z，y 由高度常量补
+	int8_t   itemKind;
+	int8_t   itemSide;
+	uint8_t  itemPad0;		// 对齐
+	float    itemX;
+	float    itemZ;
+	float    itemLife;		// 剩余停留秒数（客机据此画最后 2 秒闪烁）
 	float    paddleK0;		// 0 侧球拍倍率（1.0 / 1.5 / 0.5）
 	float    paddleK1;
 	float    powerK0;		// 0 侧击球力度倍率
 	float    powerK1;
 
-	// 道具效果还剩几个得分回合（客机右侧那块「我方 / 对方」状态要从这儿读，
-	// 光有倍率看不出来还剩几分）
+	// 道具效果还剩几个对打回合（客机右侧那块「我方 / 对方」状态要从这儿读，
+	// 光有倍率看不出来还剩几个对打回合）
 	int8_t   bigTurns0;
 	int8_t   bigTurns1;
 	int8_t   shrinkTurns0;
 	int8_t   shrinkTurns1;
 	int8_t   powerTurns0;
 	int8_t   powerTurns1;
-	uint8_t  effPad[2];		// 对齐
+	int8_t   weakenTurns0;
+	int8_t   weakenTurns1;		// 8 个 int8 正好 8 字节对齐，不再需要额外填充
 };
 
 // ---------------------------------------------------------------------------

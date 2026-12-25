@@ -53,7 +53,7 @@ extern float camSens;			// 鼠标转视角灵敏度倍率（0.3~2.0）
 extern bool fullscreenOn;		// 当前是不是全屏
 extern int resolutionIndex;		// 窗口分辨率档位：0 1000x640 / 1 1280x800 / 2 1600x900
 extern int matchBestOf;			// 赛制：3 / 5 / 7 局几胜（赢 (matchBestOf+1)/2 局拿下整场）
-extern bool itemMode;			// 模式：false = 经典（纯对打）/ true = 道具赛（局间选道具）
+extern bool itemMode;			// 模式：false = 经典（纯对打）/ true = 道具赛（球台随机刷新道具）
 // 联机时谁在跑规则（主机权威）：道具赛只由这一侧推进流程，另一侧照抄快照
 extern bool netHostAuthority;
 
@@ -88,13 +88,10 @@ extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围线框
 extern SceneNode* ballNode;			// 场景里的球节点（在 world/Scene.cpp 里创建）
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
-// ---- 道具赛：悬在球网上方的三个悬浮道具（左 / 中 / 右）----
-// 只在「局间选道具」时显示，平时 visible = 0，不参与遮挡，也不挡球
-extern SceneNode* itemPad[3];		// 0 左（红）/ 1 中（黄）/ 2 右（蓝）
-extern const float ITEM_FLOAT_X[3];	// 三个悬浮道具的中心 x（-0.36 / 0 / +0.36）
-extern const float ITEM_FLOAT_Y;	// 悬浮道具的中心高度（台面上方，球网之上）
-extern const float ITEM_FLOAT_Z;	// 悬浮道具所在平面（球网正上方 z = 0）
-extern const float ITEM_WALL_Z;		// 旧名保留，等于 ITEM_FLOAT_Z
+// ---- 道具赛：台面上的四种道具光团（红 / 黄 / 蓝 / 紫）----
+// 每个是组节点（光晕圆盘 + 光核 + 星点 + 正反双面白色图案），由 Scene.cpp 搭建
+// 平时 visible = 0；对局中按当前台面道具类型只显示一个，位置由 MatchItems 每帧同步
+extern SceneNode* itemPad[4];		// 0 红（球拍+加号：球拍变大）/ 1 黄（小球拍+减号：对手变小）/ 2 蓝（向上箭头：力量 +30%）/ 3 紫（向下箭头：对手力量 -30%）
 
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球

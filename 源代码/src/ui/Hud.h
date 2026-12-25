@@ -62,7 +62,5 @@ void drawServeBar(float cx, float cy, float hs);
 void drawScoreLine(float cx, float top, float height);		// 本局小分：你 X : Y AI
 void drawRoundLine(float cx, float top, float height);		// 大比分一行：局 X : Y
 void drawRoundPair(float cx, float top, float height);		// 只有两个数字：X : Y
-// 道具赛卡片选道具：鼠标点中哪张卡（0 左 / 1 中 / 2 右，没点中 -1）
-int itemPickHitCard(float mx, float my);
 // 开局猜球：鼠标点中左/右哪张可见卡片（0 左 / 1 右；没点中 -1）
 int coinHudHitCard(float mx, float my);

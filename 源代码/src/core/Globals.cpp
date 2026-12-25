@@ -88,10 +88,7 @@ bool showReach = false;		// 默认不显示判定框（F1 打开，自检出图�
 SceneNode* reachBoxNode = NULL;
 SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围线框
 SceneNode* ballShadowNode = NULL;		// 球的落地影子（Scene.cpp 里创建）
-SceneNode* itemPad[3] = { NULL, NULL, NULL };	// 道具赛三个悬浮道具
-const float ITEM_FLOAT_X[3] = { -0.30f, 0.0f, 0.30f };
-const float ITEM_FLOAT_Y = 1.09f;
-const float ITEM_FLOAT_Z = 0.0f;
+SceneNode* itemPad[4] = { NULL, NULL, NULL, NULL };	// 道具赛台面上的四种道具光团（组节点）
 const float ITEM_WALL_Z = 0.0f;					// 旧名保留
 SceneNode* ballTrailNodes[BALL_TRAIL_COUNT] = { NULL };
 

@@ -103,7 +103,7 @@ void selfCheckStartup(const LaunchOptions& opts)
 		hallAlignToTable(1);
 	}
 	if (opts.debugPick) {
-		matchDebugPick();					// 自检：直接摆在「选道具」画面上
+		matchDebugPick();					// 自检：在玩家半场直接生成一个台面道具
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 60;
 	}
 	if (opts.debugCoin) {

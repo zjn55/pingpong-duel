@@ -225,7 +225,7 @@ float matchSweetTimeLeft(int side, bool& valid)
 	valid = false;
 	if (side < 0 || side > 1) return 0.0f;
 	if (gameState != GS_PLAYING || match.pointPause > 0.0f || match.over) return 0.0f;
-	if (match.coinPhase > 0 || match.pickPhase > 0) return 0.0f;
+	if (match.coinPhase > 0) return 0.0f;
 	PlayerState& ps = stateOf(side);
 	if (ps.swing > 0.0f) return 0.0f;
 	if (!ball.active || ball.held || ball.lastHitter == side) return 0.0f;

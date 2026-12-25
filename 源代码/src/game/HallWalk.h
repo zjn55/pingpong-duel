@@ -14,13 +14,16 @@
 #include "Angel.h"
 #include <glm/glm.hpp>
 
-// 进入球馆：角色回到入口处，显示馆内角色、隐藏比赛场地、球馆复位
-void hallWalkEnter();
+// 进入球馆：显示馆内角色、隐藏比赛场地、球馆复位
+// 参数：restorePos —— bool，false（默认）= 从菜单 / 首次大厅入口进馆，回到入口初始站位和默认视角；
+//        true = 从对局退出回球馆，恢复 hallWalkBeginMatch() 记下的赛前站位、相机朝向 / 俯仰 / 距离
+void hallWalkEnter(bool restorePos = false);
 
 // 离开球馆（回主菜单 / 去比赛前调用）：藏角色、收光圈
 void hallWalkLeave();
 
-// 开始比赛：藏角色、显示比赛场地、把球馆对齐到第 table 张球台（0..7）
+// 开始比赛：记住赛前在球馆里的站位与视角、藏角色、显示比赛场地、把球馆对齐到第 table 张球台（0..7）
+// 参数：table —— int，球台编号 0..7
 void hallWalkBeginMatch(int table);
 
 // 每帧更新（在 main 主循环里调；菜单面板开着时不响应移动）

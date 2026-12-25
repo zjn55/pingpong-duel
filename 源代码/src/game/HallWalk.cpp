@@ -10,6 +10,7 @@
 #include "../core/Globals.h"
 #include <cmath>
 #include <cstdio>
+#include <iostream>
 
 // ---- 状态 ----
 glm::vec3 hallWalkPos(0.0f, 0.0f, 9.6f);	// 角色脚底（世界坐标，球馆在原点）
@@ -17,6 +18,13 @@ static float camYaw = 0.0f;					// 相机水平角（度；0 = 相机在角色 +
 static float camPitch = 15.0f;				// 相机俯仰角（度）
 static float camDist = 3.7f;
 static glm::vec3 lastPos(0.0f);				// 上一帧位置（算步态用）
+
+// 赛前在球馆里的站位与视角：hallWalkBeginMatch() 记下来，从对局退出回球馆时（hallWalkEnter(true)）恢复，
+// 不再把人重置到入口初始位置；默认值 = 第一次进馆的初始站位 / 视角。
+static glm::vec3 savedHallPos(0.0f, 0.0f, 7.4f);
+static float savedCamYaw = 0.0f;
+static float savedCamPitch = 15.0f;
+static float savedCamDist = 3.7f;
 
 static PersonRig avatar;
 static bool avatarBuilt = false;
@@ -266,7 +274,7 @@ void hallWalkSetInputLocked(bool locked)
 	inputLocked = locked;
 }
 
-void hallWalkEnter()
+void hallWalkEnter(bool restorePos)
 {
 	if (!avatarBuilt) {
 		// 馆内操控的角色：同样是可以动骨架的小人，身体颜色 = 外观页选的颜色
@@ -276,11 +284,22 @@ void hallWalkEnter()
 	setBodyColor(avatar, lookLocal.body);
 	setFaceAvatar(avatar, lookLocal.avatar);		// 馆内自己的脸也贴外观页选的头像
 
-	hallWalkPos = glm::vec3(0.0f, 0.0f, 7.4f);		// 站在馆内靠前（离前墙约 4 米，留出相机在身后的空间），面朝馆内
+	if (restorePos) {
+		// 从对局退出回球馆：恢复赛前站着的位置与视角，不刷新到入口
+		hallWalkPos = savedHallPos;
+		camYaw = savedCamYaw;
+		camPitch = savedCamPitch;
+		camDist = savedCamDist;
+		std::cout << "[球馆] 恢复赛前站位 (" << hallWalkPos.x << ", " << hallWalkPos.z
+			<< ")，视角 " << camYaw << "°" << std::endl;
+	}
+	else {
+		hallWalkPos = glm::vec3(0.0f, 0.0f, 7.4f);	// 站在馆内靠前（离前墙约 4 米，留出相机在身后的空间），面朝馆内
+		camYaw = 0.0f;
+		camPitch = 15.0f;
+		camDist = 3.7f;
+	}
 	lastPos = hallWalkPos;
-	camYaw = 0.0f;
-	camPitch = 15.0f;
-	camDist = 3.7f;
 	hoverNow = -1;
 	forceHover = -1;
 	debugCamLocked = false;
@@ -314,6 +333,15 @@ void hallWalkLeave()
 
 void hallWalkBeginMatch(int table)
 {
+	// 进对局前记住当前在球馆里的站位 / 视角（只有人正站在馆里时才记；直接命令开局则用默认初始值）
+	if (avatarBuilt && avatar.root->visible) {
+		savedHallPos = hallWalkPos;
+		savedCamYaw = camYaw;
+		savedCamPitch = camPitch;
+		savedCamDist = camDist;
+		std::cout << "[球馆] 记住赛前站位 (" << savedHallPos.x << ", " << savedHallPos.z
+			<< ")，视角 " << savedCamYaw << "°" << std::endl;
+	}
 	if (avatarBuilt) avatar.root->visible = 0;
 	hideAllPeerRigs();
 	hoverNow = -1;

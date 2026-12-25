@@ -7,7 +7,7 @@
 //   · drawScoreLine / drawRoundLine / drawRoundPair  本局小分与大比分
 //   · drawRallyBadge     相持回合徽标；drawHitKeyHints 击球键位提示
 //   · drawNetQuality     联机信号格
-//   （道具 / 猜球 / 选道具浮层见 HudItems.cpp；3D 甜区光环见 HudShot.cpp）
+//   （道具 / 猜球浮层见 HudItems.cpp；3D 甜区光环见 HudShot.cpp）
 // 只读 MatchState / 联机状态并画，不改玩法
 // ===========================================================================
 #include "HudInternal.h"
@@ -477,19 +477,16 @@ void drawHud()
 		// 不再占屏幕中间那块视野，抬头看比分、低头看球互不干扰）
 		drawMatchBar(cx, 23.0f * hs, hs);
 
-		// 道具赛：局间选道具的浮层（三块板 + 选中的结果）
+		// 道具赛：开局猜球浮层
 		if (match.coinPhase > 0) {
 			drawCoinHud(cx, hs);
-		}
-		if (match.pickPhase > 0) {
-			drawItemPickHud(cx, hs);
 		}
 
 		// 比分下面：发球时限进度条（条里写着到谁发球，超时不发球直接判这一分输）。
 		// 只在「球还在发球方手里、这一分正在进行」时出现——已经发出去就不该再催了。
 		// 位置放在屏幕底部：这条要一直挂着看，搁在顶上会压住对面小人的脸。
 		if (gameState == GS_PLAYING && !match.roundEnded && match.pointPause <= 0.0f
-			&& ball.held && match.pickPhase == 0 && match.coinPhase == 0
+			&& ball.held && match.coinPhase == 0
 			&& (!tutorialActive() || tutorialShowHints())) {
 			drawServeBar(cx, HEIGHT - 96.0f * hs, hs);
 		}
@@ -563,19 +560,14 @@ void drawHud()
 		}
 
 
-		// 道具赛：手上有道具时，左下角挂一个「空格释放 XXX」的角标
-		if (gameState == GS_PLAYING && match.pickPhase == 0) {
-			drawItemBadge(hs);
-		}
-
 		// 道具赛：右下角显示双方生效中的增益和剩余回合（只在道具模式、对局中）
 		if (itemMode && (gameState == GS_PLAYING || gameState == GS_OVER)) {
 			drawItemEffects(hs);
 		}
 
-		// 底部：按键提示（选道具 / 猜球阶段由上面的说明代替，不再重复画）
+		// 底部：按键提示（猜球阶段由上面的说明代替，不再重复画）
 		// 新手教程期间也不画：教程自己在屏幕下半部有一条更具体的提示，两条一起糊成一团
-		if (match.pickPhase == 0 && match.coinPhase == 0 && (!tutorialActive() || tutorialShowHints())) {
+		if (match.coinPhase == 0 && (!tutorialActive() || tutorialShowHints())) {
 			if (netInMatch() && !netAmPlaying())
 				drawHudCenter("m_lobby_watch_tip", cx, HEIGHT - 44.0f * hs, 22.0f * hs);
 			else
@@ -584,7 +576,7 @@ void drawHud()
 
 		// 屏幕底部固定的「J 左 · K 中 · L 右」指示条：只在对局进行中、自己上场时画，
 		// 夹在发球进度条（-96hs）和 help 提示行（-44hs）中间那一格
-		if (gameState == GS_PLAYING && match.pickPhase == 0 && match.coinPhase == 0
+		if (gameState == GS_PLAYING && match.coinPhase == 0
 			&& !(netInMatch() && !netAmPlaying())
 			&& (!tutorialActive() || tutorialShowHints())) {
 			drawHitKeyHints(cx, HEIGHT - 70.0f * hs, hs);

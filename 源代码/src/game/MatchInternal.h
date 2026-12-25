@@ -63,13 +63,14 @@ const float SHOT_POWER_MAX = 1.10f;			// 完美时机（0ms）的最高力度
 const float SHOT_POWER_BASE_WINDOW = 0.130f;	// 偏差 ±130ms 以内不追加落点/横向惩罚
 
 // ---- 道具赛 / 猜球参数 ----
-const int   ITEM_OF_PAD[3] = { ITEM_BIG_PADDLE, ITEM_SHRINK_FOE, ITEM_POWER };
-const float ITEM_PICK_TIME = 10.0f;		// 卡片选道具：每一手倒计时 10 秒（超时随机选一张）
-const float ITEM_PICK_SHOW = 2.0f;		// 双方都选完后展示 2 秒再开下一局
-const float ITEM_AI_TURN = 0.9f;		// 单机：轮到 AI 选卡片时的思考停顿
+const float ITEM_TABLE_LIFE = 10.0f;		// 台面道具停留总时间（秒）
+const float ITEM_TABLE_BLINK = 2.0f;		// 消失前最后 2 秒进入闪烁状态
+const int   ITEM_RALLY_MIN = 5;			// 固定每隔 5 个对打回合刷新一次（每分重新计数，不跨分累计）
+const float ITEM_TABLE_Y_OFFSET = 0.14f;	// 道具中心离台面的高度（光团略悬在台面上）
+const float ITEM_TABLE_HIT_R = 0.16f;		// 球心到道具中心的水平命中半径
 const float COIN_TIME = 6.0f;			// 猜球每步倒计时 6 秒
 const float COIN_SHOW = 2.2f;			// 猜球结果展示 2.2 秒
-const int   ITEM_EFFECT_TURNS = 2;		// 释放后只吃 2 个得分回合，第 3 分之前就没了
+const int   ITEM_EFFECT_TURNS = 2;		// 命中后持续 2 个对打回合（球过网一来一回算 1 个对打回合）
 
 // ---------------------------------------------------------------------------
 // 内联小工具
@@ -133,8 +134,7 @@ inline bool inHitPause(int side)
 extern bool  rallyNetPassed;		// 发球飞过去的那一次过网只记「已经过网」，不计入来回数
 extern float rallyPrevZ;			// 上一帧球心的 z（用来发现穿过球网 z = 0）
 extern int   rallyPrevHitter;		// 上一帧的 lastHitter（用来发现换人击球）
-extern int   itemSfxCounter;		// 累计「有人放了道具」次数（联机同步音效用）
-extern float aiPickDelay;			// 单机：AI 这一手选卡片的剩余思考时间
+extern int   itemSfxCounter;		// 累计「有人击中了台面道具」次数（联机同步音效用）
 
 // ---------------------------------------------------------------------------
 // 内部函数原型（实现在各自 Match*.cpp）
@@ -169,17 +169,16 @@ bool aiPlanAim(glm::vec3& aimOut);
 void updateAI(float dt);
 
 // MatchItems.cpp —— 道具赛与开局猜球
-int itemPickZoneOwner(int zone);			// 已在 Match.h 声明，这里重复无妨
 void applyPaddleScale(int side);
 void refreshItemEffects(int side);
 void clearItemEffects(int side);
-void tickItemTurns();
-void showItemPads(bool on);
-void startItemPick(int firstSide);
-bool itemPickChoose(int side, int zone);	// 已在 Match.h 声明
-void finishItemPick();
-void updateItemPick(float dt);
-bool sideUseItem(int side);
+void tickItemTurns();				// 每完成 1 个对打回合调用：所有道具效果剩余对打回合 -1
+void initTableItems();				// 整场开局初始化：清空台面道具、随机首次半场与固定 5 个对打回合间隔
+void itemOnRallyExchange();			// 每 +1 个对打回合调用：倒计时并在到点时刷新道具
+void spawnTableItem();				// 在 itemNextSide 那半边台面随机位置生成一个道具
+void applyTableItemEffect(int side, int kind);	// 把道具效果套给指定一侧（2 个对打回合）
+void updateTableItems(float dt);	// 台面道具倒计时、球击中判定与生效（仅主机 / 单机）
+void updateTableItemVisual();		// 按当前台面道具显示对应光团组节点（悬浮/呼吸动画 + 最后 2 秒闪烁）
 glm::vec3 coinBallPos();
 void submitCoinGuess(int choice);
 void startCoinToss();
