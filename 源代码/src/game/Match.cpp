@@ -806,23 +806,8 @@ void matchUpdate(float dt)
 	syncPerson(1, dt);
 	if (ballNode != NULL) ballNode->position = ball.pos;	// 单机对局里球节点跟着物理球心走
 
-	// ---- 8.5) 击球范围盒：两侧各一个，各自贴着自己那一方的拍面 ----
-	// 盒子尺寸就是判定用的半边长，所以屏幕上看到的那颗球就是「判定用的那块空间」；
-	// 挥拍中按当前动作上抬/下沉（扣杀那颗球会明显升到头顶高度）
-	if (reachBoxNode != NULL) {
-		int visAction = (reachPreview >= 0) ? reachPreview
-			: ((playerState.swing > 0.0f) ? playerState.pendingAction : 1);
-		glm::vec3 half = reachHalfExtents(visAction, true);
-		reachBoxNode->position = reachBoxCenter(0, visAction);
-		reachBoxNode->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-	}
-	if (reachBoxNode2 != NULL) {
-		int visAction = (reachPreview >= 0) ? reachPreview
-			: ((aiState.swing > 0.0f) ? aiState.pendingAction : 1);
-		glm::vec3 half = reachHalfExtents(visAction, netMode);	// 联机时对面也是人，不用 AI 的放大尺寸
-		reachBoxNode2->position = reachBoxCenter(1, visAction);
-		reachBoxNode2->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-	}
+	// ---- 8.5) 击球范围盒：双方各三个动作段（低球 / 正常 / 高球）三色线框，三段并集 ----
+	updateReachBoxVisuals();
 
 	// ---- 9) 视角 ----
 	if (gameState == GS_PLAYING || gameState == GS_OVER) updatePlayCamera(dt);

@@ -398,7 +398,7 @@ void display()
 		}
 	}
 
-	// ---- 击球范围盒：两侧各一个，半透明叠加在最后，能看见里面的拍子和球（F1 开关）----
+	// ---- 击球范围盒：双方各一个整块细线框（包住低球 / 正常 / 高球三段并集），不填充，F1 开关 ----
 	if (showReach && (gameState == GS_PLAYING || gameState == GS_OVER)) {
 		if (reachBoxNode != NULL || reachBoxNode2 != NULL) {
 			glEnable(GL_BLEND);

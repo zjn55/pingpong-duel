@@ -74,11 +74,8 @@ LaunchOptions parseLaunchOptions(int argc, char** argv)
 				opts.roundsPending = true;
 			}
 		}
-		if (a == "--reach" && i + 1 < argc) {	// 强制按某个动作显示击球范围（出图用）
-			reachPreview = atoi(argv[i + 1]);
-			if (reachPreview < 0) reachPreview = 0;
-			if (reachPreview > 2) reachPreview = 2;
-			showReach = true;					// 判定框默认隐藏，自检出图要显式打开
+		if (a == "--reach" && i + 1 < argc) {	// 出图用：显示击球范围线框（旧动作段参数已忽略，统一显示整块线框）
+			showReach = true;
 		}
 		if (a == "--rally" && i + 1 < argc) {	// 出图用：把相持回合数按在 N（≥5 才显示，≥10 冒火）
 			opts.debugRally = atoi(argv[i + 1]);

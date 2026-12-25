@@ -165,17 +165,17 @@ bool tryHitAt(int side, const glm::vec3& ballPosition, int action, int zone)
 // 按球的自然击球高度选击球方式（玩家按 J / K / L 时自动选动作，不再手动分左键/右键/中键）
 // 参数：ballY —— float，球到达甜区平面时的球心高度（米）
 // 返回：int，0 高球 / 1 正常 / 2 扣杀
-// 说明：玩家自动选动作按球到达甜区平面时的高度分三档：
-//       低于台面（0.76m）的极低球 → 放高球；
+// 说明：按球到达甜区平面时的球心高度分三段，三段互不重叠（与判定盒高度段完全一致）：
+//       低于 0.76m（台面）的低球 → 放高球；
 //       ≥ 1.00m 的偏高来球 → 扣杀；
-//       其余（台面以上到 1.00m 之间）→ 正常击球。
+//       其余 0.76~1.00m → 正常击球。
 //       时机只决定连续力度（渐近 0.90~1.10），不参与动作选择。
 // ---------------------------------------------------------------------------
 int autoSwingActionForHeight(float ballY)
 {
-	if (ballY < TABLE_HEIGHT) return 0;	// 低于台面的球：放高球挑起来
-	if (ballY >= 1.00f) return 2;		// 偏高来球：扣杀
-	return 1;							// 台面以上到 1.00m：正常击球
+	if (ballY < LOW_BALL_MAX_Y) return 0;	// 低球（< 0.76m）：放高球挑起来
+	if (ballY >= HIGH_BALL_MIN_Y) return 2;	// 高球（≥ 1.00m）：扣杀
+	return 1;								// 正常击球（0.76~1.00m）
 }
 // 按「球自然飞到击球平面时的高度」选玩家这一拍的动作（与按键时机无关）
 // 参数：side —— int，0 玩家 / 1 远端
@@ -294,17 +294,13 @@ void resolveHit(int side)
 	// 判一次，球哪一帧在盒子里，就哪一帧弹出去——所以「球在框里按下去」一定打得到，
 	// 提前半拍按下去也能追上球；出球点直接用球当前位置，球绝不位移。
 	// 自动选动作的玩家这一拍：动作在按键时已经定死（看球飞到击球点的高度）；
-	// 命中瞬间按球高做容错兜底：低于台面照样放高球，否则在正常 / 扣杀之间兜底。
+	// 命中瞬间按球当前高度落在哪一段就只认那一段的盒子（三段互不重叠，不再跨高度兜底）。
 	if (ps.pendingAuto) {
 		int byH = autoSwingActionForHeight(ball.pos.y);
-		int act = -1;
-		if (ballInReach(side, ball.pos, byH, grow)) act = byH;
-		else if (ballInReach(side, ball.pos, 1, grow)) act = 1;
-		else if (ballInReach(side, ball.pos, 2, grow)) act = 2;
-		if (act < 0) return;
-		if (act != ps.pendingAction) {
-			ps.pendingAction = act;
-			ps.swingType = swingTypeForAction(act);
+		if (!ballInReach(side, ball.pos, byH, grow)) return;
+		if (byH != ps.pendingAction) {
+			ps.pendingAction = byH;
+			ps.swingType = swingTypeForAction(byH);
 		}
 	}
 	else if (!ballInReach(side, ball.pos, ps.pendingAction, grow)) return;

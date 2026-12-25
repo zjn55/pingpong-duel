@@ -103,7 +103,7 @@ const float ROOM_HEIGHT = HALL_H;	// 6.2 ：球馆层高（天花板高度）
 SceneNode* arenaRoot = NULL;
 
 // 造一个击球范围盒（定义在文件末尾；两侧各一个，颜色不同）
-static SceneNode* buildReachBox(const glm::vec3& color);
+static SceneNode* buildReachBox(const char* name, const glm::vec3& color);
 
 // 场景里的球节点（Ball.cpp 不再持有场景指针，由场景创建并在此定义）
 SceneNode* ballNode = NULL;
@@ -273,14 +273,13 @@ void buildScene()
 	lookApplyFaces();
 	lookApplyBodies();
 
-	// ======================= 击球范围可视化盒子 =======================
-	// 层级：场景 → 击球范围盒（父节点只做缩放）→ 12 根边框 + 1 个半透明填充体
-	// 父节点在单位空间里是 1×1×1，运行时 scale = (2*halfX, 2*halfY, 2*halfZ)；
-	// 故意不挂在 rootNode 下面：主绘制通道不会画它，
-	// 由 main.cpp 在最后单独做一次「半透明、不写深度」的叠加绘制。
-	// 两个盒子：0 号位（近端 / 自己）青色，1 号位（远端 / 对手）橙色，一眼能分开
-	reachBoxNode = buildReachBox(glm::vec3(0.15f, 1.00f, 1.00f));
-	reachBoxNode2 = buildReachBox(glm::vec3(1.00f, 0.55f, 0.15f));
+	// ======================= 击球范围可视化（整块线框）=======================
+	// 两侧各一个线框：0 号位（近端 / 自己）青色，1 号位（远端 / 对手）橙色。
+	// 框体直接包住低球 / 正常 / 高球三段判定高度的并集（横向取最大宽度），
+	// 只画 12 根细边、不填充，避免挡住球和人物。由 AppRender 在最后做半透明叠加绘制，
+	// 默认隐藏，按 F1 显示（位置和尺寸由 MatchVisual::updateReachBoxVisuals 每帧同步）。
+	reachBoxNode = buildReachBox("击球范围0", glm::vec3(0.15f, 1.00f, 1.00f));
+	reachBoxNode2 = buildReachBox("击球范围1", glm::vec3(1.00f, 0.55f, 0.15f));
 
 	// ======================= 道具赛：悬在球网上方的三个道具 =======================
 	// 三个发光的小方块悬在球网正上方（z = 0），高度约在球从网上方飞过的轨迹上。
@@ -319,24 +318,19 @@ void sceneSetArenaVisible(int on)
 }
 
 // ---------------------------------------------------------------------------
-// 造一个击球范围盒（1 号位 / 0 号位各一个，颜色不同）
-// 参数：color —— const glm::vec3&，边框与填充体的颜色
-// 返回：SceneNode*，盒子的父节点（运行时只用改它的 position / scale）
+// 造一个击球范围线框（只画 12 根细边，不填充，不遮挡视野）
+// 参数：
+//   name  —— const char*，节点名（击球范围0 / 击球范围1）
+//   color —— const glm::vec3&，线框颜色（近端青色 / 远端橙色）
+// 返回：SceneNode*，线框根节点（运行时改 position / scale 即可摆到判定范围）
+// 说明：线框建在单位立方体里，运行时用 scale 拉成实际横向宽度和「低球下限~高球上限」的总高度。
 // ---------------------------------------------------------------------------
-static SceneNode* buildReachBox(const glm::vec3& color)
+static SceneNode* buildReachBox(const char* name, const glm::vec3& color)
 {
-	SceneNode* box = addNode("击球范围", NULL,
-		glm::vec3(0.0f, 1.0f, 2.0f), glm::vec3(0.0f), glm::vec3(0.9f));
+	SceneNode* box = addNode(name, NULL, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	const float bt = 0.012f;						// 单位空间边线粗细（缩放后约 1~1.6cm）
 
-	// 填充体：淡淡一层，表示这是个「体积」而不是空架子
-	SceneNode* reachFill = addMeshNode("范围体", box,
-		glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
-		newCube(), "", color, 0.0f, 8.0f, 1);
-	reachFill->alpha = 0.10f;
-	reachFill->castShadow = 0;
-
-	// 12 根边框：4 根沿 X、4 根沿 Y、4 根沿 Z，粗 0.03（单位空间比例）
-	const float bt = 0.03f;
+	// 12 根边框：4 根沿 X、4 根沿 Y、4 根沿 Z
 	struct EdgeBar { glm::vec3 pos; glm::vec3 scale; };
 	EdgeBar bars[12] = {
 		{ glm::vec3(0.0f, -0.5f, -0.5f), glm::vec3(1.0f, bt, bt) },
