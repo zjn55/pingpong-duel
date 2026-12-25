@@ -346,7 +346,7 @@ void matchVisualTick(float dt)
 	}
 
 	benchUpdate();
-	updatePlayCamera();
+	updatePlayCamera(dt);
 }
 // ---------------------------------------------------------------------------
 // 比赛视角：挂在玩家身后（距离由 camOffset 决定，可现场调试）
@@ -354,8 +354,22 @@ void matchVisualTick(float dt)
 //   camOffset —— 相机相对玩家脚底的位置（世界坐标，+z 向后退）
 //   playYaw / playPitch —— 转头角度，鼠标拖动改
 //   Shift + 方向键 / W S 可以边看边挪相机，Backspace 复位
+//   镜头跟随做了阻尼平滑：只滤掉走位 / 自动滑步带来的高频微抖，不改变鼠标转头与手动调机位；
+//   开新局、换分复位、局间观战镜头结束时直接对齐（matchResetCameraView），不做长距离滑行。
 // ---------------------------------------------------------------------------
-void updatePlayCamera()
+static glm::vec3 camBaseSmooth(0.0f);	// 平滑后的镜头跟随基准（玩家 / 远端玩家的脚底位置）
+static bool camBaseValid = false;		// 下一帧是否直接对齐（false = snap）
+static bool watchInit = false;			// 局间观战镜头是否已经记下起点
+static glm::vec3 watchFromEye(0.0f);
+static glm::vec3 watchFromAt(0.0f, 1.0f, 0.0f);
+
+void matchResetCameraView()
+{
+	camBaseValid = false;
+	watchInit = false;
+}
+
+void updatePlayCamera(float dt)
 {
 	// ---- 观战：坐在椅子上，绕球桌中心环绕（多人房间的第 3、4 人）----
 	// 不挂在任何小人身后，而是以球桌中心为圆心转一圈，鼠标拖动就能从任意角度看清对局。
@@ -384,21 +398,35 @@ void updatePlayCamera()
 	glm::vec3 dir(sinf(yaw) * cosf(pitch), -sinf(pitch), -cosf(yaw) * cosf(pitch) * zs);
 
 	glm::vec3 base = farSide ? aiState.pos : playerState.pos;
-	glm::vec3 eye = base + glm::vec3(camOffset.x, camOffset.y, camOffset.z * zs);
+
+	// ---- 镜头跟随阻尼：把人物位置做指数平滑 + 2cm 死区，消除按键微动 / 自动滑步造成的晃动 ----
+	// 瞬移（开局、换分复位、传送到长椅）直接 snap，避免镜头横穿整个球馆。
+	// 鼠标转头（playYaw / playPitch）不经过这里，保持即时响应。
+	if (!camBaseValid || glm::length(base - camBaseSmooth) > 1.2f) {
+		camBaseSmooth = base;
+		camBaseValid = true;
+	}
+	else if (dt > 0.0f) {
+		float stepDt = (dt > 0.05f) ? 0.05f : dt;
+		glm::vec3 delta = base - camBaseSmooth;
+		if (glm::length(delta) > 0.02f) {
+			float k = 1.0f - expf(-stepDt * 9.0f);
+			camBaseSmooth += delta * k;
+		}
+	}
+
+	glm::vec3 eye = camBaseSmooth + glm::vec3(camOffset.x, camOffset.y, camOffset.z * zs);
 	glm::vec3 at = eye + dir;
 
 	// 局间：两个人走去长椅坐着，镜头不能还挂在「坐在椅子上的人」身后（会对着墙），
 	// 于是从打分那一刻的机位平滑摇到「场边观战」的位置，把整张球桌和两张长椅框进来。
-	static bool watchInit = false;
-	static glm::vec3 watchFromEye(0.0f);
-	static glm::vec3 watchFromAt(0.0f, 1.0f, 0.0f);
-
 	if (match.roundEnded && match.pointPause > 0.0f) {
 		if (!watchInit) {
 			watchInit = true;
 			watchFromEye = glm::vec3(camera->eye);
 			watchFromAt = glm::vec3(camera->at);
 		}
+		camBaseValid = false;			// 观战结束后镜头直接对齐人物，不从旧基准滑回来
 		float el = ROUND_END_PAUSE - match.pointPause;		// 局间已经过了多少秒
 		float up = smooth01(el / 1.4f);						// 0~1.4s 摇到观战机位
 		float down = 1.0f - smooth01((el - 8.6f) / 1.3f);	// 8.6~9.9s 摇回比赛视角（人也在往回走）

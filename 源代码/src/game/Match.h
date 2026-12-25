@@ -298,8 +298,10 @@ glm::vec3 handWorldPos(int side);
 // 返回：glm::vec3，修正后不会穿进球桌的位置（幂等：没穿就原样返回）
 glm::vec3 resolveTableCollision(const glm::vec3& p);
 
-// 相机：开局后贴到玩家后脑勺后面
-void updatePlayCamera();
+// 相机：开局后贴到玩家后脑勺后面（位置带阻尼平滑；dt = 本帧时间，传 0 只刷新不推进）
+void updatePlayCamera(float dt = 0.0f);
+// 让比赛相机下一帧直接对齐目标位置（开局 / 换分复位 / 局间镜头结束后调用，不做平滑滑行）
+void matchResetCameraView();
 
 // AI 这一局到目前为止成功回球的次数（自检日志用，纯统计，不参与玩法）
 extern int aiHitCount;

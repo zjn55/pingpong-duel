@@ -350,6 +350,7 @@ void resetBothForNextRound()
 	aiState.seatInit = false;
 	if (playerRig.root != NULL) playerRig.root->rotation.y = 0.0f;
 	if (aiRig.root != NULL) aiRig.root->rotation.y = 180.0f;
+	matchResetCameraView();				// 换分复位后镜头直接对齐新站位，不做横向滑行
 }
 
 
@@ -536,7 +537,8 @@ void matchStart()
 	lookApplyFaces();				// 联机时开局前刚收到对面外观，这里确保脸是对的
 	lookApplyBodies();				// 球衣颜色同理（单机 AI 固定红色球衣，我方 = 外观页选的颜色）
 
-	updatePlayCamera();
+	matchResetCameraView();
+	updatePlayCamera(0.0f);			// 开局镜头直接对齐，不从主菜单 / 上一局位置滑过来
 
 	// 道具赛：整场开局先猜球定发球，再让后发球的人先选道具
 	// （猜球结束后由 updateCoinToss 接上 startItemPick）
@@ -819,5 +821,5 @@ void matchUpdate(float dt)
 	}
 
 	// ---- 9) 视角 ----
-	if (gameState == GS_PLAYING || gameState == GS_OVER) updatePlayCamera();
+	if (gameState == GS_PLAYING || gameState == GS_OVER) updatePlayCamera(dt);
 }
