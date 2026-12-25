@@ -39,7 +39,6 @@ glm::mat4 Camera::getProjectionMatrix(bool isOrtho)
 // 这三个基组成旋转矩阵 c，p 是把 eye 平移到原点的平移矩阵，view = p · c
 glm::mat4 Camera::lookAt(const glm::vec4& eye, const glm::vec4& at, const glm::vec4& up)
 {
-	// @TODO: Task1:请按照实验课内容补全相机观察矩阵的计算
 	// 获得相机方向。
 	glm::vec4 n = glm::normalize(eye - at);
 	// 获得右(x)轴方向。
@@ -69,7 +68,7 @@ glm::mat4 Camera::ortho(const GLfloat left, const GLfloat right,
 	const GLfloat bottom, const GLfloat top,
 	const GLfloat zNear, const GLfloat zFar)
 {
-	// @TODO: Task2:请按照实验课内容补全正交投影矩阵的计算
+	// 构造正交投影矩阵。
 	glm::mat4 c = glm::mat4(1.0f);
 	c[0][0] = 2.0 / (right - left);
 	c[1][1] = 2.0 / (top - bottom);
@@ -87,7 +86,7 @@ glm::mat4 Camera::ortho(const GLfloat left, const GLfloat right,
 glm::mat4 Camera::perspective(const GLfloat fovy, const GLfloat aspect,
 	const GLfloat zNear, const GLfloat zFar)
 {
-	// @TODO: Task2:请按照实验课内容补全透视投影矩阵的计算
+	// 构造透视投影矩阵。
 	GLfloat top = tan(fovy * M_PI / 180 / 2) * zNear;
 	GLfloat right = top * aspect;
 
@@ -127,7 +126,7 @@ glm::mat4 Camera::frustum(const GLfloat left, const GLfloat right,
 // 目标点恒为原点，上方向取 +y；这样 upAngle = 0 时相机在 xz 平面上水平看，正数抬到上方
 void Camera::updateCamera()
 {
-	// @TODO: Task1 设置相机位置和方向
+	// 设置相机位置和方向。
 	float eyex = radius * cos(upAngle * M_PI / 180.0) * sin(rotateAngle * M_PI / 180.0);
 	float eyey = radius * sin(upAngle * M_PI / 180.0);
 	float eyez = radius * cos(upAngle * M_PI / 180.0) * cos(rotateAngle * M_PI / 180.0);

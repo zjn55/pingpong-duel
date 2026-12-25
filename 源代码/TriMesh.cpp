@@ -249,7 +249,7 @@ void TriMesh::storeFacesPoints()
 	if (vertex_normals.size() == 0)
 		computeVertexNormals();
 
-	// @TODO Task1 根据每个三角面片的顶点下标存储要传入GPU的数据
+	// 根据每个三角面片的顶点下标存储要传入 GPU 的数据
 	for (size_t i = 0; i < faces.size(); i++)
 	{
 		// 取出当前三角面片在各类数据上的下标
