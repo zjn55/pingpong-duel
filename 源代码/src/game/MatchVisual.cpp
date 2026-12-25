@@ -319,28 +319,27 @@ void benchUpdate()
 	}
 }
 // ---------------------------------------------------------------------------
-// 击球范围可视化：双方各三个动作的判定盒（低球青蓝 / 正常绿 / 高球橙红），
-// 三段高度互不重叠，合起来就是完整可击球范围的并集；判定与显示共用
-// reachBoxCenter / reachHalfExtents，看到多大就能打多大（球拍道具只放大横向 / 纵深）。
+// 击球范围可视化：两侧各显示一个整块线框，包住低球 / 正常 / 高球三段判定高度的并集
+// （纵向 0.20~1.55m、横向取三段里最宽的 0.45m），不填充不挡视野；F1 打开才画。
 // 参数：无；只写场景节点，不改玩法状态（客机每帧也会调）
 // ---------------------------------------------------------------------------
 void updateReachBoxVisuals()
 {
+	const float yMin = LOW_BALL_MIN_Y;
+	const float yMax = HIGH_BALL_MAX_Y;
+	const float centerY = (yMin + yMax) * 0.5f;
 	for (int side = 0; side < 2; side++) {
+		SceneNode* box = (side == 0) ? reachBoxNode : reachBoxNode2;
+		if (box == NULL) continue;
 		const PlayerState& ps = stateOf(side);
 		bool usePlayerBox = (side == 0) || netMode;	// 联机两端都是真人，用玩家尺寸
-		for (int action = 0; action < 3; action++) {
-			SceneNode* box = reachBandNode[side][action];
-			if (box == NULL) continue;
-			bool show = (reachPreview < 0 || reachPreview == 3 || reachPreview == action);
-			box->visible = show ? 1 : 0;
-			if (!show) continue;
-			glm::vec3 half = reachHalfExtents(action, usePlayerBox);
-			half.x *= ps.paddleScale;
-			half.z *= ps.paddleScale;
-			box->position = reachBoxCenter(side, action);
-			box->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-		}
+		glm::vec3 half = reachHalfExtents(1, usePlayerBox);		// 三段里最宽的横向 / 纵深
+		half.x *= ps.paddleScale;
+		half.z *= ps.paddleScale;
+		glm::vec3 c = reachBoxCenter(side, 1);
+		c.y = centerY;
+		box->position = c;
+		box->scale = glm::vec3(half.x * 2.0f, yMax - yMin, half.z * 2.0f);
 	}
 }
 // ---------------------------------------------------------------------------

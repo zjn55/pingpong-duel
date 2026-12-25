@@ -127,7 +127,17 @@ bool ballInReach(int side, const glm::vec3& bp, int action, float grow)
 	glm::vec3 half = reachHalfExtents(action, isPlayer);
 	float xzScale = grow * paddleScale;
 
-	if (!inReachHeightBand(action, bp.y)) return false;
+	// 玩家严格按三段互斥高度判定；AI 保留旧版纵向宽容度：
+	// AI 要在「当前球高」和「预判击球高度」之间提前起拍，若也按动作严格切高度，
+	// 球从高段落到低段时 AI 只能等到球进了对应段才起拍，会明显起拍过晚、挥空变多。
+	// 这里让 AI 纵向只要求落在三段总范围内，并随难度（grow）略微上下放宽。
+	if (side == 1) {
+		float yPad = (grow - 1.0f) * 0.15f;
+		if (bp.y < LOW_BALL_MIN_Y - yPad || bp.y > HIGH_BALL_MAX_Y + yPad) return false;
+	}
+	else if (!inReachHeightBand(action, bp.y)) {
+		return false;
+	}
 	glm::vec3 d = bp - center;
 	if (fabsf(d.x) > half.x * xzScale) return false;
 	if (fabsf(d.z) > half.z * xzScale) return false;

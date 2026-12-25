@@ -398,7 +398,7 @@ void display()
 		}
 	}
 
-	// ---- 击球范围盒：双方各三个动作段（低球青蓝 / 正常绿 / 高球橙红）的细线框，不填充，F1 开关 ----
+	// ---- 击球范围盒：双方各一个整块细线框（包住低球 / 正常 / 高球三段并集），不填充，F1 开关 ----
 	if (showReach && (gameState == GS_PLAYING || gameState == GS_OVER)) {
 		if (reachBoxNode != NULL || reachBoxNode2 != NULL) {
 			glEnable(GL_BLEND);
