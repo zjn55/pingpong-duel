@@ -399,7 +399,8 @@ void updatePlayCamera(float dt)
 
 	glm::vec3 base = farSide ? aiState.pos : playerState.pos;
 
-	// ---- 镜头跟随阻尼：把人物位置做指数平滑 + 2cm 死区，消除按键微动 / 自动滑步造成的晃动 ----
+	// ---- 镜头跟随：强阻尼紧贴，人物移动时镜头几乎同步跟过去（稳态滞后约 7cm）----
+	// 只滤掉碰撞推挤 / 自动挪脚这类高频小抖动；不再加大死区，避免出现「人走了镜头还没跟上」。
 	// 瞬移（开局、换分复位、传送到长椅）直接 snap，避免镜头横穿整个球馆。
 	// 鼠标转头（playYaw / playPitch）不经过这里，保持即时响应。
 	if (!camBaseValid || glm::length(base - camBaseSmooth) > 1.2f) {
@@ -409,8 +410,8 @@ void updatePlayCamera(float dt)
 	else if (dt > 0.0f) {
 		float stepDt = (dt > 0.05f) ? 0.05f : dt;
 		glm::vec3 delta = base - camBaseSmooth;
-		if (glm::length(delta) > 0.02f) {
-			float k = 1.0f - expf(-stepDt * 9.0f);
+		if (glm::length(delta) > 1e-5f) {
+			float k = 1.0f - expf(-stepDt * 28.0f);
 			camBaseSmooth += delta * k;
 		}
 	}
