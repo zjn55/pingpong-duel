@@ -461,6 +461,7 @@ void updateSlide(int side, float dt)
 		ps.slideT = 0.0f;
 		return;
 	}
+	if (inHitPause(side)) return;		// 击球起手轻顿：这一小段连自动滑步一起停住，脚不动
 
 	ps.slideT += dt;
 	float u = ps.slideT / ps.slideTime;

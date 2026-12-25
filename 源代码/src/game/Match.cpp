@@ -107,6 +107,7 @@ void matchNetLocalMove(int side, int mx, int mz, float dt)
 {
 	if (side < 0 || side > 1) return;
 	if (match.pointPause > 0.0f) return;
+	if (inHitPause(side)) return;			// 起手轻微停顿（0.15s），之后挥拍中照常能走
 	// 挥拍中也允许走位（与主机 updateNetMove 一致），保证本地预测不把移动锁死
 	moveBy(side, mx, mz, dt);
 }
@@ -432,6 +433,7 @@ void updatePlayerMove(float dt)
 {
 	if (match.pointPause > 0.0f) return;
 	if (keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT]) return;	// 调试相机时人不许动
+	if (inHitPause(0)) return;			// 击球起手只轻顿一小下，挥拍后半段仍可走位
 
 	int mx = 0, mz = 0;
 	if (keyDown[GLFW_KEY_A]) mx -= 1;
@@ -453,6 +455,7 @@ void updateNetMove(float dt)
 {
 	for (int side = 0; side < 2; side++) {
 		if (match.pointPause > 0.0f) continue;
+		if (inHitPause(side)) continue;				// 两侧各自起手轻顿 0.15s，之后照常走位
 		// 双方都是人：挥拍中同样能走位，手动输入优先于自动滑步
 
 		if (side == netSide) {
