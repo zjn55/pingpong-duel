@@ -326,7 +326,8 @@ void resolveHit(int side)
 	shotModifiers(ps, shotPower, timingPower, aimErrX, depthDelta, quality);
 	glm::vec3 v = solveShotByTiming(from, side, ps.pendingAction, ps.pendingZone,
 		shotPower, aimErrX, depthDelta);
-	ballLaunch(from, v, side, timingPower);
+	// 时间缩放：总力度倍率 k = shotPower，球携带 gMul = k²（飞行 / 反弹全程用有效重力）
+	ballLaunch(from, v, side, timingPower, shotPower * shotPower);
 	ps.lastShotPower = timingPower;
 	ps.lastShotQuality = quality;
 	ps.lastShotOffset = ps.pendingTiming;

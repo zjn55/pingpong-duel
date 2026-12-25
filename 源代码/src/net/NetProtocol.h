@@ -107,6 +107,7 @@ struct NetBallSnap
 	float x, y, z;			// 球心世界坐标
 	float vx, vy, vz;		// 球速度（纠偏时要用）
 	float lifeTime;			// 本拍已飞时长
+	float gMul;				// 有效重力倍率 k²（时间缩放，纠偏时恢复）
 	uint8_t active;			// 1 = 球在飞
 	uint8_t held;			// 1 = 球在发球方手里
 	uint8_t lastHitter;		// 最后一个击球的人（0 / 1）
@@ -138,6 +139,7 @@ struct NetSnapshotPkt
 	float    launchX, launchY, launchZ;		// 出球点
 	float    launchVX, launchVY, launchVZ;	// 初速度
 	float    launchPower;	// 连续力度倍率（决定音效）
+	float    launchGMul;	// 这一拍的有效重力倍率 k²（客机本地起飞与主机一致）
 	uint8_t  launchHitter;	// 击球方
 	uint8_t  launchPad[3];
 

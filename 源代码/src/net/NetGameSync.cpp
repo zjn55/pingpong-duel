@@ -274,6 +274,7 @@ void sendSnapshot(float dt)
 	p.ball.vy = ball.vel.y;
 	p.ball.vz = ball.vel.z;
 	p.ball.lifeTime = ball.lifeTime;
+	p.ball.gMul = ball.gMul;
 	p.ball.active = ball.active ? 1 : 0;
 	p.ball.held = ball.held ? 1 : 0;
 	p.ball.lastHitter = (uint8_t)ball.lastHitter;
@@ -292,6 +293,7 @@ void sendSnapshot(float dt)
 	p.launchVY = gPendingLaunch.vel.y;
 	p.launchVZ = gPendingLaunch.vel.z;
 	p.launchPower = gPendingLaunch.power;
+	p.launchGMul = gPendingLaunch.gMul;
 	p.launchHitter = (uint8_t)gPendingLaunch.hitter;
 
 	p.side[0].x = playerState.pos.x;
@@ -403,7 +405,7 @@ void copySnapshotBall(const NetBallSnap& b)
 {
 	ballApplyState(glm::vec3(b.x, b.y, b.z), glm::vec3(b.vx, b.vy, b.vz),
 		b.active != 0, b.held != 0, (int)b.lastHitter,
-		b.bounced0 != 0, b.bounced1 != 0, (int)b.lastBounceSide, b.lifeTime);
+		b.bounced0 != 0, b.bounced1 != 0, (int)b.lastBounceSide, b.lifeTime, b.gMul);
 }
 
 void stepClientBallTicks(uint32_t count)
@@ -433,7 +435,7 @@ void simulateClientBall(const NetSnapshotPkt& p)
 		gClientLaunchSeq = p.launchSeq;
 		ballLaunch(glm::vec3(p.launchX, p.launchY, p.launchZ),
 			glm::vec3(p.launchVX, p.launchVY, p.launchVZ),
-			(int)p.launchHitter, p.launchPower);
+			(int)p.launchHitter, p.launchPower, p.launchGMul);
 
 		uint32_t extra = (p.tick >= p.launchTick) ? (p.tick - p.launchTick) : 0;
 		gClientBallTick = p.launchTick;

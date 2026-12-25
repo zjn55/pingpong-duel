@@ -147,6 +147,7 @@ float ballHeightAtSweetPlane(int side)
 {
 	if (!ball.active || ball.lastHitter == side) return ball.pos.y;
 
+	const float g = GRAVITY * ((ball.gMul > 0.01f) ? ball.gMul : 1.0f);
 	const float tableTop = TABLE_HEIGHT + BALL_RADIUS;
 	const float hx = TABLE_WIDTH * 0.5f;
 	const float hz = TABLE_LENGTH * 0.5f;
@@ -157,7 +158,7 @@ float ballHeightAtSweetPlane(int side)
 		glm::vec3 q = ball.pos;
 		glm::vec3 w = ball.vel;
 		for (int i = 0; i < 72; i++) {
-			w.y += GRAVITY * step;
+			w.y += g * step;
 			q -= w * step;
 			if (!shotSweetPast(side, q)) return q.y;
 			if (q.y < 0.04f) break;
@@ -170,7 +171,7 @@ float ballHeightAtSweetPlane(int side)
 	glm::vec3 v = ball.vel;
 	bool bounced[2] = { ball.bouncedOn[0], ball.bouncedOn[1] };
 	for (float t = step; t <= 1.15f + 1e-4f; t += step) {
-		v.y -= GRAVITY * step;
+		v.y -= g * step;
 		glm::vec3 np = p + v * step;
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
 			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {
@@ -204,6 +205,7 @@ float matchSweetTimeLeft(int side, bool& valid)
 		: (ball.vel.z < -0.15f || ball.pos.z < -0.25f);
 	if (!incoming) return 0.0f;
 
+	const float g = GRAVITY * ((ball.gMul > 0.01f) ? ball.gMul : 1.0f);
 	const float tableTop = TABLE_HEIGHT + BALL_RADIUS;
 	const float hx = TABLE_WIDTH * 0.5f;
 	const float hz = TABLE_LENGTH * 0.5f;
@@ -217,7 +219,7 @@ float matchSweetTimeLeft(int side, bool& valid)
 		glm::vec3 w = ball.vel;
 		float back = 0.0f;
 		for (int i = 0; i < 72; i++) {			// 最多往回算 0.6 秒
-			w.y += GRAVITY * step;
+			w.y += g * step;
 			q -= w * step;
 			back += step;
 			if (!shotSweetPast(side, q)) {
@@ -237,7 +239,7 @@ float matchSweetTimeLeft(int side, bool& valid)
 	bool bounced[2] = { ball.bouncedOn[0], ball.bouncedOn[1] };
 
 	for (float t = step; t <= maxT + 1e-4f; t += step) {
-		v.y -= GRAVITY * step;
+		v.y -= g * step;
 		glm::vec3 np = p + v * step;
 		if (v.y < 0.0f && p.y >= tableTop && np.y < tableTop
 			&& fabsf(np.x) <= hx + BALL_RADIUS && fabsf(np.z) <= hz + BALL_RADIUS) {

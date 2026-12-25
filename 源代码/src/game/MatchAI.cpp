@@ -39,6 +39,7 @@ bool aiPlanAim(glm::vec3& aimOut)
 	const float hx = TABLE_WIDTH * 0.5f;
 	const float hz = TABLE_LENGTH * 0.5f;
 	const float step = 1.0f / 120.0f;
+	const float g = GRAVITY * ((ball.gMul > 0.01f) ? ball.gMul : 1.0f);
 
 	glm::vec3 p = ball.pos;
 	glm::vec3 v = ball.vel;
@@ -51,7 +52,7 @@ bool aiPlanAim(glm::vec3& aimOut)
 	bool found = false;
 
 	for (int i = 0; i < 480; ++i) {			// 480 * (1/120) = 4 秒
-		v.y -= GRAVITY * step;
+		v.y -= g * step;
 		glm::vec3 np = p + v * step;
 
 		// 台面反弹（判据与 Ball::ballStep 保持一致）
