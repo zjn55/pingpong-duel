@@ -55,6 +55,7 @@
 // 参数：p —— PIP_ADAPTER_ADDRESSES，GetAdaptersAddresses 返回的网卡节点
 // 返回：bool，true = 虚拟网卡（它的 .1 地址通常不能给别的电脑连）
 // ---------------------------------------------------------------------------
+#ifndef NET_DISABLED
 bool adapterIsVirtual(const PIP_ADAPTER_ADDRESSES p)
 {
 	// 物理网卡只认「以太网」和「Wi-Fi」；PPP / 隧道 / 其它类型一律按虚拟处理
@@ -86,6 +87,7 @@ bool adapterIsVirtual(const PIP_ADAPTER_ADDRESSES p)
 	}
 	return false;
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // 取本机所有 IPv4 的详细信息（带网卡名和虚拟网卡标记）
@@ -186,6 +188,7 @@ static int  gRelayPlayers[20];
 static int  gRelayMode[20];
 static int  gRelayListCount = 0;
 
+#ifndef NET_DISABLED
 bool relayRecvAll(SOCKET s, char* buf, int need)
 {
 	int got = 0;
@@ -196,6 +199,7 @@ bool relayRecvAll(SOCKET s, char* buf, int need)
 	}
 	return true;
 }
+#endif
 
 // 参数：addr —— const char*，"主机:端口"（省略端口按 NET_RELAY_PORT）
 //       timeoutSec —— float，整轮预算秒数

@@ -74,7 +74,6 @@ void selfCheckStartup(const LaunchOptions& opts)
 	}
 
 	// 自检模式：自动开局，跑够帧数后截图退出
-	bool frameDbg = (getenv("FRAME_DBG") != NULL);	// 临时：帧时采样开关
 	if (autoGame && !opts.debugPick && !opts.debugCoin) {
 		sceneSetArenaVisible(1);		// 自检跳过主菜单直接开局：把比赛场地放到 1 号球台
 		hallAlignToTable(1);

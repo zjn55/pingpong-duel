@@ -1,5 +1,6 @@
 # ---- 编译产物（cmake --build 会重新生成）----
 build/
+build_nonet/
 *.obj
 *.pdb
 *.ilk

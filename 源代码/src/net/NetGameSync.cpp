@@ -672,7 +672,11 @@ void netStep(float dt)
 	//   主机跑比分、发球/击球判定和固定 120Hz 物理，每帧发快照；
 	//   客机本地跑同一套 ballStep（按主机击球事件起飞，状态哈希纠偏），
 	//   自己的走位本地预测。两边都不再靠每帧硬抄球坐标。
+#ifndef NET_DISABLED
 	netHostAuthority = !(dynamic_cast<NetTcp*>(gNet) != NULL && gNet->ready() && !gMatchHost);
+#else
+	netHostAuthority = true;
+#endif
 
 	if (!gInMatch || !gNet->ready()) return;
 	// 把「场下坐长椅的人数」推给比赛层：Match 不再直接查成员表（保持 game 不依赖 net）

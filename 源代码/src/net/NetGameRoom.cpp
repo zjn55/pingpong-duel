@@ -282,13 +282,15 @@ void startMatchCore(bool keepTcpStream)
 	}
 	// 赛制用球台/房间定的 BO（整场打几局），盖掉设置页里的单机偏好
 	if (gBo == 1 || gBo == 3 || gBo == 5 || gBo == 7) matchBestOf = (int)gBo;
+#ifndef NET_DISABLED
 	{
 		NetTcp* tc = dynamic_cast<NetTcp*>(gNet);
 		if (tc != NULL) tc->setMatchId(gMatchId);
 	}
+#endif
 	matchStart();
 
-	// 传输层里还压着上一局的 tick、旧快照、旧「再来一局」消息，先清掉再让 tick 从 1 重数。
+	// 传输层里还压着上一局的 tick、旧快照等残留，先清掉再让 tick 从 1 重数。
 	// 远程球馆模式保留 TCP 接收缓冲（里面还有大厅包和其他人的帧），只清对局缓冲。
 	if (keepTcpStream) {
 #ifndef NET_DISABLED

@@ -66,7 +66,6 @@ void hallWalkApplyLook();
 //   yawDeg    —— float，队友朝向（度，和相机水平角同一定义：0 = 面朝 -Z）
 //   bodyColor —— const glm::vec3&，队友的身体颜色（大厅广播里带过来的，变了会自动重刷）
 //   dt        —— float，本帧时间（秒），用来推进走路摆臂
-void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt);
 // 多人版：count 个在线玩家（最多 5 个），数组一一对应；
 // avatarIdx —— 每个人的表情头像编号 0..7（大厅广播里带过来的，传给 NULL 按 0 处理）
 void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, const glm::vec3* bodyColor,

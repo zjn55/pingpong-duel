@@ -505,17 +505,6 @@ void hallWalkPeersSync(int count, const glm::vec3* pos, const float* yawDeg, con
 	}
 }
 
-// 兼容旧接口：只同步第一个队友
-void hallWalkPeerSync(bool on, const glm::vec3& pos, float yawDeg, const glm::vec3& bodyColor, float dt)
-{
-	if (!on) {
-		hallWalkPeersSync(0, NULL, NULL, NULL, NULL, dt);
-		return;
-	}
-	int av = lookRemote.avatar;
-	hallWalkPeersSync(1, &pos, &yawDeg, &bodyColor, &av, dt);
-}
-
 // ---------------------------------------------------------------------------
 // 自检（截图用）：摆角色位置 + 锁定机位 + 强制高亮
 // ---------------------------------------------------------------------------

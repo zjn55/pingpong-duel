@@ -176,26 +176,27 @@ cmake --build build --config Release
 
 产物在 `build/Release/PingPongDuel.exe`，资源（`assets/`、`shaders/`）由 CMake 自动复制到同目录，直接双击即可运行。
 
-关掉联机功能可以 `-DENABLE_NET=OFF`，`src/net` 下的 UDP/TCP 实现不参与编译，其余玩法代码不用改。
+关掉联机功能可以 `-DENABLE_NET=OFF`，`src/net` 下的 UDP/TCP 实现不参与编译，其余玩法代码不用改；离线版已可正常编译运行（单独构建目录，例如 `cmake -S 源代码 -B build_nonet -DENABLE_NET=OFF && cmake --build build_nonet --config Release`）。
 
 ## 目录
 
 ```
 源代码/
-├─ main.cpp            入口、窗口、输入回调、主循环
+├─ main.cpp            入口（参数解析 → 建窗口 / 注册回调 → 主循环 → 清理）
 ├─ Camera.cpp / TriMesh.cpp / InitShader.cpp / glad.c
 ├─ include/            公共头文件
 ├─ assets/  shaders/   贴图、音效、着色器（构建时自动拷到 exe 旁边）
 ├─ src/
+│  ├─ app/             流程总控 GameFlow、启动参数、渲染环境、输入回调、自检、帮助
 │  ├─ core/            场景图、光照、Globals、渲染
-│  ├─ world/           小球、小人骨架与动画、球台、长椅、记分牌
-│  ├─ game/            规则、移动、击球判定、相机、外观
-│  ├─ ui/              菜单与 HUD（预渲染中文贴图 + 2D 图元）
+│  ├─ world/           小人骨架与动画、球台、长椅、记分牌、场景装配
+│  ├─ game/            小球与物理、规则、移动、击球判定、道具、相机、外观、音效事件
+│  ├─ ui/              菜单与 HUD（预渲染中文贴图 + 2D 图元）、教程
 │  ├─ net/             联机：协议、UDP 直连、TCP 中继、主机权威 + 本地球模拟（方案 A）
 │  └─ audio/           软件混音（waveOut）
 服务器/relay_server.py 中继服务器（Python 3，标准库，无第三方依赖）
 工具脚本/               贴图与音效生成脚本（PowerShell / Python）
-tests/                  联机端到端自检脚本
+tests/                  联机端到端自检脚本（test_nettcp.ps1 [-Port N]、e2e_hall.ps1 [-Which lan|remote|all] [-Port N]）
 打包.ps1                一键生成可分发目录 + zip
 ```
 

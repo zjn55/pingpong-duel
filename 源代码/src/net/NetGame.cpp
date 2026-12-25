@@ -324,6 +324,7 @@ void netPoll(float dt)
 		std::cout << "[联机] 对方已离开房间" << std::endl;
 		return;
 	}
+#ifndef NET_DISABLED
 	// 远程多人大厅：对手那一位已经不在房间里了（中继只发 PEER_LEFT，不断开总连接）
 	if (gInMatch && gMatchOpponentSlot >= 0) {
 		NetTcp* t = dynamic_cast<NetTcp*>(gNet);
@@ -334,4 +335,5 @@ void netPoll(float dt)
 			return;
 		}
 	}
+#endif
 }

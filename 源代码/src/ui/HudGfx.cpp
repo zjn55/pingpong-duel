@@ -201,7 +201,6 @@ void hudDrawRect(float left, float top, float w, float h,
 	glUniform1f(uni.specularStrength, 0.0f);
 	glUniform1f(uni.shininess, 1.0f);
 	glUniform1i(uni.unlit, 1);			// 纯色，不过光照
-	glUniform1i(uni.isShadow, 0);
 	glUniform1f(uni.alpha, a);
 	glUniform1i(uni.useTexture, 0);		// 不用纹理，直接输出 baseColor
 
@@ -266,7 +265,6 @@ void drawHudImage(const std::string& name, float left, float top, float height)
 	glUniform1f(uni.specularStrength, 0.0f);
 	glUniform1f(uni.shininess, 1.0f);
 	glUniform1i(uni.unlit, 1);			// 直接输出贴图颜色，不参与光照
-	glUniform1i(uni.isShadow, 0);
 	glUniform1f(uni.alpha, 1.0f);		// HUD 永远不透明（别继承范围球的半透明）
 	glUniform1i(uni.useTexture, 1);
 	glUniform1i(uni.texture0, 0);
@@ -315,7 +313,6 @@ void drawHudImageColored(const std::string& name, float left, float top, float h
 	glUniform1f(uni.specularStrength, 0.0f);
 	glUniform1f(uni.shininess, 1.0f);
 	glUniform1i(uni.unlit, 1);
-	glUniform1i(uni.isShadow, 0);
 	glUniform1f(uni.alpha, 1.0f);
 	glUniform1i(uni.useTexture, 1);
 	glUniform1i(uni.texture0, 0);
@@ -357,7 +354,6 @@ void drawHudImageTinted(const std::string& name, float left, float top, float he
 	glUniform1f(uni.specularStrength, 0.0f);
 	glUniform1f(uni.shininess, 1.0f);
 	glUniform1i(uni.unlit, 1);
-	glUniform1i(uni.isShadow, 0);
 	glUniform1f(uni.alpha, 1.0f);
 	glUniform1i(uni.useTexture, 1);
 	glUniform1i(uni.texture0, 0);
@@ -486,8 +482,7 @@ float drawHudNumberSolid(int value, float left, float top, float height,
 			glUniform1f(uni.specularStrength, 0.0f);
 			glUniform1f(uni.shininess, 1.0f);
 			glUniform1i(uni.unlit, 1);
-			glUniform1i(uni.isShadow, 0);
-			glUniform1f(uni.alpha, a);
+					glUniform1f(uni.alpha, a);
 			glUniform1i(uni.useTexture, 1);
 			glUniform1i(uni.texture0, 0);
 
@@ -577,7 +572,6 @@ void drawHudImageAlpha(const char* name, float left, float top, float height,
 	glUniform1f(uni.specularStrength, 0.0f);
 	glUniform1f(uni.shininess, 1.0f);
 	glUniform1i(uni.unlit, 1);
-	glUniform1i(uni.isShadow, 0);
 	glUniform1f(uni.alpha, a);
 	glUniform1i(uni.useTexture, 1);
 	glUniform1i(uni.texture0, 0);

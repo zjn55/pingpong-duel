@@ -556,7 +556,7 @@ void drawHud()
 			drawHudTextSolid(myR > opR ? "winYou" : "winAI", cx, HEIGHT * 0.30f + 34.0f * hs,
 				68.0f * hs, 1.0f, 0.96f, 0.72f);
 			drawRoundPair(cx, HEIGHT * 0.30f + 84.0f * hs, 54.0f * hs);	// 最终大比分
-			// 联机球馆模式：回球馆重新选台设模式，不走旧版「Enter 提议再来一局」
+			// 联机球馆模式：回球馆重新选台设模式
 			drawHudCenter((netInMatch() && lanLobbyActive()) ? "m_lobby_over_back"
 				: (netInMatch() ? "m_rm_enter" : "idle"), cx,
 				HEIGHT * 0.30f + 152.0f * hs, 32.0f * hs);

@@ -32,7 +32,7 @@ extern uint8_t gPhase;
 extern uint8_t gMemberLook[NET_MAX_MEMBERS][8];
 extern bool gMemberLookOk[NET_MAX_MEMBERS];
 extern bool gOverHandled;
-extern bool  gPeerGone;extern bool  gPeerGone;
+extern bool  gPeerGone;
 extern int   gStartCount;
 extern uint32_t gClientFrame;
 extern uint32_t gSlotTick[NET_MAX_MEMBERS];
@@ -79,10 +79,14 @@ extern NetInput gUdpLastIn;
 extern bool gUdpHasLastIn;
 
 // ---- 跨文件内部函数（原 NetGame.cpp 中的 static 函数）----
+#ifndef NET_DISABLED
 bool adapterIsVirtual(const PIP_ADAPTER_ADDRESSES p);
+#endif
 int netLocalIPv4Info(NetLocalIP* out, int maxCount);
 int netLocalIPv4(char out[][32], int maxCount);
+#ifndef NET_DISABLED
 bool relayRecvAll(SOCKET s, char* buf, int need);
+#endif
 int netRelayListRooms(const char* addr, float timeoutSec);
 int  netRelayListCount();
 const char* netRelayListCode(int i);

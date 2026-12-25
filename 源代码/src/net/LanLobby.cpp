@@ -179,8 +179,6 @@ void lanLobbyUpdate(float) {}
 int  lanLobbyPeerCount() { return 0; }
 bool lanLobbyPeerAt(int, uint32_t&, glm::vec3&, float&, glm::vec3&, bool&, int&, bool&) { return false; }
 bool lanLobbyPeerOnline() { return false; }
-bool lanLobbyPeerPose(glm::vec3&, float&) { return false; }
-bool lanLobbyPeerBody(glm::vec3&) { return false; }
 int  lanLobbyRoomCount() { return 1; }
 int  lanLobbyRoomMax() { return 6; }
 int  lanLobbyPlayerNo(uint32_t) { return 1; }
@@ -191,7 +189,6 @@ const char* lanLobbyMyNickname() { return ""; }
 const char* lanLobbyPeerNickname(uint32_t) { return ""; }
 int  lanLobbyPeerAvatar(uint32_t) { return 0; }
 int  lanLobbyInvite(int, uint32_t, bool, int) { return 0; }
-int  lanLobbyInvite(int) { return 0; }
 void lanLobbyCancelInvite() {}
 int  lanLobbyMyInviteTable() { return -1; }
 uint32_t lanLobbyMyInviteTarget() { return 0; }
@@ -200,7 +197,6 @@ int  lanLobbyMyInviteBo() { return 3; }
 bool lanLobbyIncomingInvite(uint32_t*, int*, bool*, int*) { return false; }
 int  lanLobbyIncomingInviteCount() { return 0; }
 bool lanLobbyIncomingInviteAt(int, uint32_t*, int*, bool*, int*, uint32_t*) { return false; }
-int  lanLobbyPeerInviteTable() { return -1; }
 bool lanLobbyAccept(int) { return false; }
 bool lanLobbyAcceptFrom(uint32_t, int) { return false; }
 bool lanLobbyPublicWait() { return false; }
@@ -208,7 +204,6 @@ bool lanLobbyActiveInvite(uint32_t&, int&, uint32_t&) { return false; }
 bool lanLobbyActiveMatch(uint32_t&, uint32_t&, int&) { return false; }
 bool lanLobbyConnecting() { return false; }
 bool lanLobbyTakeStart(LobbyStartInfo&) { return false; }
-int  lanLobbyPendingStart() { return -1; }
 void lanLobbyOnMatchStarted(int) {}
 void lanLobbyOnAiPracticeStarted() {}
 void lanLobbyReturnToHall() { wantHallEnter = true; }
@@ -488,29 +483,6 @@ bool lanLobbyPeerAt(int idx, uint32_t& id, glm::vec3& pos, float& yawDeg, glm::v
 
 bool lanLobbyPeerOnline() { return active && peerCountActive() > 0; }
 
-bool lanLobbyPeerPose(glm::vec3& pos, float& yawDeg)
-{
-	if (!active) return false;
-	for (int i = 0; i < PEER_MAX; i++) {
-		if (!peers[i].present) continue;
-		pos = peers[i].pos;
-		yawDeg = peers[i].shownYaw;
-		return true;
-	}
-	return false;
-}
-
-bool lanLobbyPeerBody(glm::vec3& color)
-{
-	if (!active) return false;
-	for (int i = 0; i < PEER_MAX; i++) {
-		if (!peers[i].present) continue;
-		color = peers[i].body;
-		return true;
-	}
-	return false;
-}
-
 // ---------------------------------------------------------------------------
 // 邀请 / 接受
 // ---------------------------------------------------------------------------
@@ -557,16 +529,6 @@ int lanLobbyInvite(int table, uint32_t targetId, bool itemMode, int bo)
 			<< " 发出邀请（" << (itemMode ? "道具赛" : "经典模式") << "，BO" << bo << "）" << std::endl;
 	}
 	return 1;
-}
-
-int lanLobbyInvite(int table)
-{
-	for (int i = 0; i < PEER_MAX; i++) {
-		if (peers[i].present && !peerBusy(peers[i])) {
-			return lanLobbyInvite(table, peers[i].id, itemMode != 0, (matchBestOf == 1 || matchBestOf == 3 || matchBestOf == 5 || matchBestOf == 7) ? matchBestOf : 3);
-		}
-	}
-	return 0;
 }
 
 void lanLobbyCancelInvite()
@@ -631,13 +593,6 @@ bool lanLobbyIncomingInviteAt(int idx, uint32_t* fromId, int* table, bool* itemM
 bool lanLobbyIncomingInvite(uint32_t* fromId, int* table, bool* itemMode, int* bo)
 {
 	return lanLobbyIncomingInviteAt(0, fromId, table, itemMode, bo, NULL);
-}
-
-int lanLobbyPeerInviteTable()
-{
-	int t = -1;
-	if (lanLobbyIncomingInvite(NULL, &t, NULL, NULL)) return t;
-	return -1;
 }
 
 bool lanLobbyAccept(int table)
@@ -717,13 +672,6 @@ bool lanLobbyTakeStart(LobbyStartInfo& out)
 	return true;
 }
 
-int lanLobbyPendingStart()
-{
-	if (!pendingValid) return -1;
-	int t = pendingInfo.table;
-	pendingValid = false;
-	return t;
-}
 
 
 #endif	// NET_DISABLED

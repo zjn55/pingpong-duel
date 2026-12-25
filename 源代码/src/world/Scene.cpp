@@ -197,21 +197,6 @@ void buildScene()
 		glm::vec3(1.0f, 1.0f, 1.0f),
 		newCylinder(16, 0.012f, 0.085f), "", metalColor, 0.5f, 64.0f, 0);
 
-	// ======================= 吊灯（旧版小房间的灯，球馆场景自带 12 盏吊灯，这里不再摆）=======================
-	// （保留这段说明方便对照旧版：以前 lightPos 在这里设成 (0, 2.60, 0)，
-	//   现在光源、点光源、阴影贴图都由 Hall.cpp 的 buildHall() 统一设置）
-
-	// ---- 哪些物体不参与投影 ----
-	// 地面/墙/天花板本身就是承接阴影的面（球馆的由 Hall.cpp 自己标 castShadow = 0）
-	for (size_t i = 0; i < allNodes.size(); i++) {
-		SceneNode* n = allNodes[i];
-		if (n->name == "地面" || n->name == "后墙" || n->name == "前墙" ||
-			n->name == "左墙" || n->name == "右墙" || n->name == "天花板" ||
-			n->name == "吊线" || n->name == "灯罩" || n->name == "灯泡") {
-			n->castShadow = 0;
-		}
-	}
-
 	// ---- 乒乓球 ----
 	// 注意：这里的半径只影响「看起来多大」；物理半径是 Ball.cpp 里的 BALL_RADIUS（0.028）。
 	// 画得比物理略大一圈（0.032），球员视角下才不至于小成一个像素点。

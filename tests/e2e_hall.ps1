@@ -1,7 +1,7 @@
 # 联机大厅端到端自测（当前统一球馆大厅流程）
-# 用法：pwsh -File tests\e2e_hall.ps1 [-Which lan|remote|all] [-OutDir 目录]
+# 用法：pwsh -File tests\e2e_hall.ps1 [-Which lan|remote|all] [-OutDir 目录] [-Port 45679]
 #   lan    : 局域网大厅 —— 主机 --lan-enter 广播，客机 --lan-direct 127.0.0.1 单播直连
-#   remote : 远程大厅   —— 脚本自起本地 relay_server.py(45679)，主机 --srvhost，客机 --srvjoin 房间号
+#   remote : 远程大厅   —— 脚本自起本地 relay_server.py（端口由 -Port 指定，默认 45679），主机 --srvhost，客机 --srvjoin 房间号
 # 依赖：已编译的 build\Release\PingPongDuel.exe、Python 3（仅 remote 需要）
 # 说明：对局过程由游戏内 LT 脚本（环境变量 LT_ROLE/LT_EXIT/LT_TARGET_NO/LT_TABLE/LT_NICK/LT_RETURN_ROUND）驱动，
 #       脚本跑完经典 BO3 后回大厅再开一局道具 BO5，双方退出码 0 即通过。
@@ -9,7 +9,8 @@
 param(
     [ValidateSet('lan', 'remote', 'all')]
     [string]$Which = 'all',
-    [string]$OutDir = (Join-Path $env:TEMP 'ppd_e2e_hall')
+    [string]$OutDir = (Join-Path $env:TEMP 'ppd_e2e_hall'),
+    [int]$Port = 45679
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'build\Release\PingPongDuel.exe'
 $relay = Join-Path $root '服务器\relay_server.py'
 $work = Split-Path $exe
-$port = '45679'
+$port = "$Port"
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if (-not (Test-Path $exe)) { throw "找不到游戏可执行文件：$exe（请先编译）" }

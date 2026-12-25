@@ -44,8 +44,6 @@ int  lanLobbyPeerCount();                  // 其他在线玩家数量（不含�
 bool lanLobbyPeerAt(int idx, uint32_t& id, glm::vec3& pos, float& yawDeg, glm::vec3& body,
                     bool& busy, int& busyTable, bool& aiPractice);
 bool lanLobbyPeerOnline();                 // 至少有一个其他玩家
-bool lanLobbyPeerPose(glm::vec3& pos, float& yawDeg);	// 兼容旧接口：第一个玩家
-bool lanLobbyPeerBody(glm::vec3& color);
 // 房间总人数（含自己，1..6）与上限
 int  lanLobbyRoomCount();
 int  lanLobbyRoomMax();
@@ -67,7 +65,6 @@ int  lanLobbyPeerAvatar(uint32_t id);		// 0..7（外观页选的表情头像）
 //       itemMode —— 经典/道具；bo —— 1/3/5/7
 // 返回 int：1 = 已发出，0 = 失败
 int  lanLobbyInvite(int table, uint32_t targetId, bool itemMode, int bo);
-int  lanLobbyInvite(int table);            // 兼容旧接口：自动挑第一个空闲玩家
 void lanLobbyCancelInvite();               // 取消自己发出的邀请
 int  lanLobbyMyInviteTable();              // 我发出的邀请在哪张台；-1 = 没有
 uint32_t lanLobbyMyInviteTarget();         // 我邀请的玩家 id（0 = 公开邀请）
@@ -79,8 +76,6 @@ bool lanLobbyIncomingInvite(uint32_t* fromId, int* table, bool* itemMode, int* b
 int  lanLobbyIncomingInviteCount();
 bool lanLobbyIncomingInviteAt(int idx, uint32_t* fromId, int* table, bool* itemMode, int* bo,
                               uint32_t* targetId);
-// 兼容旧接口：发给我的邀请在哪张台；-1 = 没有（不是发给我的邀请不算）
-int  lanLobbyPeerInviteTable();
 // 接受邀请：table = 当前站的球台；传 -1 表示不要求当前站位（面板按钮 / 邀请列表直接接受）
 bool lanLobbyAccept(int table);
 // 接受指定玩家发来的邀请（左上角邀请列表点「接受」用）
@@ -108,8 +103,6 @@ struct LobbyStartInfo
 };
 // 握手完成 / 双方接受完成，取走一次开局信息；没有返回 false
 bool lanLobbyTakeStart(LobbyStartInfo& out);
-// 兼容旧接口：只取球台号（只返回一次）
-int  lanLobbyPendingStart();
 
 // ---- 状态变化通知（流程层切状态时调用）----
 void lanLobbyOnMatchStarted(int table);   // 正式开局：清邀请、标记正在对局
