@@ -8,7 +8,7 @@
 //   · drawHudNumber / Colored / Solid、hudNumberWidth   数字贴图绘制
 //   · drawGlowText / drawHudTextSolid                   描边 / 光晕文字
 //   · hudDrawCircle              实心圆
-// 不读比赛状态，只给 HudMatch.cpp / HudRematch.cpp / 菜单 / 球馆 HUD 提供画法
+// 不读比赛状态，只给 HudMatch.cpp / 菜单 / 球馆 HUD 提供画法
 // ===========================================================================
 #include "HudInternal.h"
 #include "Hud.h"

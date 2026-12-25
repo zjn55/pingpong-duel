@@ -310,7 +310,7 @@ void menuDraw()
 	else if (menuPage == MP_NET) {
 		// ================= 联机中心 =================
 		// 结构：标题 → 模式/赛制 → 两个 tab → 展开的面板（局域网 / 远程）
-		drawTitle(netTab == 1 ? "m_remote_title" : "m_net_title", NULL);
+		drawTitle("m_remote_title", NULL);
 
 		float px = panelRect.x, py = panelRect.y;
 		float pwd = panelRect.w;
@@ -325,111 +325,8 @@ void menuDraw()
 			drawHudImage("m_net_hall_tip", (W - tw) * 0.5f, py + 102.0f, th);
 		}
 
-		// ---- 旧版局域网 tab：入口已挪到联机对战选择页（MP_LAN_JOIN），这里不再显示 ----
-		if (netTab == 0) {
-			const char* tex[2] = { "m_tab_lan", "m_tab_wan" };
-			for (int i = 0; i < 2; i++) {
-				bool sel = (netTab == i);
-				Rect& r = netTabBtn[i];
-				bool hov = r.has(hoverX, hoverY);
-				hudSetAdditive(false);
-				if (sel)      hudDrawRect(r.x, r.y, r.w, r.h, 0.15f, 0.36f, 0.48f, 0.92f);
-				else if (hov) hudDrawRect(r.x, r.y, r.w, r.h, 0.18f, 0.26f, 0.32f, 0.90f);
-				else          hudDrawRect(r.x, r.y, r.w, r.h, 0.08f, 0.10f, 0.14f, 0.72f);
-				float b = 2.0f;
-				float br = sel ? 0.45f : 0.26f, bg = sel ? 0.92f : 0.34f, bb = sel ? 1.00f : 0.42f;
-				hudDrawRect(r.x, r.y, r.w, b, br, bg, bb, 0.95f);
-				hudDrawRect(r.x, r.y + r.h - b, r.w, b, br, bg, bb, 0.95f);
-				hudDrawRect(r.x, r.y, b, r.h, br, bg, bb, 0.95f);
-				hudDrawRect(r.x + r.w - b, r.y, b, r.h, br, bg, bb, 0.95f);
-				hudSetAdditive(true);
-				float th = sel ? 21.0f : 19.0f;
-				float tw = hudWidth(tex[i], th);
-				drawHudImage(tex[i], r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f, th);
-			}
-		}
-
-		// ---- 局域网面板 ----
-		if (netTab == 0) {
-			// 扫描按钮 + 右上角本机地址（房主照着念就行）
-			drawButton(netScanBtn, netScanRunning() ? "m_scanning" : "m_scan", 21.0f, false);
-
-			if (netMyIPCount > 0) {
-				float ih = 20.0f;
-				hudSetAdditive(true);
-				float lw = hudWidth("m_myip", ih);
-				float ix0 = px + pwd - 40.0f - lw - 160.0f;
-				drawHudImage("m_myip", ix0, netScanBtn.y + 9.0f, ih);
-				float ix = ix0 + lw + 12.0f;
-				drawGlyphText(netMyIP[0].ip, ix, netScanBtn.y + 9.0f, ih, true);
-			}
-
-			// 房间列表（最多 4 个）
-			int cnt = netScanCount();
-			if (cnt > 4) cnt = 4;
-			for (int i = 0; i < cnt; i++) {
-				Rect& r = netRoomBtn[i];
-				bool hov = r.has(hoverX, hoverY);
-				hudSetAdditive(false);
-				if (hov) hudDrawRect(r.x, r.y, r.w, r.h, 0.18f, 0.30f, 0.40f, 0.90f);
-				else     hudDrawRect(r.x, r.y, r.w, r.h, 0.10f, 0.13f, 0.17f, 0.82f);
-				hudSetAdditive(true);
-
-				drawGlyphText(netScanIP(i), r.x + 14.0f, r.y + 4.0f, 19.0f);
-
-				// 右边：模式小标 + 几个人
-				const char* mt = netScanMode(i) ? "m_mode_item" : "m_mode_classic";
-				float mh = 14.0f;
-				float mw = hudWidth(mt, mh);
-				float mxr = r.x + r.w - mw - 12.0f;
-				drawHudImage(mt, mxr, r.y + 7.0f, mh);
-
-				char nb[8];
-				snprintf(nb, sizeof(nb), "%d", netScanPlayers(i));
-				drawHudImage("m_pl_icon", mxr - 56.0f, r.y + 7.0f, 15.0f);
-				drawGlyphText(nb, mxr - 38.0f, r.y + 4.0f, 16.0f);
-			}
-
-			// 扫描中 / 没找到（铺在列表区中间，别让这块显得空）
-			if (netScanRunning()) {
-				float nh = 22.0f;
-				float nw = hudWidth("m_scan_ing", nh);
-				hudSetAdditive(true);
-				drawHudImage("m_scan_ing", (W - nw) * 0.5f, py + 296.0f, nh);
-			}
-			else if (cnt == 0) {
-				float nh = 22.0f;
-				float nw = hudWidth("m_scan_none", nh);
-				hudSetAdditive(true);
-				drawHudImage("m_scan_none", (W - nw) * 0.5f, py + 296.0f, nh);
-			}
-
-			// 手填 IP 加入（扫不到时兜底）
-			float labH = 18.0f;
-			hudSetAdditive(true);
-			drawHudImage("m_ip", netLanIpBox.x, netLanIpBox.y - labH - 4.0f, labH);
-			drawInputBox(netLanIpBox, netIPFocus, netIP, netIPFresh, true);
-			drawButton(netLanJoinBtn, netReady() ? "m_net_start" : "m_join", 20.0f, netReady());
-
-			// 建立房间：正在等对手时变成「取消房间」
-			bool netWaiting = (netStatusCode() == 1);
-			drawButton(netLanHostBtn, netWaiting ? "m_cancel" : "m_host", 22.0f, false);
-
-			// 状态行：和「返回」并排，靠左，不额外占高度
-			const char* st = NULL;
-			int code = netStatusCode();
-			if (netIPBad) st = "m_ip_bad";
-			else if (code == 1) st = netIsHost() ? "m_net_host_wait" : "m_net_wait";
-			else if (code == 2) st = "m_net_ok";
-			else if (code == 3) st = "m_net_fail";
-			if (st != NULL) {
-				float sh = 18.0f;
-				hudSetAdditive(true);
-				drawHudImage(st, px + 40.0f, netBtn[3].y + (netBtn[3].h - sh) * 0.5f, sh);
-			}
-		}
 		// ---- 远程面板 ----
-		else {
+		{
 			float labH = 18.0f;
 			hudSetAdditive(true);
 

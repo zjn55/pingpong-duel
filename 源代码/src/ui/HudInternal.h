@@ -1,7 +1,7 @@
 // ===========================================================================
 // ui/HudInternal.h —— HUD 模块「内部」共享头（只给 ui/Hud*.cpp 用，不对外）
 //
-// 原 ui/Hud.cpp 拆成 HudGfx / HudMatch / HudRematch 后共用的一套私有状态与内部函数：
+// 原 ui/Hud.cpp 拆成 HudGfx / HudMatch 后共用的一套私有状态与内部函数：
 //   · 贴图缓存 hudCache、2D 四边形 hudVao / hudVbo（定义在 HudGfx.cpp）
 //   · HudGfx.cpp 里给同模块其他文件用的几个内部画法
 // 真正的对外接口仍然只由 ui/Hud.h 声明。

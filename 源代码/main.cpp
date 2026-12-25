@@ -59,10 +59,6 @@ static bool debugRoundsPending = false;
 // 出图用：--rally N 把相持回合数按在 N，方便截「5 回合」「10 回合冒火」的图
 static int debugRally = -1;
 
-// 出图用：--netwait 停在联机页并直接开一个房间，检查「取消房间」按钮
-static bool netWaitPreview = false;
-static bool netCancelPreview = false;	// --netcancel：再模拟点一下「取消房间」，看是否回到未连接
-static bool scanPreview = false;		// --scan：直接进「扫描房间」结果页出图
 static bool helpPreview = false;		// --help：主菜单展开「?」操作说明，出图用
 
 // 出图用：球馆升级版的新自检参数
@@ -421,9 +417,6 @@ void display()
 
 	// ---- 屏幕提示层 ----
 	drawHud();
-
-	// ---- 联机赛末「再来一局」的商量浮层（谁在等谁）----
-	drawRematchOverlay(netRematchState(), netRematchTimer());
 
 	// ---- 新手教程：叠在比赛 HUD 上面（只在教程进行时画）----
 	tutorialDraw();
@@ -838,19 +831,9 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// 鼠标在比赛里不再参与击球：走位 WASD，击球 J / K / L，功能键 Enter / Tab / F1 / F2 / F12
 
-	// ---- 联机赛末：对面在问「要不要再来一局」，Y 同意 / N 拒绝 ----
-	// 这两个键只在被问的时候才吃掉，平时还是走相机/其它逻辑
-	if (netInMatch() && netRematchState() == 2) {
-		if (key == GLFW_KEY_Y) { netRematchAnswer(true); return; }
-		if (key == GLFW_KEY_N) { netRematchAnswer(false); return; }
-	}
-
 	switch (key)
 	{
 	case GLFW_KEY_ENTER:
-		// 联机赛末：Enter 不再「自己开一局」（那样只有本机重开、两边状态错位），
-		// 而是发一个「要不要再来一局」的请求，等对面点头才真的开（见 net/NetGame.cpp）
-		if (netRematchEnter()) break;
 		if (lanLobbyActive()) break;					// 球馆模式：结束/练球后按 Esc/Tab 回球馆，不在这里单机重开
 		flowRestartMatch();							// 单机：重开一局（流程层负责清暂停并开局）
 		break;
@@ -865,11 +848,6 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		break;
 
 	case GLFW_KEY_ESCAPE:
-		// 联机里正等对面点头：Esc 只收回请求，不退出游戏
-		if (netInMatch() && netRematchState() == 1) {
-			netRematchCancel();
-			break;
-		}
 		// 联机大厅里 / 单机对局：Esc = 结束这一场，回球馆（大厅里保留房间连接）
 		if (lanLobbyActive() || !netInMatch()) {
 			flowReturnToHall();
@@ -1248,14 +1226,10 @@ void switchToExeDirectory()
 // ---------------------------------------------------------------------------
 int main(int argc, char** argv)
 {
-	// 联机自检参数（--host / --join / --netbot / --netframes）
-	int netAutoArgs = 0;			// 0 无 / 1 主机 / 2 客机
-	int netAutoNeed = 2;			// 自检自动开局要凑够几个人（--netneed）
+	// 联机自检参数（--srvhost / --srvjoin / --lan-enter / --lan-direct / --netbot / --netframes）
+	int netAutoArgs = 0;			// 0 无 / 3 远程房主 / 4 远程客机
 	int netAutoBo = 3;				// 自检建房用的赛制（--bo，整场几局）
-	std::string netJoinIP;
 	bool netAutoBot = false;
-	bool netAutoRematch = false;	// --rematch：自检里跑一遍「再来一局」的双方同意流程
-	int netDebugShot = -1;			// --rm N：出图用，把重赛浮层强行按在第 N 种状态
 	int netAutoFrames = 0;
 	std::string netShotName = "screenshot.bmp";
 	std::string netSrvAddr;			// --srvhost/--srvjoin：中继服务器地址（host:port）
@@ -1334,17 +1308,6 @@ int main(int argc, char** argv)
 				HEIGHT = h;
 			}
 		}
-		if (a == "--netwait") {				// 出图用：停在联机页并直接建房间（看「取消房间」按钮）
-			menuPage = MP_NET;
-			autoMode = true;
-			netWaitPreview = true;
-		}
-		if (a == "--netcancel") {			// 出图用：建房间后第 60 帧模拟点「取消房间」
-			menuPage = MP_NET;
-			autoMode = true;
-			netWaitPreview = true;
-			netCancelPreview = true;
-		}
 		if (a == "--help") {				// 出图用：停主菜单并展开「?」操作说明
 			menuPage = MP_MAIN;
 			autoMode = true;
@@ -1359,12 +1322,10 @@ int main(int argc, char** argv)
 		}
 		if (a == "--srvpage") {				// 一键开房脚本带这个参数：直接进「远程联机」页
 			menuPage = MP_NET;
-			menuNetTab(1);
 		}
 		if (a == "--srvhost-test") {		// 自检：进远程页并直接触发游戏内开房
 			autoMode = true;
 			menuPage = MP_NET;
-			menuNetTab(1);
 			srvHostTest = true;
 		}
 		if (a == "--ai" && i + 1 < argc) {		// 自检用：直接指定 AI 强度 0~4
@@ -1393,22 +1354,13 @@ int main(int argc, char** argv)
 			i++;
 		}
 
-		// ---- 联机自检：--host 开房间 / --join IP 加入 ----
-		// 配合 --netbot（双方机器人对打）和 --netframes N（跑够 N 帧退出）做连通与同步验证
-		if (a == "--host") { netAutoArgs = 1; autoMode = false; menuPage = MP_NET; }
-		// 出图用：直接进「扫描房间」的结果页（配合另一个已建房的进程看列表）
-		if (a == "--scan") { autoMode = true; menuPage = MP_NET; scanPreview = true; }
-		// 出图用：只切到联机中心的某个 tab（0 局域网 / 1 远程），不发起任何连接
-		if (a == "--nettab" && i + 1 < argc) { autoMode = true; menuPage = MP_NET; menuNetTab(atoi(argv[i + 1])); i++; }
 		// 出图用：连中继取一次房间列表，停在远程 tab 上截图
 		if (a == "--relaylist" && i + 1 < argc) {
 			autoMode = true;
 			menuPage = MP_NET;
-			menuNetTab(1);
 			netRelayListRooms(argv[i + 1], 1.0f);
 			i++;
 		}
-		if (a == "--join" && i + 1 < argc) { netAutoArgs = 2; netJoinIP = argv[i + 1]; autoMode = false; menuPage = MP_NET; }
 		// 服务器联机（中继 + 房间号）自检：--srvhost 地址 / --srvjoin 地址 房间号
 		// 配合 --netbot --netframes N 可以两个进程隔着中继打完整局，验证异地这条路
 		if (a == "--srvhost" && i + 1 < argc) {
@@ -1416,7 +1368,6 @@ int main(int argc, char** argv)
 			netSrvAddr = argv[i + 1];
 			autoMode = false;
 			menuPage = MP_NET;			// 输入已经搬到联机中心的「远程」tab
-			menuNetTab(1);
 			i++;
 		}
 		if (a == "--srvjoin" && i + 2 < argc) {
@@ -1425,7 +1376,6 @@ int main(int argc, char** argv)
 			netSrvCode = argv[i + 2];
 			autoMode = false;
 			menuPage = MP_NET;
-			menuNetTab(1);
 			i += 2;
 		}
 		// 出图用：连中继、停在「房间大厅」截一张（配 --frames 240 让它握手完再拍）
@@ -1434,18 +1384,11 @@ int main(int argc, char** argv)
 			netSrvAddr = argv[i + 1];
 			autoMode = true;
 			menuPage = MP_NET;
-			menuNetTab(1);
 			i++;
 		}
 		if (a == "--netbot") { netAutoBot = true; }
-		if (a == "--netneed" && i + 1 < argc) { netAutoNeed = atoi(argv[i + 1]); i++; }
 		if (a == "--bo" && i + 1 < argc) { netAutoBo = atoi(argv[i + 1]); i++; }
 		if (a == "--netframes" && i + 1 < argc) { netAutoFrames = atoi(argv[i + 1]); }
-		// --rematch：自检专用，跑到一半假装比赛结束，然后主机按「提议再来一局」、
-		// 客机自动点同意，用来验证两边都重开（不这么做要真打满三局才能看到结算画面）
-		if (a == "--rematch") { netAutoRematch = true; }
-		// --rm N：出图用，把「再来一局」浮层强行按在第 N 种状态（1 等对方 / 2 被问 / 3 被拒 / 4 对方走了）
-		if (a == "--rm" && i + 1 < argc) { netDebugShot = atoi(argv[i + 1]); }
 		if (a == "--shotname" && i + 1 < argc) { netShotName = argv[i + 1]; }
 		// ---- 球馆升级版自检参数（出图验收用）----
 		if (a == "--hall") { autoMode = true; hallPreview = true; }
@@ -1541,8 +1484,6 @@ int main(int argc, char** argv)
 
 	printHelp();
 
-	// 出图用：--netwait 先开一个房间，这样联机页会停在「等待对手」并显示「取消房间」
-	if (netWaitPreview) netBeginHost();
 	if (srvHostTest) {
 		std::cout << "[自检] 游戏内开房环境：" << (serverHostConfigured() ? "已配置" : serverHostConfigError()) << std::endl;
 		serverHostBegin();
@@ -1624,9 +1565,7 @@ int main(int argc, char** argv)
 
 	lastFrameTime = glfwGetTime();
 
-	// ---- 联机自检：命令行直接建/加房间，连上就自动开局 ----
-	if (netAutoArgs == 1) netBeginHost();
-	if (netAutoArgs == 2) netBeginJoin(netJoinIP.c_str());
+	// ---- 联机自检：命令行直接建/加远程房间（建房/进房后进远程球馆大厅）----
 	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str(), netAutoBo);
 	if (netAutoArgs == 4) netBeginServerJoin(netSrvAddr.c_str(), netSrvCode.c_str());
 	if (lanEnterPreview || lanDirectPreview) {
@@ -1637,11 +1576,6 @@ int main(int argc, char** argv)
 	if (netAutoBot) {
 		netSetBot(true);
 		if (netAutoFrames > 0) netSetAutoExitFrames(netAutoFrames);
-	}
-	if (netAutoRematch) netSetRematchBot(true);
-	if (netDebugShot > 0) {
-		// 只有「等对方」那种状态有等待条，其它的计时器给 0（给大了会被当成已经过期）
-		netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
 	}
 
 	// ---- 第一次玩：停在主菜单，弹一个小对话，确认后强制进新手教程 ----
@@ -1706,12 +1640,6 @@ int main(int argc, char** argv)
 		flowUpdate(dt);
 
 		autotestLobbyScript();
-
-		// 自检：人数凑够之后自动开局（不用手动按 Enter）
-		// 只有房主该做这件事；--netneed N 可以把「凑够」的门槛提高到 3、4（测多人轮换）
-		if (netAutoBot && netReady() && !netInMatch() && netIsHost() && netRoomMemberCount() >= netAutoNeed && !lanLobbyActive()) {
-			netRequestStart();
-		}
 
 		// ---- 菜单：更新悬浮位置、提示条倒计时（馆内弹出的对战设置面板也要更新）----
 		if (gameState == GS_MENU || (gameState == GS_HALL && menuPageOpen())) {
@@ -1787,25 +1715,6 @@ int main(int argc, char** argv)
 		
 		// 出图用：--rally 强行把相持数按在某个值上，检查右上角徽标 / 火焰的样子
 		if (debugRally >= 0) match.rally = debugRally;
-
-		// 出图用：--netcancel 跑到第 60 帧就模拟一次「取消房间」
-		if (netCancelPreview && frameCount == 60) {
-			netShutdown();
-			serverHostShutdown();
-			netCancelPreview = false;
-			std::cout << "[自检] 已模拟点「取消房间」，状态码=" << netStatusCode() << std::endl;
-		}
-
-		// 出图用：--scan 第 1 帧就开一轮扫描并切到结果页
-		if (scanPreview && frameCount == 5) {
-			menuScanPreview();
-			std::cout << "[自检] 已切到「扫描房间」结果页" << std::endl;
-		}
-
-		// 出图用：--rm N 时每帧都重新按一下（否则「被拒绝」那种 3 秒就自动消失了，截不到）
-		if (netDebugShot > 0) {
-			netDebugRematch(netDebugShot, netDebugShot == 1 ? 6.0f : 0.0f);
-		}
 
 		// ---- 球馆每帧更新：灯晕 billboard + 悬停光圈呼吸 ----
 		{

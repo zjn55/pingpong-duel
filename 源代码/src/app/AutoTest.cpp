@@ -210,6 +210,13 @@ void autotestAutoGameUpdate(float dt, bool testMove)
 
 		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
 		if (autoGame && gameState == GS_PLAYING && !pauseActive()) {
+			// 自检：道具赛轮到玩家侧选卡时自动拿第一张还空着的卡（AI 侧由 MatchItems 自己延迟后选），
+			// 不然 --auto-game --item-mode 会停在选卡界面等真人点
+			if (itemPickPhase() == 1 && itemPickTurn() == 0) {
+				for (int z = 0; z < 3; z++) {
+					if (itemPickZoneOwner(z) < 0) { itemPickChoose(0, z); break; }
+				}
+			}
 			// 自检：手上有道具就立刻放掉，用来验证「效果管 2 个得分回合」
 			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {

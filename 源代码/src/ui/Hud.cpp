@@ -4,7 +4,6 @@
 // 原 ui/Hud.cpp（约 1940 行）已按职责拆到同目录：
 //   ui/HudGfx.cpp      2D 绘制原语（贴图缓存、正交投影、矩形 / 贴图 / 数字 / 文字 / 圆）
 //   ui/HudMatch.cpp    比赛内界面（drawHud、比分、发球条、甜区环、道具、猜球卡片、信号格、3D 光环）
-//   ui/HudRematch.cpp  联机结算重赛浮层（drawRematchOverlay）
 //   ui/HudInternal.h   以上文件共享的私有状态（HudTex / hudCache / hudVao 等）与内部函数原型
 // 对外接口仍然只由 ui/Hud.h 声明。
 // ===========================================================================

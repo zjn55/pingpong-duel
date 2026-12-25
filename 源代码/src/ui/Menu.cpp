@@ -131,17 +131,8 @@ Rect srvLeaveBtn;				// 大厅右上角：离开房间 / 解散房间
 Rect srvStartBtn;				// 大厅底部：房主「开始比赛」
 float srvLobbyT = 0.0f;			// 大厅动画计时（信号格呼吸、等待点点点）
 
-// ---- 联机中心页：上面选模式/赛制，下面两个 tab 展开各自的「找房」面板 ----
-// netTab：0 = 局域网（同一 WiFi，广播找房）1 = 远程（中继 + 房间号）
-int  netTab = 0;
-Rect netTabBtn[2];				// 局域网联机 / 远程联机
-Rect netModeBtn;					// 模式：经典 / 道具（建房的一方定）
-Rect netBoBtn[4];				// 赛制：单局 / 3 / 5 / 7
-Rect netScanBtn;					// 局域网：「扫描房间」按钮（也是「重新扫描」）
-Rect netRoomBtn[8];				// 房间列表：2 列 × 4 行，局域网 8 个、远程 6 个（用前几个）
-Rect netLanJoinBtn;				// 局域网：手填 IP 后「加入房间」
-Rect netLanHostBtn;				// 局域网：「建立房间」（等别人扫到我）
-Rect netLanIpBox;				// 局域网：对方 IP 输入框
+// ---- 联机中心页（远程联机：中继 + 房间号）----
+Rect netRoomBtn[8];				// 远程房间列表（用前 3 个）
 Rect netWanAddrBox;				// 远程：服务器地址输入框
 Rect netWanCodeBox;				// 远程：房间号输入框
 Rect netWanRefreshBtn;			// 远程：「刷新房间」
@@ -194,7 +185,7 @@ void layout()
 		ph = 360.0f;
 		if (ph > H * 0.90f) ph = H * 0.90f;
 	}
-	if (menuPage == MP_NET) {					// 联机中心：模式/赛制 + 找房面板
+	if (menuPage == MP_NET) {					// 联机中心（远程）
 		pw = 620.0f;
 		if (pw > W * 0.92f) pw = W * 0.92f;
 		ph = 590.0f;
@@ -379,49 +370,16 @@ void layout()
 	setBtn[8].w = 180.0f;
 	setBtn[8].h = 46.0f;
 
-	// ---- 联机中心：模式/赛制 → 两个 tab → 展开的找房面板 ----
+	// ---- 联机中心（远程）：房间列表 ----
 	{
 		float px = panelRect.x;
 		float py = panelRect.y;
 
-		// 模式（经典 / 道具）：左边两枚
-		float mw = 96.0f, mh = 34.0f;
-		netModeBtn.x = px + 40.0f;
-		netModeBtn.y = py + 92.0f;
-		netModeBtn.w = mw * 2.0f + 8.0f;
-		netModeBtn.h = mh;
-		// 拆成两半用：drawButton 只能画一整块，所以这里留整块做「点在哪个半区」的判断
-		// （点击处理里按 x 落在左半还是右半分经典/道具）
-
-		// 赛制：右边四枚，右对齐
-		{
-			float bw4 = 66.0f, bgap4 = 8.0f;
-			float x0 = px + pw - 40.0f - (bw4 * 4.0f + bgap4 * 3.0f);
-			for (int i = 0; i < 4; i++) {
-				netBoBtn[i].x = x0 + i * (bw4 + bgap4);
-				netBoBtn[i].y = py + 92.0f;
-				netBoBtn[i].w = bw4;
-				netBoBtn[i].h = mh;
-			}
-		}
-
-		// 两个 tab：局域网联机 / 远程联机
-		{
-			float tw = 190.0f, th = 42.0f, tg = 12.0f;
-			float tx = px + (pw - (tw * 2.0f + tg)) * 0.5f;
-			for (int i = 0; i < 2; i++) {
-				netTabBtn[i].x = tx + i * (tw + tg);
-				netTabBtn[i].y = py + 140.0f;
-				netTabBtn[i].w = tw;
-				netTabBtn[i].h = th;
-			}
-		}
-
-		// 房间列表：单列宽行（局域网 4 行、远程 3 行）——两列太窄，IP + 模式 + 人数挤不下
+		// 房间列表（远程 3 行）
 		{
 			float rowH = 30.0f, rowGap = 6.0f;
 			float fullW = pw - 80.0f;
-			float listY = (netTab == 0) ? (py + 250.0f) : (py + 276.0f);
+			float listY = py + 276.0f;
 			for (int i = 0; i < 8; i++) {
 				netRoomBtn[i].x = px + 40.0f;
 				netRoomBtn[i].y = listY + i * (rowH + rowGap);
@@ -429,27 +387,6 @@ void layout()
 				netRoomBtn[i].h = rowH;
 			}
 		}
-
-		// 局域网面板：扫描房间 + 手填 IP 加入 + 建立房间
-		netScanBtn.x = px + 40.0f;
-		netScanBtn.y = py + 206.0f;
-		netScanBtn.w = 190.0f;
-		netScanBtn.h = 38.0f;
-
-		netLanIpBox.x = px + 40.0f;
-		netLanIpBox.y = py + 402.0f;
-		netLanIpBox.w = pw - 40.0f - 40.0f - 190.0f - 10.0f;
-		netLanIpBox.h = 40.0f;
-
-		netLanJoinBtn.x = netLanIpBox.x + netLanIpBox.w + 10.0f;
-		netLanJoinBtn.y = netLanIpBox.y;
-		netLanJoinBtn.w = 190.0f;
-		netLanJoinBtn.h = 40.0f;
-
-		netLanHostBtn.x = cx - 120.0f;
-		netLanHostBtn.y = py + 470.0f;
-		netLanHostBtn.w = 240.0f;
-		netLanHostBtn.h = 40.0f;
 
 		// 远程面板：服务器地址 / 房间号 + 刷新 + 创建 / 进入（不再显示局域网 tab，上面整体上移）
 		netWanAddrBox.x = px + 40.0f;
@@ -912,30 +849,6 @@ void menuShowHelp()
 }
 
 // ---------------------------------------------------------------------------
-// 自检入口（--scan 用）：等价于点一下「扫描房间」——切到局域网 tab，开一轮扫描
-// ---------------------------------------------------------------------------
-void menuScanPreview()
-{
-	// 自检时窗口关着垂直同步，帧数跑得飞快，2 秒的扫描等不到结束就截图了，
-	// 所以这条专用入口只扫 0.6 秒；真实点击「扫描房间」还是 2 秒。
-	netTab = 0;
-	netScanStart(0.6f);
-}
-
-// ---------------------------------------------------------------------------
-// 自检入口（--nettab 用）：直接切到联机中心的某个 tab
-// 参数：t —— int，0 局域网 / 1 远程
-// ---------------------------------------------------------------------------
-void menuNetTab(int t)
-{
-	netTab = (t == 1) ? 1 : 0;
-	if (netTab == 1) {
-		srvFocus = 1;
-		srvAutoTimer = 10.0f;
-	}
-}
-
-// ---------------------------------------------------------------------------
 // 底部提示条：临时说一句（联机里对方跑了之类）
 // 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png）
 //       sec —— float，挂多少秒；≤0 就当 3 秒
@@ -974,7 +887,7 @@ void menuUpdate(float dt, double mx, double my)
 
 	// 远程联机页：推进游戏内启动的中继 / cpolar 状态机
 	bool hostBusy = false;
-	if (menuPage == MP_NET && netTab == 1) {
+	if (menuPage == MP_NET) {
 		srvCfgTimer += dt;
 		if (srvCfgTimer >= 1.0f) {
 			srvCfgTimer = 0.0f;

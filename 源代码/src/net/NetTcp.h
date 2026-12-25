@@ -87,11 +87,9 @@ public:
 	// 通知对面：我从对局回到球馆大厅了
 	void sendHallBack();
 	bool polledHallBack();
-	// 只清对局用的缓冲（输入/快照/开局/重赛），不动 TCP 收包缓冲和房间状态；
+	// 只清对局用的缓冲（输入/快照/开局），不动 TCP 收包缓冲和房间状态；
 	// 远程大厅从对局回球馆时用，避免把同一连接上大厅包拆坏。
 	void clearMatchBuffers();
-	void sendRematch(uint8_t code) override;
-	bool pollRematch(uint8_t& code) override;
 	void close();
 	int  statusCode() const { return status; }
 	bool peerAlive() const;
@@ -186,9 +184,6 @@ private:
 	int  matchOpponentSlot;				// 这一场对手坐几号位（-1 = 都收）
 	uint32_t matchId;					// 本场对局编号（0 = 不校验）
 	bool hallBackFlag;
-
-	uint8_t rematchRx[8];
-	int     rematchCount;
 
 	static bool wsaReady;
 	static bool wsaInit();

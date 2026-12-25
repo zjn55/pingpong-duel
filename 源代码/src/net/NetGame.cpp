@@ -6,7 +6,7 @@
 //   net/NetGameSync.cpp  对局同步（输入上送/解码、快照发送与应用、客机本地球模拟、重赛、bot、netStep）
 //   net/NetGameScan.cpp  网络发现与诊断（本机 IPv4、局域网找房扫描、远程房间列表）
 //   net/NetGameInternal.h 共享状态 extern 声明与跨文件内部函数原型
-// 本文件保留：全部共享状态的定义、netSupport、建/关会话、局域网直连、基础查询、每帧 netPoll、netIPHint。
+// 本文件保留：全部共享状态的定义、netSupport、关会话、局域网大厅会话（netLanHost/Join）、基础查询、每帧 netPoll。
 // 对外接口仍由 net/NetGame.h 声明。
 //
 // 职责划分：
@@ -82,36 +82,13 @@ int  gMyPlaySide = -1;					// 我在球台哪一侧；-1 = 在椅子上看
 bool gAmPlaying = false;					// 我是不是在场上
 uint8_t gBo = 2;							// 赛制：1 一局 / 2 三局两胜 / 3 五局三胜
 uint8_t gPhase = NET_ROOM_WAIT;			// 房间阶段
-int  gBench[NET_MAX_MEMBERS];			// 排队上场的座位号（队首在 [0]）
-int  gBenchCount = 0;
 NetMemberInfo gRoomMem[NET_MAX_MEMBERS];	// 成员表（主机自己生成，客机从 ROOM 包抄）
 int  gRoomCount = 0;
 uint8_t gMemberLook[NET_MAX_MEMBERS][8];	// 每个人的外观，主机收集后广播
 bool gMemberLookOk[NET_MAX_MEMBERS] = { false, false, false, false, false, false };
-float gRotateT = 0.0f;					// 一场打完后的轮换倒计时
-bool gOverHandled = false;				// 这个「整场结束」是否已经处理过轮换
+bool gOverHandled = false;				// 这个「整场结束」是否已经处理过
 
-// ---------------------------------------------------------------------------
-// 赛末「再来一局」的商量状态
-//
-// 为什么要这么麻烦：两边各跑各的世界，一方自己 matchStart() 只会让本方重开，
-// 对面还停在结算画面 —— 于是这个人在打新局、那个人在看旧比分，永远对不上。
-// 所以改成「一问一答」：
-//   NR_NONE ──按 Enter──▶ NR_WAIT（发了 ASK，等对面点头）
-//   NR_NONE ──收到 ASK──▶ NR_ASK （对面想打，等我回答）
-//   NR_WAIT ──收到 ASK──▶ 两边都想打，直接当同意（省一次握手）
-//   NR_ASK  ──按 Y────▶ 发 YES + 两边同时 netBeginMatchNow()
-//   NR_ASK  ──按 N────▶ 发 NO，回到 NR_NONE（谁都不重开）
-//   对方在 NR_WAIT 期间退出 → BYE → NR_GONE，直接回主菜单，不留死画面
-// ---------------------------------------------------------------------------
-int   gRematch = NR_NONE;
-float gRematchT = 0.0f;		// 提示条已经显示了多久（秒）
-bool  gPeerGone = false;		// 对方中途/赛末离开，等主循环处理
-
-// 自检用（--rematch）：跑到一半假装比赛结束，再把「提议 → 同意」走一遍，
-// 验证两边都真的重开。平时是 false，一点逻辑都不走。
-bool  gRematchBot = false;
-float gRematchBotT = 0.0f;
+bool  gPeerGone = false;		// 对方中途离开，等主循环处理
 int   gStartCount = 0;		// 这是本次会话第几次开局（日志里看得清）
 
 // ---------------------------------------------------------------------------
@@ -195,55 +172,10 @@ bool netSupport()
 }
 
 // ---------------------------------------------------------------------------
-// 建 / 关 会话
+// 关会话
 // ---------------------------------------------------------------------------
-bool netBeginHost()
-{
-#ifndef NET_DISABLED
-	netShutdown();
-	NetUdp* s = new NetUdp();
-	if (!s->startHost()) {
-		std::cout << "[联机] 建房间失败：" << s->lastError() << std::endl;
-		delete s;
-		return false;
-	}
-	gNet = s;
-	gIsHost = true;
-	netHostAuthority = true;			// 局域网直连：本机也跑规则
-	gLocalSide = 0;
-	scanEarOpen();						// 顺手挂上「局域网发现」的耳朵，别人一扫就能看见我
-	std::cout << "[联机] 房间已开，等待对手加入（端口 " << (int)NET_PORT << "）" << std::endl;
-	printLocalIPs();
-	return true;
-#else
-	return false;
-#endif
-}
-
-bool netBeginJoin(const char* ip)
-{
-#ifndef NET_DISABLED
-	netShutdown();
-	NetUdp* s = new NetUdp();
-	if (!s->startJoin(ip)) {
-		std::cout << "[联机] 加入失败：" << s->lastError() << std::endl;
-		delete s;
-		return false;
-	}
-	gNet = s;
-	gIsHost = false;
-	netHostAuthority = true;			// 局域网直连锁步：两边各自跑同一份规则
-	gLocalSide = 1;
-	std::cout << "[联机] 正在连接 " << ip << ":" << (int)NET_PORT << " …" << std::endl;
-	return true;
-#else
-	return false;
-#endif
-}
-
 void netShutdown()
 {
-	scanSocketsClose();				// 扫描/应答用的 socket 一并收掉
 	gLanSession = false;
 	gLanTable = -1;
 	gUdpInQ.clear();
@@ -265,8 +197,6 @@ void netShutdown()
 	gMatchId = 0;
 	gMatchOpponentSlot = -1;
 	netHostAuthority = false;
-	gRematch = NR_NONE;
-	gRematchT = 0.0f;
 	gPeerGone = false;
 }
 
@@ -377,10 +307,6 @@ void netPoll(float dt)
 	if (dt > 0.25f) dt = 0.25f;		// 掉帧/暂停的极端情况下别一下跳过去
 	gNet->update();
 
-	// 局域网发现：建房的一侧回「我这有房」，找房的一侧把答复收进列表
-	scanEarPump();
-	netScanPump();
-
 #ifndef NET_DISABLED
 	// ---- 多人房间：成员表、座位、谁上谁下 ----
 	{
@@ -390,48 +316,11 @@ void netPoll(float dt)
 			if (gMySlot < 0 && t->mySlotId() >= 0)
 				gMySlot = t->mySlotId();
 
-			// 球馆大厅模式：谁在哪张台、怎么配对由 LanLobby 的球台邀请决定；
-			// 旧的「主机排座 / 输家下场 / 排队轮换」一律停用，房间人数直接看连接层。
-			if (gLobbyMode) {
+			// 球馆大厅模式：谁在哪张台、怎么配对由 LanLobby 的球台邀请决定，
+			// 房间人数与座位直接看连接层，旧的房间成员表包一律丢弃。
+			{
 				NetRoomPkt rp;
 				while (t->pollRoom(rp)) {}
-			}
-			else {
-			// 收到主机广播的成员表（客机/观战者）
-			NetRoomPkt rp;
-			while (t->pollRoom(rp)) {
-				gBo = (rp.bo == 1 || rp.bo == 3 || rp.bo == 5 || rp.bo == 7) ? rp.bo : gBo;
-				gPhase = rp.phase;
-				// 模式跟房主走：客机进来就把自己的模式对齐，菜单/对局/HUD 都读这个值
-				if (!gIsHost) itemMode = (rp.itemMode != 0);
-				gPlaySide[0] = (rp.playing[0] < NET_MAX_MEMBERS) ? rp.playing[0] : -1;
-				gPlaySide[1] = (rp.playing[1] < NET_MAX_MEMBERS) ? rp.playing[1] : -1;
-				gRoomCount = rp.count;
-				if (gRoomCount > NET_MAX_MEMBERS) gRoomCount = NET_MAX_MEMBERS;
-				memcpy(gRoomMem, rp.m, sizeof(gRoomMem));
-				syncLocalRole();
-				if (gInMatch) {
-					// 场上换人了：相机得跟着换边（观战则交给观战相机）
-					matchSetNetMode(true, gMyPlaySide, gMatchHost);
-				}
-			}
-
-			// 房主：谁进来/谁走了 → 重排座位、重新广播
-			// （成员的「在座」由服务器告诉我们，角色由我们裁决）
-			if (gIsHost) {
-				static bool lastPresent[NET_MAX_MEMBERS] = { false, false, false, false, false, false };
-				bool changed = false;
-				for (int s = 0; s < NET_MAX_MEMBERS; s++) {
-					bool now = t->memberPresent(s);
-					if (now != lastPresent[s]) { lastPresent[s] = now; changed = true; }
-				}
-				if (changed) {
-					hostRebuildSeats();
-					hostBroadcastRoom();
-					std::cout << "[联机] 房间人数变化，现在 " << t->memberCount() << " 人"
-						<< "（场上 " << gPlaySide[0] << " vs " << gPlaySide[1] << "）" << std::endl;
-				}
-			}
 			}
 		}
 	}
@@ -444,7 +333,6 @@ void netPoll(float dt)
 	// 这里只举手，真正「关会话 + 回主菜单 + 弹提示」由主循环做（它才知道菜单怎么开）。
 	if (gInMatch && (gNet->statusCode() != 2 || !gNet->peerAlive())) {
 		gInMatch = false;
-		gRematch = NR_NONE;
 		gPeerGone = true;
 		std::cout << "[联机] 对方已离开房间" << std::endl;
 		return;
@@ -454,75 +342,9 @@ void netPoll(float dt)
 		NetTcp* t = dynamic_cast<NetTcp*>(gNet);
 		if (t != NULL && t->statusCode() == 2 && !t->slotPresent(gMatchOpponentSlot)) {
 			gInMatch = false;
-			gRematch = NR_NONE;
 			gPeerGone = true;
 			std::cout << "[联机] 对局对手已离开房间" << std::endl;
 			return;
-		}
-	}
-
-	if (!gLobbyMode && !gInMatch && gNet->polledBegin()) {
-		netBeginMatchNow();
-	}
-
-	// ---- 赛末重赛的商量（球馆模式回球台重新设模式，不走旧的整房重赛）----
-	uint8_t code = 0;
-	while (!gLobbyMode && gNet->pollRematch(code)) {
-		switch (code) {
-		case NET_REMATCH_ASK:
-			if (gRematch == NR_WAIT) {
-				// 两个人几乎同时按了 Enter：不用再问一遍，直接开
-				gNet->sendRematch(NET_REMATCH_YES);
-				gRematch = NR_NONE;
-				gRematchT = 0.0f;
-				netBeginMatchNow();
-				audioPlay("round", 0.8f);
-				std::cout << "[联机] 对方也想再来一局，直接重开" << std::endl;
-			}
-			else if (gRematch == NR_NONE || gRematch == NR_DECLINED) {
-				gRematch = NR_ASK;
-				gRematchT = 0.0f;
-				audioPlay("bounce", 0.6f);
-				std::cout << "[联机] 对方请求再来一局（Y 同意 / N 拒绝）" << std::endl;
-			}
-			break;
-
-		case NET_REMATCH_YES:
-			if (gRematch == NR_WAIT) {
-				gRematch = NR_NONE;
-				gRematchT = 0.0f;
-				netBeginMatchNow();			// 两边在同一处重开，世界才一致
-				audioPlay("round", 0.8f);
-				std::cout << "[联机] 对方同意了，重开一局" << std::endl;
-			}
-			break;
-
-		case NET_REMATCH_NO:
-			if (gRematch == NR_WAIT || gRematch == NR_ASK) {
-				gRematch = NR_DECLINED;
-				gRematchT = 0.0f;
-				std::cout << "[联机] 对方不打算继续比赛" << std::endl;
-			}
-			break;
-
-		default:
-			break;
-		}
-	}
-
-	// 拒绝提示只挂 3 秒，之后恢复成「按 Enter 再来一局」
-	if (gRematch == NR_DECLINED) {
-		gRematchT += dt;
-		if (gRematchT > 3.0f) { gRematch = NR_NONE; gRematchT = 0.0f; }
-	}
-
-	// 我发了请求、对面一直没回：20 秒后自动取消，别把人卡在这个画面
-	if (gRematch == NR_WAIT) {
-		gRematchT += dt;
-		if (gRematchT > 20.0f) {
-			gRematch = NR_NONE;
-			gRematchT = 0.0f;
-			std::cout << "[联机] 对方一直没有回应，请求已自动取消" << std::endl;
 		}
 	}
 }

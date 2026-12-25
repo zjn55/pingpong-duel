@@ -28,12 +28,11 @@ bool NetUdp::wsaInit()
 NetUdp::NetUdp()
 	: sock(INVALID_SOCKET), havePeer(false), isHost(false), mySide(0),
 	  status(0), helloClock(0.0), beginFlag(false), beginSent(false),
-	  hashTick(0), hashValue(0), snapNew(false), rematchCount(0), lastRecvMs(0),
+	  hashTick(0), hashValue(0), snapNew(false), lastRecvMs(0),
 	  pingClock(0.0), rtt(-1), m_hostTable(-1), m_peerTable(-1)
 {
 	errText[0] = '\0';
 	memset(&peerAddr, 0, sizeof(peerAddr));
-	memset(rematchRx, 0, sizeof(rematchRx));
 }
 
 NetUdp::~NetUdp()
@@ -250,16 +249,6 @@ void NetUdp::recvAll()
 			sprintf_s(errText, sizeof(errText), "对方已离开");
 			break;
 
-		case NETPKT_REMATCH:
-			if (n < (int)sizeof(NetRematchPkt)) break;
-			{
-				// 同一条消息会被重复发 3 份，队列里留几条就够（多了也没用，状态机只看最新意思）
-				uint8_t code = ((NetRematchPkt*)buf)->code;
-				if (rematchCount < (int)(sizeof(rematchRx) / sizeof(rematchRx[0])))
-					rematchRx[rematchCount++] = code;
-			}
-			break;
-
 		case NETPKT_PING:
 			if (n < (int)sizeof(NetPingPkt)) break;
 			{
@@ -402,41 +391,6 @@ bool NetUdp::pollSnapshot(NetSnapshotPkt& out)
 }
 
 // ---------------------------------------------------------------------------
-// 「再来一局」的商量：和开局通知一样连发三份，丢一份也还能收到
-// 参数：code —— uint8_t，1 请求 / 2 同意 / 3 拒绝（见 NetRematchCode）
-// ---------------------------------------------------------------------------
-void NetUdp::sendRematch(uint8_t code)
-{
-	if (status != 2) return;
-	NetRematchPkt p;
-	memset(&p, 0, sizeof(p));
-	p.h.magic = NET_MAGIC;
-	p.h.type = NETPKT_REMATCH;
-	p.h.side = (uint16_t)mySide;
-	p.code = code;
-	for (int i = 0; i < 3; i++) sendToPeer(&p, sizeof(p));
-}
-
-// ---------------------------------------------------------------------------
-// 取一条对面的商量消息
-// 参数：code —— uint8_t&，取到就写进去
-// 返回：bool，true = 取到了（队列空返回 false）
-// ---------------------------------------------------------------------------
-bool NetUdp::pollRematch(uint8_t& code)
-{
-	if (rematchCount <= 0) return false;
-	code = rematchRx[0];
-	for (int i = 1; i < rematchCount; i++) rematchRx[i - 1] = rematchRx[i];
-	rematchCount--;
-	return true;
-}
-
-// ---------------------------------------------------------------------------
-// 对面还活着吗（心跳）
-// 返回：bool，true = 还连着
-// 说明：只有「已经连上」才做超时判断；还没握手时当然一个包都没有，
-//       那属于「连接中」，由菜单的状态码去显示，不算掉线。
-// ---------------------------------------------------------------------------
 bool NetUdp::peerAlive() const
 {
 	if (status != 2) return true;			// 没连上 / 已出错：不归这里管
@@ -455,16 +409,13 @@ void NetUdp::close()
 		sendToPeer(&h, sizeof(h));
 	}
 	outBuf.clear();
-	inBuf.clear();
-	rematchCount = 0;
-	status = 0;
 }
 
 // ---------------------------------------------------------------------------
 // 重开一局前把「上一局留下的东西」一次清干净
-// 清的不只是 tick 表：上一局最后一张快照、还没处理的「再来一局」商量消息、
-// 开局通知，以及已经躺在 socket 接收队列里、还没被 recvAll 取走的旧包（旧输入 /
-// 旧快照 / 连发三份的旧 REMATCH）都要扔掉 —— 不清的话新一局第一帧就会拿旧数据。
+// 清的不只是 tick 表：上一局最后一张快照、开局通知，以及已经躺在 socket
+// 接收队列里、还没被 recvAll 取走的旧包（旧输入 / 旧快照）都要扔掉 ——
+// 不清的话新一局第一帧就会拿旧数据。
 // ---------------------------------------------------------------------------
 void NetUdp::resetStream()
 {
@@ -475,8 +426,6 @@ void NetUdp::resetStream()
 	beginFlag = false;
 	snapNew = false;
 	memset(&snapBuf, 0, sizeof(snapBuf));
-	rematchCount = 0;
-	memset(rematchRx, 0, sizeof(rematchRx));
 
 	// socket 是非阻塞的：把内核接收队列里已经排着的旧包全部读走丢掉
 	if (sock != INVALID_SOCKET) {

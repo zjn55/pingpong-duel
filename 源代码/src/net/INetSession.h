@@ -53,15 +53,6 @@ public:
 	virtual void submitSnapshot(const NetSnapshotPkt&) {}
 	virtual bool pollSnapshot(NetSnapshotPkt&) { return false; }
 
-	// ---- 赛末「再来一局」的商量（默认空实现，不认识这个的传输层可以不管）----
-	// 参数：code —— uint8_t，见 NetRematchCode（1 请求 / 2 同意 / 3 拒绝）
-	// 说明：UDP 会丢包，所以实现里要重复发几份，收到任意一份就算数
-	virtual void sendRematch(uint8_t code) { (void)code; }
-	// 取一条对面发来的商量消息
-	// 参数：code —— uint8_t&，取到就写进去
-	// 返回：bool，true = 还有一条待处理（队列空就返回 false，可以一回儿取完）
-	virtual bool pollRematch(uint8_t& code) { (void)code; return false; }
-
 	// 关掉会话（发 BYE、关 socket）
 	virtual void close() = 0;
 

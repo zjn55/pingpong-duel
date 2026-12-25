@@ -58,11 +58,6 @@ void drawHudTextSolid(const char* name, float cx, float cy, float h,
 // drawServeBar：发球时限进度条（条里写着到谁发球，超时不发球判这一分输）
 void drawServeBar(float cx, float cy, float hs);
 
-// drawRematchOverlay：联机赛末「再来一局」的商量浮层（自己 begin/end 2D 层）
-// 参数：kind —— int，0 不画 / 1 我在等对方 / 2 对方在问我 / 3 对方拒绝了 / 4 对方离开了
-//       t    —— float，这个状态已经持续了多少秒（用来画「等对方」的倒计时条）
-void drawRematchOverlay(int kind, float t);
-
 // ---- 比分 / 大比分 ----
 void drawScoreLine(float cx, float top, float height);		// 本局小分：你 X : Y AI
 void drawRoundLine(float cx, float top, float height);		// 大比分一行：局 X : Y

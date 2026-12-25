@@ -5,7 +5,7 @@
 // 本机输入采样（captureLocal）、应用远端输入（applyRemoteInputs / pumpUdpInputs / applyUdpTickInput）、
 // 主机每帧发快照（sendSnapshot）、客机本地球模拟与快照纠正（stepClientBallTicks /
 // simulateClientBall / applySnapshot / copySnapshotBall）、外观同步（adoptRemoteLook）、
-// 自检 bot（botDriveHost / botInputClient / rematchBotStep）、重赛协商（netRematch*）、
+// 自检 bot（botDriveHost / botInputClient）、
 // 主循环每帧推进 netStep 与自检退出设置（netSetBot / netSetAutoExitFrames / netShouldQuit）。
 // 共享状态定义在 net/NetGame.cpp，声明见 net/NetGameInternal.h；对外接口由 net/NetGame.h 声明。
 // ===========================================================================
@@ -45,80 +45,11 @@
 #include "NetGameInternal.h"
 
 
-int netRematchState() { return gRematch; }
-float netRematchTimer() { return gRematchT; }
-
 bool netTakePeerGone()
 {
 	if (!gPeerGone) return false;
 	gPeerGone = false;
 	return true;
-}
-
-// 自检开关（--rematch）：打开后按脚本走一遍「提议 → 同意 → 重开」
-// 参数：on —— bool，true = 打开
-void netSetRematchBot(bool on)
-{
-	gRematchBot = on;
-	gRematchBotT = 0.0f;
-}
-
-// 出图用（--rm N）：把重赛浮层强行按在某个状态，好在单机自检里截图看它长什么样
-// 参数：st —— int，0~4（同 netRematchState 的取值）；t —— float，等待条已走过的秒数
-void netDebugRematch(int st, float t)
-{
-	gRematch = st;
-	gRematchT = t;
-}
-
-// ---------------------------------------------------------------------------
-// 结果画面上按 Enter：不是直接重开，而是先问对面
-// 返回：bool，true = 这次按键被重赛流程吃掉了（主循环不要再当普通 Enter 处理）
-// ---------------------------------------------------------------------------
-bool netRematchEnter()
-{
-	if (gLobbyMode) return false;			// 球馆模式：回大厅重新设模式，不整房重赛
-	if (!gInMatch || !match.over) return false;
-	// 对面正在问我：这时候按 Enter 就是「同意」，比让人去找 Y 更顺手
-	if (gRematch == NR_ASK) {
-		netRematchAnswer(true);
-		return true;
-	}
-	if (gRematch == NR_NONE || gRematch == NR_DECLINED) {
-		gNet->sendRematch(NET_REMATCH_ASK);
-		gRematch = NR_WAIT;
-		gRematchT = 0.0f;
-		audioPlay("bounce", 0.6f);
-		std::cout << "[联机] 已发出「再来一局」请求，等对方同意（Esc 取消）" << std::endl;
-	}
-	return true;
-}
-
-// 回答对面的请求：yes = true 同意重开，false 拒绝（两边都不重开）
-void netRematchAnswer(bool yes)
-{
-	if (gRematch != NR_ASK) return;
-	gNet->sendRematch(yes ? NET_REMATCH_YES : NET_REMATCH_NO);
-	gRematch = NR_NONE;
-	gRematchT = 0.0f;
-	if (yes) {
-		netBeginMatchNow();
-		audioPlay("round", 0.8f);
-		std::cout << "[联机] 我同意了，重开一局" << std::endl;
-	}
-	else {
-		std::cout << "[联机] 我拒绝了继续比赛" << std::endl;
-	}
-}
-
-// 收回自己发出的请求（Esc）：告诉对面一声，别再挂着
-void netRematchCancel()
-{
-	if (gRematch != NR_WAIT) return;
-	gNet->sendRematch(NET_REMATCH_NO);
-	gRematch = NR_NONE;
-	gRematchT = 0.0f;
-	std::cout << "[联机] 已取消「再来一局」的请求" << std::endl;
 }
 
 // ---------------------------------------------------------------------------
@@ -735,36 +666,6 @@ NetInput botInputClient()
 }
 
 // ---------------------------------------------------------------------------
-// 自检用（--rematch）：模拟「比赛打完 → 我方提议 → 对面同意 → 两边重开」这一条路
-// 不这么做的话，要验证重赛得先真打满三局（一万多帧），每次改点东西都要等很久。
-// 只在 --rematch 时被调用，正常游戏里一行都不走。
-// ---------------------------------------------------------------------------
-void rematchBotStep(float dt)
-{
-	if (gStartCount >= 2) return;			// 已经验过一遍了，别无限重开
-	gRematchBotT += dt;
-
-	// 1) 开局 1 秒后假装比赛结束（主机说了算：客机会从快照里收到 over=1）
-	if (!match.over && gRematchBotT > 1.0f) {
-		match.over = true;
-		std::cout << "[联机] 自检：假装比赛结束（over=1）" << std::endl;
-	}
-
-	// 2) 主机再过 0.5 秒按「提议再来一局」（等于玩家在结算画面按 Enter）
-	if (gIsHost && match.over && gRematch == NR_NONE && gRematchBotT > 1.5f) {
-		netRematchEnter();
-	}
-
-	// 3) 客机收到请求就点同意（等于玩家按 Y）
-	if (!gIsHost && gRematch == NR_ASK) {
-		netRematchAnswer(true);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 主循环每帧调
-// 参数：dt —— float，本帧真实时长（秒）；只用于主机攒固定步长和客机补动画
-// ---------------------------------------------------------------------------
 void netStep(float dt)
 {
 	// 方案 A 的职责划分：
@@ -786,7 +687,6 @@ void netStep(float dt)
 		matchSetBenchCount(sitters);
 	}
 	if (gBot && gMatchHost) botDriveHost(dt);
-	if (gRematchBot) rematchBotStep(dt);
 
 	if (gMatchHost) {
 		// ---- 主机：吃客机输入 → 固定步长推进 → 发快照 ----
@@ -811,28 +711,11 @@ void netStep(float dt)
 		}
 		sendSnapshot(dt);
 
-		// ---- 整场打完（BO 分出胜负）→ 停 5 秒看结算，然后轮换 ----
-		// 赢家留在场上守擂，输家去椅子上坐，排队第一位顶上；没人排队就原班人马再来。
+		// ---- 整场打完（BO 分出胜负）→ 停在结算画面，由玩家按 Esc/Tab 回球馆 ----
 		if (match.over && !gOverHandled) {
 			gOverHandled = true;
-			if (gLobbyMode) {
-				// 球馆模式：停在结算画面，按 Esc/Tab 回球馆重新选台设模式；不自动排座轮换
-				gPhase = NET_ROOM_PLAY;
-				std::cout << "[联机] 本场结束（球馆模式，按 Esc/Tab 回球馆）" << std::endl;
-			}
-			else {
-				gPhase = NET_ROOM_ROTATE;
-				gRotateT = 0.0f;
-				hostBroadcastRoom();
-				std::cout << "[联机] 本场结束，5 秒后轮换" << std::endl;
-			}
-		}
-		if (!gLobbyMode && gPhase == NET_ROOM_ROTATE) {
-			gRotateT += dt;
-			if (gRotateT >= 5.0f) {
-				gRotateT = 0.0f;
-				hostRotateAfterMatch();
-			}
+			gPhase = NET_ROOM_PLAY;
+			std::cout << "[联机] 本场结束（按 Esc/Tab 回球馆）" << std::endl;
 		}
 	}
 	else {
@@ -893,4 +776,3 @@ void netStep(float dt)
 void netSetBot(bool on) { gBot = on; }
 void netSetAutoExitFrames(int n) { gAutoExitFrames = n; }
 bool netShouldQuit() { return gQuit; }
-void netSetPeerIP(const char*) {}

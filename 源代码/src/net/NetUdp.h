@@ -55,8 +55,6 @@ public:
 	bool polledBegin();
 	void submitSnapshot(const NetSnapshotPkt& s);
 	bool pollSnapshot(NetSnapshotPkt& out);
-	void sendRematch(uint8_t code) override;
-	bool pollRematch(uint8_t& code) override;
 	void close();
 	int  statusCode() const { return status; }
 	// 心跳：超过 NET_PEER_TIMEOUT_MS 没收到对方任何包，就当对面已经关了
@@ -91,10 +89,6 @@ private:
 	// 主机 → 客机的最新一份快照
 	NetSnapshotPkt snapBuf;
 	bool snapNew;
-
-	// 对面发来的「再来一局」商量消息（很小的环形队列，够用了）
-	uint8_t rematchRx[8];
-	int     rematchCount;
 
 	// 最近一次收到对方包的时刻（GetTickCount64，毫秒）：peerAlive() 用它判超时
 	unsigned long long lastRecvMs;

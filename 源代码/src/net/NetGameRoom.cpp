@@ -1,10 +1,10 @@
 // ===========================================================================
 // net/NetGameRoom.cpp —— 联机上层：远程服务器房间与大厅桥接
 //
-// 负责：中继服务器建房 / 进房 / 房间号与错误码、房间成员表与到场重建、赛后轮换、
-// 角色同步（syncLocalRole）、房间查询（座位 / 人数 / 延迟 / 阶段）、离开房间、
+// 负责：中继服务器建房 / 进房 / 房间号与错误码、房间查询（座位 / 人数 / 延迟）、
+// 离开房间、
 // 大厅模式与大厅包收发、对局结束保留会话、开局入口（startMatchCore / netBeginMatchNow /
-// netBeginLobbyMatch / netRequestStart）、比赛参数配置与对局编号。
+// netBeginLobbyMatch）、比赛参数配置与对局编号。
 // 共享状态定义在 net/NetGame.cpp，声明见 net/NetGameInternal.h；对外接口由 net/NetGame.h 声明。
 // ===========================================================================
 #include "NetGame.h"
@@ -72,7 +72,6 @@ bool netBeginServerHost(const char* serverAddr, int bo)
 	gAmPlaying = true;
 	gPhase = NET_ROOM_WAIT;
 	gRoomCount = 0;
-	gBenchCount = 0;
 	std::cout << "[联机] 正在连服务器 " << serverAddr << " （建房，BO" << bo << "）…" << std::endl;
 	return true;
 #else
@@ -100,7 +99,6 @@ bool netBeginServerJoin(const char* serverAddr, const char* roomCode)
 	gAmPlaying = false;
 	gPhase = NET_ROOM_WAIT;
 	gRoomCount = 0;
-	gBenchCount = 0;
 	std::cout << "[联机] 正在连服务器 " << serverAddr << "，房间号 " << roomCode << " …" << std::endl;
 	return true;
 #else
@@ -133,140 +131,10 @@ int netServerErrorKind()
 #endif
 }
 
-// ---------------------------------------------------------------------------
-// 本地角色：我在不在场上、在球台哪一侧
-// 座位号（谁）和球台侧（在哪）是两回事，换算就在这一处做
-// ---------------------------------------------------------------------------
-void syncLocalRole()
-{
-	gMyPlaySide = -1;
-	if (gMySlot >= 0) {
-		if (gMySlot == gPlaySide[0])      gMyPlaySide = 0;
-		else if (gMySlot == gPlaySide[1]) gMyPlaySide = 1;
-	}
-	gAmPlaying = (gMyPlaySide >= 0);
-	gLocalSide = gMyPlaySide;			// 观战就是 -1，日志/相机都照这个判断
-}
-
-// ---------------------------------------------------------------------------
-// 主机：重新排座位
-// 规则：场上两个人只要还在房里，就保持原位（赢家守擂靠的就是这个）；
-//       少一个就从在座的人里按座位号顺序补；剩下的按座位号排队。
-// ---------------------------------------------------------------------------
-void hostRebuildSeats()
-{
-#ifndef NET_DISABLED
-	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
-	if (t == NULL) return;
-	int keep[2] = { -1, -1 };
-	for (int i = 0; i < 2; i++) {
-		int s = gPlaySide[i];
-		if (s >= 0 && s < NET_MAX_MEMBERS && t->memberPresent(s)) keep[i] = s;
-	}
-	if (keep[0] >= 0 && keep[0] == keep[1]) keep[1] = -1;
-
-	bool used[NET_MAX_MEMBERS] = { false, false, false, false, false, false };
-	for (int i = 0; i < 2; i++) if (keep[i] >= 0) used[keep[i]] = true;
-
-	for (int i = 0; i < 2; i++) {
-		if (keep[i] >= 0) { gPlaySide[i] = keep[i]; continue; }
-		int pick = -1;
-		for (int s = 0; s < NET_MAX_MEMBERS && pick < 0; s++)
-			if (t->memberPresent(s) && !used[s]) pick = s;
-		gPlaySide[i] = pick;
-		if (pick >= 0) used[pick] = true;
-	}
-
-	gBenchCount = 0;
-	for (int s = 0; s < NET_MAX_MEMBERS; s++) {
-		if (!t->memberPresent(s)) continue;
-		if (s == gPlaySide[0] || s == gPlaySide[1]) continue;
-		gBench[gBenchCount++] = s;
-	}
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// 主机：把成员表广播出去（本地也留一份，菜单直接读）
-// ---------------------------------------------------------------------------
-void hostBroadcastRoom()
-{
-#ifndef NET_DISABLED
-	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
-	if (t == NULL) return;
-
-	NetRoomPkt p;
-	memset(&p, 0, sizeof(p));
-	p.bo = gBo;
-	p.phase = gPhase;
-	// 模式是房主建房时定的，全房统一：这里把本机当前模式顺带广播下去
-	p.itemMode = itemMode ? 1 : 0;
-	p.playing[0] = (uint8_t)(gPlaySide[0] < 0 ? 0 : gPlaySide[0]);
-	p.playing[1] = (uint8_t)(gPlaySide[1] < 0 ? 1 : gPlaySide[1]);
-
-	int n = 0;
-	for (int s = 0; s < NET_MAX_MEMBERS; s++) {
-		if (!t->memberPresent(s)) continue;
-		NetMemberInfo& m = p.m[n++];
-		m.slot = (uint8_t)s;
-		m.flags = NET_MB_PRESENT;
-		if (s == gPlaySide[0] || s == gPlaySide[1]) m.flags |= NET_MB_PLAYING;
-		if (s == 0) m.flags |= NET_MB_HOST;
-		if (gMemberLookOk[s]) memcpy(m.look, gMemberLook[s], 8);
-		m.roundWins = (int16_t)((s == gPlaySide[0]) ? match.roundsPlayer
-							: ((s == gPlaySide[1]) ? match.roundsAI : 0));
-	}
-	p.count = (uint8_t)n;
-	t->submitRoom(p);
-
-	gRoomCount = n;
-	memcpy(gRoomMem, p.m, sizeof(p.m));		// p.m 固定 4 个，本地缓存也固定 4 个
-	syncLocalRole();
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// 主机：一场打完（BO 分出胜负）→ 赢家守擂、输家坐椅子、队首顶上
-// 只有在「排在椅子上还有人」时才换人；没人排队就是这两个人接着打。
-// ---------------------------------------------------------------------------
-void hostRotateAfterMatch()
-{
-#ifndef NET_DISABLED
-	if (gPlaySide[0] < 0 || gPlaySide[1] < 0) return;
-
-	int winnerSide = (match.roundsPlayer > match.roundsAI) ? 0 : 1;
-	int winnerSlot = gPlaySide[winnerSide];
-	int loserSlot  = gPlaySide[1 - winnerSide];
-
-	if (loserSlot >= 0 && gBenchCount < NET_MAX_MEMBERS)
-		gBench[gBenchCount++] = loserSlot;			// 输家排到队尾
-
-	if (gBenchCount > 0) {
-		gPlaySide[1 - winnerSide] = gBench[0];		// 队首坐到输家腾出来的那一侧
-		for (int i = 1; i < gBenchCount; i++) gBench[i - 1] = gBench[i];
-		gBenchCount--;
-	}
-	else {
-		gPlaySide[1 - winnerSide] = loserSlot;		// 没人排队，原班人马再来一场
-	}
-	gPlaySide[winnerSide] = winnerSlot;				// 赢家留场，位置不变
-
-	gPhase = NET_ROOM_PLAY;
-	gOverHandled = true;
-	syncLocalRole();
-	std::cout << "[联机] 一场结束：赢家 " << winnerSlot << " 号位守擂，"
-		<< "下一场 " << gPlaySide[0] << " vs " << gPlaySide[1] << std::endl;
-	hostBroadcastRoom();
-	netBeginMatchNow();
-#endif
-}
-
 // ---- 多人房间的对外查询（菜单 / HUD 用）----
 int netMySlot() { return gMySlot; }
 int netLocalPlaySide() { return gMyPlaySide; }
 bool netAmPlaying() { return gAmPlaying; }
-int netRoomBo() { return (int)gBo; }
-int netRoomPhase() { return (int)gPhase; }
 
 int netRoomMemberCount()
 {
@@ -330,7 +198,6 @@ void netLeaveRoom()
 	gMyPlaySide = -1;
 	gAmPlaying = false;
 	gRoomCount = 0;
-	gBenchCount = 0;
 	gPhase = NET_ROOM_WAIT;
 	gOverHandled = false;
 }
@@ -389,10 +256,7 @@ void netEndMatchKeepSession()
 		matchSetNetMode(false, 0, false);
 		gInMatch = false;
 	}
-	gRematch = NR_NONE;
-	gRematchT = 0.0f;
 	gOverHandled = false;
-	gRotateT = 0.0f;
 	gPeerGone = false;
 	gPhase = NET_ROOM_WAIT;
 	gMatchHost = false;
@@ -411,7 +275,6 @@ int netStatusCode() { return gNet->statusCode(); }
 bool netReady() { return gNet->ready(); }
 int netLocalSide() { return gLocalSide; }
 bool netIsHost() { return gIsHost; }
-const char* netIPHint() { return ""; }
 
 // ---------------------------------------------------------------------------
 // 开局
@@ -429,7 +292,7 @@ void startMatchCore(bool keepTcpStream)
 	if (gBo == 1 || gBo == 3 || gBo == 5 || gBo == 7) matchBestOf = (int)gBo;
 	{
 		NetTcp* tc = dynamic_cast<NetTcp*>(gNet);
-		if (tc != NULL) tc->setMatchId(gLobbyMode ? gMatchId : (uint32_t)0);
+		if (tc != NULL) tc->setMatchId(gMatchId);
 	}
 	matchStart();
 
@@ -476,10 +339,7 @@ void startMatchCore(bool keepTcpStream)
 	gSwingQ.clear();
 	memset(gRemoteLook, 0xFF, 8);
 	gInMatch = true;
-	gRematch = NR_NONE;
-	gRematchT = 0.0f;
 	gOverHandled = false;
-	gRotateT = 0.0f;
 	gPhase = NET_ROOM_PLAY;
 	gStartCount++;
 
@@ -489,19 +349,12 @@ void startMatchCore(bool keepTcpStream)
 		<< (gAmPlaying ? "（在场上，球台侧 " : "（在椅子上观战，球台侧 ")
 		<< gMyPlaySide << "），赛制 BO" << (int)gBo
 		<< (itemMode ? "，道具赛" : "，经典模式") << "，对局号 " << gMatchId << std::endl;
-	if (!gLobbyMode && gIsHost) hostBroadcastRoom();
 }
 
 void netBeginMatchNow()
 {
 	if (!gNet->ready()) return;
 
-	// 旧 1v1 兜底：万一会话已连接但成员表还没到，按「房主 0 号位 / 客机 1 号位」补一次角色
-	if (!gLobbyMode && gMyPlaySide < 0 && gMySlot >= 0) {
-		gPlaySide[0] = 0;
-		gPlaySide[1] = 1;
-		syncLocalRole();
-	}
 	gMatchHost = gIsHost;
 	startMatchCore(false);
 }
@@ -516,8 +369,6 @@ void netSetLobbyMode(bool on)
 	(void)on;
 #endif
 }
-
-bool netLobbyMode() { return gLobbyMode; }
 
 bool netRelayRoomOpen()
 {
@@ -578,11 +429,4 @@ bool netSlotPresent(int slot)
 #endif
 	(void)slot;
 	return false;
-}
-
-void netRequestStart()
-{
-	if (!gNet->ready()) return;
-	gNet->sendBegin();					// 通知对面一起开
-	netBeginMatchNow();
 }

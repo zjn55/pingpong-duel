@@ -66,12 +66,6 @@ void menuTypeIP(const char* s);
 // ---- 自检入口（--help 用）：等价于「点一下右上角的 ?」，直接把操作说明展开 ----
 void menuShowHelp();
 
-// ---- 自检入口（--scan 用）：等价于「点一下『扫描房间』」，开一轮扫描 ----
-void menuScanPreview();
-
-// ---- 自检入口（--nettab 用）：切到联机中心的某个 tab（0 局域网 / 1 远程）----
-void menuNetTab(int t);
-
 // ---- 底部红色提示条：临时说一句（默认是「联机暂未开放」，联机异常时换成别的）----
 // 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png），例如 "m_rm_back"
 //       sec —— float，挂多少秒

@@ -104,15 +104,7 @@ extern Rect srvLeaveBtn;				// 大厅右上角：离开房间 / 解散房间
 extern Rect srvStartBtn;				// 大厅底部：房主「开始比赛」
 extern float srvLobbyT;					// 大厅动画计时
 
-extern int  netTab;						// 联机中心：0 局域网 / 1 远程
-extern Rect netTabBtn[2];
-extern Rect netModeBtn;
-extern Rect netBoBtn[4];
-extern Rect netScanBtn;
 extern Rect netRoomBtn[8];
-extern Rect netLanJoinBtn;
-extern Rect netLanHostBtn;
-extern Rect netLanIpBox;
 extern Rect netWanAddrBox;
 extern Rect netWanCodeBox;
 extern Rect netWanRefreshBtn;

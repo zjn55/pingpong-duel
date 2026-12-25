@@ -233,7 +233,6 @@ bool menuClick(double x, double y)
 			helpOpen = false;
 			if (lanLobbyActive()) lanLobbyLeave();
 			dropNetSession();
-			netTab = 1;
 			srvFocus = 1;
 			srvAddr[0] = '\0';
 			srvCode[0] = '\0';
@@ -409,78 +408,8 @@ bool menuClick(double x, double y)
 	}
 	else if (menuPage == MP_NET) {
 		// 这里不再有预先的模式 / 赛制选择：都进馆后在球台处设置
-		// ---- 旧 tab：远程页不再显示，局域网入口已独立 ----
-		if (netTab == 0) {
-			for (int i = 0; i < 2; i++) {
-				if (netTabBtn[i].has(x, y)) {
-					if (netTab != i) {
-						netTab = i;
-						audioPlay("ui", 0.4f);
-					}
-					return true;
-				}
-			}
-		}
-
-		// ---- 局域网面板 ----
-		if (netTab == 0) {
-			if (netScanBtn.has(x, y)) {				// 扫描 / 重新扫描
-				netScanStart(2.0f);
-				audioPlay("ui", 0.45f);
-				return true;
-			}
-
-			// 列表里的房：点一行直接进
-			int cnt = netScanCount();
-			if (cnt > 4) cnt = 4;
-			for (int i = 0; i < cnt; i++) {
-				if (netRoomBtn[i].has(x, y)) {
-					strncpy_s(netIP, sizeof(netIP), netScanIP(i), _TRUNCATE);
-					netIPFresh = false;
-					netIPBad = false;
-					netIPFocus = false;
-					netBeginJoin(netIP);
-					return true;
-				}
-			}
-
-			if (netLanIpBox.has(x, y)) {				// 点输入框 = 编辑
-				netIPFocus = true;
-				netIPFresh = true;
-				netIPBad = false;
-				netCursorT = 0.0f;
-				return true;
-			}
-			if (netLanJoinBtn.has(x, y)) {				// 加入：已连上就是「开局」
-				if (netReady()) {
-					netRequestStart();
-				}
-				else if (ipValid(netIP)) {
-					netIPBad = false;
-					netIPFocus = false;
-					netBeginJoin(netIP);
-				}
-				else {
-					netIPBad = true;
-					netIPFocus = true;
-					netIPFresh = true;
-				}
-				return true;
-			}
-			if (netLanHostBtn.has(x, y)) {				// 建立房间 / 取消房间
-				netIPFocus = false;
-				if (netStatusCode() == 1) {
-					netShutdown();
-					std::cout << "[联机] 已取消房间" << std::endl;
-				}
-				else {
-					netBeginHost();
-				}
-				return true;
-			}
-		}
 		// ---- 远程面板 ----
-		else {
+		{
 			if (netWanAddrBox.has(x, y)) {			// 点地址框：手动输入 / 粘贴服务器地址
 				srvFocus = 0;
 				srvFresh[0] = true;
@@ -687,7 +616,7 @@ bool menuPaste()
 	char buf[128];
 	int n = 0;
 
-	if (menuPage == MP_LAN_JOIN || netTab == 0) {
+	if (menuPage == MP_LAN_JOIN) {
 		// IP 框：只要数字和点，最长 15 位（255.255.255.255）
 		for (const char* p = raw; *p != '\0' && n < 15; ++p)
 			if ((*p >= '0' && *p <= '9') || *p == '.') buf[n++] = *p;
@@ -701,7 +630,7 @@ bool menuPaste()
 	}
 
 	// 服务器页：粘贴优先从文字里提取地址 + 6 位房间号；单独粘地址/房间号也都支持
-	if (menuPage == MP_NET && netTab == 1) {
+	if (menuPage == MP_NET) {
 		char a[64], c[8];
 		bool gotA = srvExtractAddr(raw, a, (int)sizeof(a));
 		if (gotA) {
@@ -911,88 +840,8 @@ bool menuKey(int key)
 		return true;				// 其它键在大厅入口页也吃掉，别漏到镜头控制
 	}
 
-	// ---- 联机中心：局域网 tab 改 IP，远程 tab 改地址/房间号 ----
+	// ---- 联机中心（远程）：地址框和房间号框都能输入，Tab 切换焦点 ----
 	if (menuPage == MP_NET) {
-		// ============ 局域网：只认数字和点 ============
-		if (netTab == 0) {
-			// 主键盘和小键盘的数字都认（小键盘的键值不在 '0'~'9' 那一段里）
-			int digit = -1;
-			if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)   digit = key - GLFW_KEY_0;
-			if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9) digit = key - GLFW_KEY_KP_0;
-
-			if (digit >= 0) {
-				if (!netIPFocus || netIPFresh) {		// 刚进编辑：第一笔就整体替换旧地址
-					netIP[0] = '\0';
-				}
-				netIPFocus = true;
-				netIPFresh = false;
-				netIPBad = false;
-				size_t n = strlen(netIP);
-				if (n < 15) {						// "255.255.255.255" 正好 15 个字符
-					netIP[n] = (char)('0' + digit);
-					netIP[n + 1] = '\0';
-				}
-				return true;
-			}
-
-			if (key == GLFW_KEY_PERIOD || key == GLFW_KEY_KP_DECIMAL ||
-			    key == GLFW_KEY_KP_SUBTRACT || key == GLFW_KEY_KP_DIVIDE) {
-				if (!netIPFocus || netIPFresh) {
-					netIP[0] = '\0';
-				}
-				netIPFocus = true;
-				netIPFresh = false;
-				netIPBad = false;
-				size_t n = strlen(netIP);
-				if (n < 15) {
-					netIP[n] = '.';
-					netIP[n + 1] = '\0';
-				}
-				return true;
-			}
-
-			if (key == GLFW_KEY_BACKSPACE) {		// 逐位删
-				netIPFocus = true;
-				netIPBad = false;
-				if (netIPFresh) {					// 还没输入过：清空整个旧地址
-					netIP[0] = '\0';
-					netIPFresh = false;
-				}
-				else {
-					size_t n = strlen(netIP);
-					if (n > 0) netIP[n - 1] = '\0';
-				}
-				return true;
-			}
-
-			if (key == GLFW_KEY_DELETE) {			// 一键清空
-				netIP[0] = '\0';
-				netIPFocus = true;
-				netIPFresh = false;
-				netIPBad = false;
-				return true;
-			}
-
-			if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
-				if (netReady()) {
-					netRequestStart();				// 已连上 → 开局
-				}
-				else if (ipValid(netIP)) {
-					netIPBad = false;
-					netIPFocus = false;
-					netBeginJoin(netIP);			// 还没连 → 按当前 IP 去连
-				}
-				else {
-					netIPBad = true;				// 格式不对，不浪费一次连接超时
-					netIPFocus = true;
-					netIPFresh = true;
-				}
-				return true;
-			}
-
-			return true;			// 局域网 tab 把其它键都吃掉，别漏到比赛逻辑
-		}
-
 		// ============ 远程：地址框和房间号框都能输入，Tab 切换焦点 ============
 		if (key == GLFW_KEY_TAB) {
 			srvFocus = (srvFocus == 0) ? 1 : 0;
