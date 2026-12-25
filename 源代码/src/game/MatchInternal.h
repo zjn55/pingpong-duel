@@ -32,6 +32,11 @@ const float AI_Z_MIN = -2.85f;			// AI 最后退到这里（再退就要撞到�
 const float AI_Z_MAX = -1.68f;			// AI 最前只到球台端边外一点点
 const float X_LIMIT = 2.20f;			// 左右活动范围
 const float CONTACT_T = 0.47f;			// 挥拍到 47% 是动作上的「击球瞬间」（与 SWING_IMPACT_T 对齐）
+// ---- 低球 / 正常 / 高球（扣杀）三段互不重叠的判定高度（球心世界高度，米）----
+const float LOW_BALL_MIN_Y = 0.20f;		// 放高球最低可接高度（贴地救球）
+const float LOW_BALL_MAX_Y = TABLE_HEIGHT;	// 低球上界 = 正常下界（0.76m）
+const float HIGH_BALL_MIN_Y = 1.00f;	// 扣杀下界 = 正常上界（1.00m）
+const float HIGH_BALL_MAX_Y = 1.55f;	// 扣杀最高可接高度
 const float HIT_PAUSE_TIME = 0.35f;		// 普通击球起手瞬间的轻微停顿（秒）：只停一小下，不锁整段挥拍
 const float SERVE_PAUSE_TIME = 0.10f;	// 发球起手停顿（秒）：发球动作更轻，只停 0.1 秒
 const float CONTACT_MIN = 0.10f;		// 球拍从这个进度（10%）起才开始参与判定
@@ -183,6 +188,7 @@ void updateCoinToss(float dt);
 // MatchVisual.cpp —— 表现层
 void tickShotFeedback(float dt);
 void applyContactIK(int side, float dt);
+void updateReachBoxVisuals();
 void syncPerson(int side, float dt);
 glm::vec3 seatPosOf(int side);
 float seatYawOf(int side);

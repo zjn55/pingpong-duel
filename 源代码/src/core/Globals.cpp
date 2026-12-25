@@ -86,8 +86,9 @@ glm::vec3 camOffset = cameraDefaultOffset();
 bool tutorialFreezeBall = false;	// 教程「教接球」那一步把球悬停住（见 Tutorial.cpp）
 bool showReach = false;		// 默认不显示判定框（F1 打开，自检出图时再加 --reach）
 SceneNode* reachBoxNode = NULL;
-SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围盒
-int reachPreview = -1;
+SceneNode* reachBoxNode2 = NULL;	// 1 号位（远端）的范围根节点
+SceneNode* reachBandNode[2][3] = { { NULL, NULL, NULL }, { NULL, NULL, NULL } };	// [side][action] 三个动作的判定盒
+int reachPreview = -1;					// -1 / 3 = 全部三段；0/1/2 = 只显示该动作段（出图调试）
 SceneNode* ballShadowNode = NULL;		// 球的落地影子（Scene.cpp 里创建）
 SceneNode* itemPad[3] = { NULL, NULL, NULL };	// 道具赛三个悬浮道具
 const float ITEM_FLOAT_X[3] = { -0.30f, 0.0f, 0.30f };

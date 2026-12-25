@@ -1,7 +1,7 @@
 // ===========================================================================
 // game/MatchReach.cpp —— 比赛·击球范围几何与甜区时机预测（纯函数，不改状态）
 //
-//   · reachCenterOffset / reachHalfExtents / reachBoxCenter  三种动作的判定盒
+//   · reachHalfExtents / reachBoxCenter  三种动作互不重叠的判定盒（高度段）
 //   · ballInReach          球是否落在某侧拍面的判定盒里
 //   · handWorldPos         发球时手心世界坐标
 //   · shotTimingReachAt / shotSweetPast / ballHeightAtSweetPlane  预推球到达击球平面
@@ -32,46 +32,61 @@ glm::vec3 handWorldPos(int side)
 	return glm::vec3(p.x - 0.13f, p.y + 1.06f, p.z + fz);
 }
 // ---------------------------------------------------------------------------
-// 不同动作的「有效击球范围」：球心相对拍面的偏移 + 半径
-// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀
-// 返回值：glm::vec3，范围球球心相对拍面中心的位移（米，只动 y）
+// 三种动作的判定高度段：低球放高球 / 正常击球 / 高球扣杀三段首尾相接、互不重叠。
 // 说明：
-//   扣杀是从上往下压，够得到的是明显偏高的球 → 球心上抬、半径略放大；
-//   放高球是从下往上挑，够到的是偏低的球 → 球心略微下沉；
-//   正常击球就在拍面高度上，不偏。
+//   · 球心高度是「世界高度（米）」，不再挂在拍面上随手臂上下飘；
+//   · 低球段下探到 0.20m，贴地/很低的球也能放高球救起来；
+//   · 正常段 0.76~1.00m，扣杀段 1.00~1.55m，边界互斥（0.76 归正常，1.00 归扣杀）。
+// 参数：
+//   action —— int，0 放高球 / 1 正常 / 2 扣杀
+//   yMin   —— float&，输出该段最低球心高度（米）
+//   yMax   —— float&，输出该段最高球心高度（米）
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// 各动作的判定盒中心相对拍面的偏移
-// 实测：球飞到拍面平面时的高度大多在 0.8~1.1 米（刚从台面弹起来的那一段），
-// 所以盒子不能全挂在拍面上，要整体往下让一点，才盖得住真实来球。
-//   放高球：盒子底 0.47 / 顶 0.91，专管贴台面的低球
-//   正常　：盒子底约 0.57 / 顶约 1.21，覆盖贴台低球到中高球（低球正常平打，不再自动挑高）
-//   扣杀　：盒子底约 0.97 / 顶约 1.53，来球偏高点（≥1.00m）就能扣杀；
-//          原来的底 1.10 比正常来回球的实际击球点（约 0.95~1.05m）还高，几乎选不到扣杀
-// ---------------------------------------------------------------------------
-glm::vec3 reachCenterOffset(int action)
+static void reachHeightBounds(int action, float& yMin, float& yMax)
 {
-	if (action == 0) return glm::vec3(0.0f, -0.26f, 0.0f);	// 放高球：整体下移，只管低球
-	if (action == 2) return glm::vec3(0.0f, -0.12f, 0.0f);	// 扣杀：略抬高，覆盖 0.97m 以上高点球
-	return glm::vec3(0.0f, -0.06f, 0.0f);					// 正常击球：整体压低，贴台低球也够得到
+	if (action == 0) {
+		yMin = LOW_BALL_MIN_Y;
+		yMax = LOW_BALL_MAX_Y;
+	}
+	else if (action == 2) {
+		yMin = HIGH_BALL_MIN_Y;
+		yMax = HIGH_BALL_MAX_Y;
+	}
+	else {
+		yMin = LOW_BALL_MAX_Y;
+		yMax = HIGH_BALL_MIN_Y;
+	}
 }
+
+// 球心高度是否落在该动作的高度段里（边界互斥，不会同时落在两个动作段）
+// 参数：action —— int，0 放高球 / 1 正常 / 2 扣杀；y —— float，球心世界高度（米）
+// 返回值：bool，true = 高度属于该动作段
+static bool inReachHeightBand(int action, float y)
+{
+	if (action == 0) return y >= LOW_BALL_MIN_Y && y < LOW_BALL_MAX_Y;
+	if (action == 2) return y >= HIGH_BALL_MIN_Y && y <= HIGH_BALL_MAX_Y;
+	return y >= LOW_BALL_MAX_Y && y < HIGH_BALL_MIN_Y;
+}
+
+// ---------------------------------------------------------------------------
 // 各动作的范围盒子：三个方向的半边长（米）
-// 参数：action —— int，0 高球 / 1 正常 / 2 扣杀；isPlayer —— bool，true = 玩家
+// 参数：action —— int，0 放高球 / 1 正常 / 2 扣杀；isPlayer —— bool，true = 玩家
 // 返回值：glm::vec3，盒子沿 x / y / z 的半边长
 //
-// 高度（y 半边长）压到 0.22~0.26：盒子只有半米左右高，不再是原来那种一米多的大罩子，
-// 三种动作各管一段高度——想打高球就得扣杀，想打低球就得放高球。
+// 说明：y 方向半边长 = 该动作高度段的一半（与绝对高度段完全一致）；
+//       x / z 保持原来的横向 / 纵深覆盖，AI 只在横向和纵深上略宽一点（不放大 y，避免重叠）。
+// ---------------------------------------------------------------------------
 glm::vec3 reachHalfExtents(int action, bool isPlayer)
 {
 	glm::vec3 h;
-	if (action == 0)      h = glm::vec3(0.42f, 0.22f, 0.42f);	// 放高球：扁，位置低
-	else if (action == 2) h = glm::vec3(0.45f, 0.28f, 0.45f);	// 扣杀：扁，位置偏高但下沿压到 0.97m
-	else                  h = glm::vec3(0.45f, 0.32f, 0.45f);	// 正常击球：上下都覆盖，贴台低球也能正常打
-	if (!isPlayer) h *= 1.12f;			// AI 的盒子略宽一点（它靠判定窗追球，不靠放大范围蒙）
+	if (action == 0)      h = glm::vec3(0.42f, (LOW_BALL_MAX_Y - LOW_BALL_MIN_Y) * 0.5f, 0.42f);
+	else if (action == 2) h = glm::vec3(0.45f, (HIGH_BALL_MAX_Y - HIGH_BALL_MIN_Y) * 0.5f, 0.45f);
+	else                  h = glm::vec3(0.45f, (HIGH_BALL_MIN_Y - LOW_BALL_MAX_Y) * 0.5f, 0.45f);
+	if (!isPlayer) { h.x *= 1.12f; h.z *= 1.12f; }	// AI 的盒子只放宽横向 / 纵深
 	return h;
 }
 // ---------------------------------------------------------------------------
-// 判定盒的盒心：拍面 + 动作偏移（扣杀上抬 / 放高球下沉）+ 往身前挪一点
+// 判定盒的盒心：x / z 贴拍面（往身前挪一点），y 固定在该动作高度段的正中
 // 参数：
 //   side   —— int，0 玩家 / 1 AI
 //   action —— int，0 高球 / 1 正常 / 2 扣杀
@@ -80,7 +95,10 @@ glm::vec3 reachHalfExtents(int action, bool isPlayer)
 // ---------------------------------------------------------------------------
 glm::vec3 reachBoxCenter(int side, int action)
 {
-	glm::vec3 c = paddleWorldPos(rigOf(side)) + reachCenterOffset(action);
+	glm::vec3 c = paddleWorldPos(rigOf(side));
+	float yMin = 0.0f, yMax = 0.0f;
+	reachHeightBounds(action, yMin, yMax);
+	c.y = (yMin + yMax) * 0.5f;
 	// 玩家朝 -Z、AI 朝 +Z：往球飞来的方向挪，覆盖拍子真正扫过的那一小段
 	c.z += (side == 0) ? -REACH_FORWARD : REACH_FORWARD;
 	return c;
@@ -89,27 +107,30 @@ glm::vec3 reachBoxCenter(int side, int action)
 // 够不够得着：判定的球心就是「球拍」，范围就是拍子能扫到的那一小块
 // 参数：
 //   side   —— int，0 玩家 / 1 AI
-//   bp     —— glm::vec3，球的位置
+//   bp     —— const glm::vec3&，球的位置
 //   action —— int，要用的动作（决定盒子的大小和高度，默认 1 = 正常击球）
+//   grow   —— float，判定盒横向 / 纵深放大倍数（侧身够球、AI 难度用；不放大高度段）
 // 返回值：bool，true 表示在盒子范围内
 //
-// 说明：判定区就是一个轴对齐长方体，盒心 = 拍面 + 动作偏移，
-//       三个方向分别比较 |dx| / |dy| / |dz| 是否超过半边长；
-//       屏幕上的盒子用的就是这组数，所以「看到多少就能打多少」。
+// 说明：判定区就是一个轴对齐长方体：
+//   · x / z 跟拍面走，按 grow 与球拍变大/变小道具缩放；
+//   · y 直接按世界高度段判断，三段互不重叠，边界只归一个动作。
+// 屏幕上的三个颜色框用的就是这组数，所以「看到多少就能打多少」。
 // ---------------------------------------------------------------------------
 bool ballInReach(int side, const glm::vec3& bp, int action, float grow)
 {
 	const bool isPlayer = (side == 0);
 
 	glm::vec3 center = reachBoxCenter(side, action);
-	// 道具「球拍变大 / 变小」直接乘在判定框上：看到多大的拍子就能打多大的范围
+	// 道具「球拍变大 / 变小」直接乘在判定框 x / z 上：看到多大的拍子就能打多大的横向范围
 	float paddleScale = (side == 0) ? playerState.paddleScale : aiState.paddleScale;
-	glm::vec3 half = reachHalfExtents(action, isPlayer) * grow * paddleScale;
+	glm::vec3 half = reachHalfExtents(action, isPlayer);
+	float xzScale = grow * paddleScale;
 
+	if (!inReachHeightBand(action, bp.y)) return false;
 	glm::vec3 d = bp - center;
-	if (fabsf(d.x) > half.x) return false;
-	if (fabsf(d.y) > half.y) return false;
-	if (fabsf(d.z) > half.z) return false;
+	if (fabsf(d.x) > half.x * xzScale) return false;
+	if (fabsf(d.z) > half.z * xzScale) return false;
 	return true;
 }
 // ---------------------------------------------------------------------------

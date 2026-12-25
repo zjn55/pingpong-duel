@@ -177,20 +177,12 @@ void updateAI(float dt)
 	// ---- 4) 选挥拍方式：看「挥到击球点那一刻球会有多高」，不是看现在 ----
 	// 这里踩过坑：球刚从台面弹起时只有 0.6 米，如果拿「当前高度」判断，
 	// AI 每一拍都会判成低球去挑，看起来就是从头到尾只会放高球。
-	// 所以先用 predictBallPos 推出挥拍命中那一瞬间球的高度，再决定用哪种动作。
+	// 所以先用 predictBallPos 推出挥拍命中那一瞬间球的高度，再走和玩家同一套三段高度分界
+	// （<0.76m 放高球 / 0.76~1.00m 正常 / ≥1.00m 扣杀），保证 AI 的动作和判定盒高度一致。
 	glm::vec3 contact = predictBallPos(SWING_TIME * SWING_IMPACT_T);
 	float cy = (ball.pos.y > contact.y) ? ball.pos.y : contact.y;	// 当前/击球点哪个更高按哪个选，别把高球漏成平打
 
-	int aiAction = 1;
-	if (cy >= 1.00f) {
-		aiAction = 2;									// 偏高来球：直接扣杀（正常来回球击球点约 0.95~1.05m）
-	}
-	else if (cy < TABLE_HEIGHT + 0.10f && ball.vel.y < 0.0f) {
-		aiAction = 0;									// 贴着台面还在往下掉 → 只能挑起来
-	}
-	else {
-		aiAction = 1;									// 中间段 → 正常平击
-	}
+	int aiAction = autoSwingActionForHeight(cy);
 
 	// 够不着就按「进攻优先」换一种挥拍方式：扣杀 → 正常 → 高球
 	// （每个档位都会换，避免高球来了还死认一种动作挥空；档位差异由速度/反应/范围/失误决定）

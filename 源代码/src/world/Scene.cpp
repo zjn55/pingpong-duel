@@ -103,7 +103,7 @@ const float ROOM_HEIGHT = HALL_H;	// 6.2 ：球馆层高（天花板高度）
 SceneNode* arenaRoot = NULL;
 
 // 造一个击球范围盒（定义在文件末尾；两侧各一个，颜色不同）
-static SceneNode* buildReachBox(const glm::vec3& color);
+static SceneNode* buildReachBand(SceneNode* parent, const char* name, const glm::vec3& color, int action);
 
 // 场景里的球节点（Ball.cpp 不再持有场景指针，由场景创建并在此定义）
 SceneNode* ballNode = NULL;
@@ -273,14 +273,24 @@ void buildScene()
 	lookApplyFaces();
 	lookApplyBodies();
 
-	// ======================= 击球范围可视化盒子 =======================
-	// 层级：场景 → 击球范围盒（父节点只做缩放）→ 12 根边框 + 1 个半透明填充体
-	// 父节点在单位空间里是 1×1×1，运行时 scale = (2*halfX, 2*halfY, 2*halfZ)；
-	// 故意不挂在 rootNode 下面：主绘制通道不会画它，
-	// 由 main.cpp 在最后单独做一次「半透明、不写深度」的叠加绘制。
-	// 两个盒子：0 号位（近端 / 自己）青色，1 号位（远端 / 对手）橙色，一眼能分开
-	reachBoxNode = buildReachBox(glm::vec3(0.15f, 1.00f, 1.00f));
-	reachBoxNode2 = buildReachBox(glm::vec3(1.00f, 0.55f, 0.15f));
+	// ======================= 击球范围可视化（三段三色线框）=======================
+	// 两个根节点：0 号位（近端 / 自己）、1 号位（远端 / 对手），各挂三个动作的判定盒：
+	//   0 低球（蓝青）/ 1 正常（绿色）/ 2 高球扣杀（橙红）
+	// 三个盒子高度段互不重叠、首尾相接，合起来就是「实际可击球范围的并集」；
+	// 只画细边框、不填充，避免挡住球和人物。由 AppRender 在最后做半透明叠加绘制，
+	// 默认隐藏，按 F1 显示（判定与显示共用 reachBoxCenter / reachHalfExtents）。
+	reachBoxNode = addNode("击球范围0", NULL, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	reachBoxNode2 = addNode("击球范围1", NULL, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	static const glm::vec3 REACH_BAND_COLORS[3] = {
+		glm::vec3(0.10f, 0.72f, 1.00f),		// 0 低球 / 放高球：青蓝
+		glm::vec3(0.20f, 1.00f, 0.40f),		// 1 正常击球：绿色
+		glm::vec3(1.00f, 0.38f, 0.12f)		// 2 高球 / 扣杀：橙红
+	};
+	static const char* REACH_BAND_NAMES[3] = { "低球范围", "正常范围", "高球范围" };
+	for (int a = 0; a < 3; a++) {
+		reachBandNode[0][a] = buildReachBand(reachBoxNode, REACH_BAND_NAMES[a], REACH_BAND_COLORS[a], a);
+		reachBandNode[1][a] = buildReachBand(reachBoxNode2, REACH_BAND_NAMES[a], REACH_BAND_COLORS[a], a);
+	}
 
 	// ======================= 道具赛：悬在球网上方的三个道具 =======================
 	// 三个发光的小方块悬在球网正上方（z = 0），高度约在球从网上方飞过的轨迹上。
@@ -319,38 +329,40 @@ void sceneSetArenaVisible(int on)
 }
 
 // ---------------------------------------------------------------------------
-// 造一个击球范围盒（1 号位 / 0 号位各一个，颜色不同）
-// 参数：color —— const glm::vec3&，边框与填充体的颜色
-// 返回：SceneNode*，盒子的父节点（运行时只用改它的 position / scale）
+// 造一个动作的击球范围线框（只画 12 根细边，不填充，不遮挡视野）
+// 参数：
+//   parent —— SceneNode*，所属那一侧的根节点
+//   name   —— const char*，节点名（低球范围 / 正常范围 / 高球范围）
+//   color  —— const glm::vec3&，该动作段的线框颜色
+//   action —— int，0 低球 / 1 正常 / 2 高球（决定边框粗细补偿用的长宽高比例）
+// 返回：SceneNode*，线框盒子节点（运行时改 position / scale 即可摆在判定位置）
+// 说明：线框本身建在单位立方体里；按该动作的判定盒尺寸反算每根边的局部粗细，
+//       这样缩放后世界空间的边线粗细基本一致（约 1.2cm），不会因为正常段较矮就细到看不见。
 // ---------------------------------------------------------------------------
-static SceneNode* buildReachBox(const glm::vec3& color)
+static SceneNode* buildReachBand(SceneNode* parent, const char* name, const glm::vec3& color, int action)
 {
-	SceneNode* box = addNode("击球范围", NULL,
-		glm::vec3(0.0f, 1.0f, 2.0f), glm::vec3(0.0f), glm::vec3(0.9f));
+	SceneNode* box = addNode(name, parent, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+	glm::vec3 half = reachHalfExtents(action, true);
+	const float thin = 0.012f;						// 世界空间边线粗细（米）
+	const float tx = thin / (half.x * 2.0f);		// 单位空间里的局部粗细补偿
+	const float ty = thin / (half.y * 2.0f);
+	const float tz = thin / (half.z * 2.0f);
 
-	// 填充体：淡淡一层，表示这是个「体积」而不是空架子
-	SceneNode* reachFill = addMeshNode("范围体", box,
-		glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
-		newCube(), "", color, 0.0f, 8.0f, 1);
-	reachFill->alpha = 0.10f;
-	reachFill->castShadow = 0;
-
-	// 12 根边框：4 根沿 X、4 根沿 Y、4 根沿 Z，粗 0.03（单位空间比例）
-	const float bt = 0.03f;
+	// 12 根边框：4 根沿 X、4 根沿 Y、4 根沿 Z
 	struct EdgeBar { glm::vec3 pos; glm::vec3 scale; };
 	EdgeBar bars[12] = {
-		{ glm::vec3(0.0f, -0.5f, -0.5f), glm::vec3(1.0f, bt, bt) },
-		{ glm::vec3(0.0f, -0.5f,  0.5f), glm::vec3(1.0f, bt, bt) },
-		{ glm::vec3(0.0f,  0.5f, -0.5f), glm::vec3(1.0f, bt, bt) },
-		{ glm::vec3(0.0f,  0.5f,  0.5f), glm::vec3(1.0f, bt, bt) },
-		{ glm::vec3(-0.5f, 0.0f, -0.5f), glm::vec3(bt, 1.0f, bt) },
-		{ glm::vec3(0.5f,  0.0f, -0.5f), glm::vec3(bt, 1.0f, bt) },
-		{ glm::vec3(-0.5f, 0.0f,  0.5f), glm::vec3(bt, 1.0f, bt) },
-		{ glm::vec3(0.5f,  0.0f,  0.5f), glm::vec3(bt, 1.0f, bt) },
-		{ glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(bt, bt, 1.0f) },
-		{ glm::vec3(0.5f, -0.5f,  0.0f), glm::vec3(bt, bt, 1.0f) },
-		{ glm::vec3(-0.5f, 0.5f,  0.0f), glm::vec3(bt, bt, 1.0f) },
-		{ glm::vec3(0.5f,  0.5f,  0.0f), glm::vec3(bt, bt, 1.0f) },
+		{ glm::vec3(0.0f, -0.5f, -0.5f), glm::vec3(1.0f, ty, tz) },
+		{ glm::vec3(0.0f, -0.5f,  0.5f), glm::vec3(1.0f, ty, tz) },
+		{ glm::vec3(0.0f,  0.5f, -0.5f), glm::vec3(1.0f, ty, tz) },
+		{ glm::vec3(0.0f,  0.5f,  0.5f), glm::vec3(1.0f, ty, tz) },
+		{ glm::vec3(-0.5f, 0.0f, -0.5f), glm::vec3(tx, 1.0f, tz) },
+		{ glm::vec3(0.5f,  0.0f, -0.5f), glm::vec3(tx, 1.0f, tz) },
+		{ glm::vec3(-0.5f, 0.0f,  0.5f), glm::vec3(tx, 1.0f, tz) },
+		{ glm::vec3(0.5f,  0.0f,  0.5f), glm::vec3(tx, 1.0f, tz) },
+		{ glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(tx, ty, 1.0f) },
+		{ glm::vec3(0.5f, -0.5f,  0.0f), glm::vec3(tx, ty, 1.0f) },
+		{ glm::vec3(-0.5f, 0.5f,  0.0f), glm::vec3(tx, ty, 1.0f) },
+		{ glm::vec3(0.5f,  0.5f,  0.0f), glm::vec3(tx, ty, 1.0f) },
 	};
 	for (int i = 0; i < 12; i++) {
 		SceneNode* bar = addMeshNode("范围边", box, bars[i].pos, glm::vec3(0.0f),

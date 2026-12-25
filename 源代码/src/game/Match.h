@@ -286,8 +286,7 @@ bool tryHitAtTiered(int side, const glm::vec3& ballPosition, int action, int zon
 extern const float REACH_RADIUS;		// 拍心到球心的最大距离（正常击球）
 bool ballInReach(int side, const glm::vec3& ballPosition, int action = 1, float grow = 1.0f);
 
-// 不同动作的有效范围盒子：盒心相对拍面的偏移 / 三向半边长（扣杀上抬、放高球下沉）
-glm::vec3 reachCenterOffset(int action);
+// 不同动作的有效范围盒子：三向半边长 / 盒心（低球 / 正常 / 高球三段高度互不重叠）
 glm::vec3 reachHalfExtents(int action, bool isPlayer);
 glm::vec3 reachBoxCenter(int side, int action);		// 判定盒盒心（判定与显示共用）
 

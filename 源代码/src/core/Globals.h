@@ -82,9 +82,10 @@ glm::vec3 cameraDefaultOffset();	// 默认偏移（复位用）
 extern bool tutorialFreezeBall;
 
 // ---- 击球范围可视化（F1 切换）----
-extern bool showReach;			// true = 画出双方拍子的有效击球范围
-extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
-extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
+extern bool showReach;			// true = 画出双方三个动作的击球范围（三段并集，三色线框）
+extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围根节点（三个动作带子节点）
+extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围根节点
+extern SceneNode* reachBandNode[2][3];	// [side][action] 三个动作的判定盒节点（0 低球 / 1 正常 / 2 高球）
 extern SceneNode* ballNode;			// 场景里的球节点（在 world/Scene.cpp 里创建）
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
@@ -99,7 +100,7 @@ extern const float ITEM_WALL_Z;		// 旧名保留，等于 ITEM_FLOAT_Z
 // ---- 球的运动拖影（让轨迹看起来是连续的线，不是一串点）----
 const int BALL_TRAIL_COUNT = 18;			// 一共几颗拖影球
 extern SceneNode* ballTrailNodes[BALL_TRAIL_COUNT];
-extern int reachPreview;			// -1 = 正常（随动作变化）；0/1/2 = 强制显示该动作的范围
+extern int reachPreview;			// -1 / 3 = 显示全部三段；0/1/2 = 只显示该动作段（出图调试用）
 
 // ---- 自检 / 预览开关（命令行参数）----
 extern bool autoMode;			// --auto：渲染若干帧后截图退出

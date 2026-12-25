@@ -53,7 +53,8 @@ void applyContactIK(int side, float dt)
 
 	PersonRig& rig = rigOf(side);
 	const float armSide = (side == 0) ? 1.0f : -1.0f;	// 右手 / 左手
-	const float yAnchor = (ps.pendingAction == 0) ? 0.72f
+	const float yAnchor = (ps.pendingAction == 0)
+		? fminf(0.72f, fmaxf(LOW_BALL_MIN_Y + 0.12f, ball.pos.y))
 		: ((ps.pendingAction == 2) ? 1.28f : 0.98f);
 	const float fwdAnchor = (side == 0) ? -0.38f : 0.38f;
 
@@ -318,6 +319,31 @@ void benchUpdate()
 	}
 }
 // ---------------------------------------------------------------------------
+// 击球范围可视化：双方各三个动作的判定盒（低球青蓝 / 正常绿 / 高球橙红），
+// 三段高度互不重叠，合起来就是完整可击球范围的并集；判定与显示共用
+// reachBoxCenter / reachHalfExtents，看到多大就能打多大（球拍道具只放大横向 / 纵深）。
+// 参数：无；只写场景节点，不改玩法状态（客机每帧也会调）
+// ---------------------------------------------------------------------------
+void updateReachBoxVisuals()
+{
+	for (int side = 0; side < 2; side++) {
+		const PlayerState& ps = stateOf(side);
+		bool usePlayerBox = (side == 0) || netMode;	// 联机两端都是真人，用玩家尺寸
+		for (int action = 0; action < 3; action++) {
+			SceneNode* box = reachBandNode[side][action];
+			if (box == NULL) continue;
+			bool show = (reachPreview < 0 || reachPreview == 3 || reachPreview == action);
+			box->visible = show ? 1 : 0;
+			if (!show) continue;
+			glm::vec3 half = reachHalfExtents(action, usePlayerBox);
+			half.x *= ps.paddleScale;
+			half.z *= ps.paddleScale;
+			box->position = reachBoxCenter(side, action);
+			box->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
+		}
+	}
+}
+// ---------------------------------------------------------------------------
 void matchVisualTick(float dt)
 {
 	tickShotFeedback(dt);
@@ -331,19 +357,8 @@ void matchVisualTick(float dt)
 	// 球节点跟着球心走（客机不跑物理，只搬位置）
 	if (ballNode != NULL) ballNode->position = ball.pos;
 
-	// 击球范围盒照旧贴着各自的拍面（客机只有观感，不参与判定）
-	if (reachBoxNode != NULL) {
-		int visAction = (playerState.swing > 0.0f) ? playerState.pendingAction : 1;
-		glm::vec3 half = reachHalfExtents(visAction, true);
-		reachBoxNode->position = reachBoxCenter(0, visAction);
-		reachBoxNode->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-	}
-	if (reachBoxNode2 != NULL) {
-		int visAction = (aiState.swing > 0.0f) ? aiState.pendingAction : 1;
-		glm::vec3 half = reachHalfExtents(visAction, true);		// 联机对面也是真人
-		reachBoxNode2->position = reachBoxCenter(1, visAction);
-		reachBoxNode2->scale = glm::vec3(half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-	}
+	// 击球范围盒：三段三色线框贴着各自的拍面 x/z，y 固定在世界高度段上（F1 打开才画）
+	updateReachBoxVisuals();
 
 	benchUpdate();
 	updatePlayCamera(dt);
