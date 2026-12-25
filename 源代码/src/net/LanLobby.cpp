@@ -91,11 +91,6 @@ bool lanLobbyTakeRemoteLook(glm::vec3& body, int& avatar)
 
 #ifndef NET_DISABLED
 
-// 大厅广播端口（和扫描房间的 45680、打球的 45678 错开）
-#define LAN_HALL_PORT    45682
-#define LAN_HALL_MAGIC   0x50414C50u		// "PLAP"
-#define LAN_HALL_VER     4			// 4：6 人房 + 公开邀请 + 昵称/头像同步
-#define NICK_MAX         12
 
 
 // ---- 本机状态 ----
