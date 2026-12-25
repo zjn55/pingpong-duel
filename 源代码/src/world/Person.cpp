@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <cmath>
 
-const float SWING_TIME = 0.78f;			// 展示厅四关键姿态节奏（秒；判定窗开在这段里）
+const float SWING_TIME = 0.78f;			// 四关键姿态节奏（秒；判定窗开在这段里）
 const float SWING_IMPACT_T = 0.47f;		// 击球瞬间在挥拍里的进度（与 MatchInternal::CONTACT_T 对齐）
 const float SWING_FOLLOW_T = 0.75f;		// 随挥最大幅度在挥拍里的进度
 const float PERSON_SCALE = 1.35f;		// 小人整体缩放
@@ -225,7 +225,7 @@ void poseSit(PersonRig& rig, float t)
 			WRIST_BASE,
 			8.0f * t);
 	}
-	// 左臂弯着搭到腿上（与展示厅坐姿一致）
+	// 左臂弯着搭到腿上（与坐姿动作一致）
 	if (rig.lShoulder != NULL) {
 		rig.lShoulder->rotation.x = 10.0f + 16.0f * t;
 		rig.lShoulder->rotation.y = 6.0f * (1.0f - t);

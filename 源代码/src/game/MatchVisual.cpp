@@ -346,7 +346,7 @@ void updateReachBoxVisuals()
 void matchVisualTick(float dt)
 {
 	tickShotFeedback(dt);
-	// 每帧都推进持拍臂：timer > 0 时播挥拍，timer <= 0 时播展示厅的待机准备姿势 + 呼吸微动
+	// 每帧都推进持拍臂：timer > 0 时播挥拍，timer <= 0 时播待机准备姿势 + 呼吸微动
 	animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
 	animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 
