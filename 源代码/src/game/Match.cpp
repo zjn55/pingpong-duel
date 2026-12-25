@@ -580,6 +580,7 @@ void matchResetBall()
 		ballHoldAt(handWorldPos(1));
 		if (!netMode) aiState.serveTimer = 1.5f;	// 联机时 1 号位是人，等他自己按发球键
 	}
+	if (ballNode != NULL) ballNode->position = ball.pos;	// 开局 / 重开时立刻把球节点摆到持球手边
 
 	// 「回合开始」提示音：双方站位就绪、球已到手，正好播这一声
 	audioPlay("round", 0.7f);
@@ -795,6 +796,7 @@ void matchUpdate(float dt)
 	// ---- 8) 把状态写回场景 ----
 	syncPerson(0, dt);
 	syncPerson(1, dt);
+	if (ballNode != NULL) ballNode->position = ball.pos;	// 单机对局里球节点跟着物理球心走
 
 	// ---- 8.5) 击球范围盒：两侧各一个，各自贴着自己那一方的拍面 ----
 	// 盒子尺寸就是判定用的半边长，所以屏幕上看到的那颗球就是「判定用的那块空间」；

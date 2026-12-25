@@ -356,13 +356,18 @@ void display()
 	// ---- 球的落地影子：半透明叠在台面 / 地板上，帮玩家判断球的高度和远近 ----
 	// 单独画一遍（开混合、不写深度），这样它既不会被台面挡住，也不会挡住后面的东西
 	if (ballShadowNode != NULL) {
-		updateBallShadow(ball.pos, !ball.held);
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		glDepthMask(GL_FALSE);
-		drawNode(ballShadowNode, glm::mat4(1.0f));
-		glDepthMask(GL_TRUE);
-		glDisable(GL_BLEND);
+		// 球影是 arenaRoot 的子节点，但这里为了叠混合单独画它：
+		// 必须自己判断比赛场地是否可见，否则在主菜单 / 球馆里会残留一个贴在旧球位的黑圆盘
+		bool arenaOn = (arenaRoot != NULL && arenaRoot->visible != 0);
+		updateBallShadow(ball.pos, arenaOn && !ball.held);
+		if (arenaOn) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			glDepthMask(GL_FALSE);
+			drawNode(ballShadowNode, glm::mat4(1.0f));
+			glDepthMask(GL_TRUE);
+			glDisable(GL_BLEND);
+		}
 	}
 
 	// ---- 球的运动拖影：把「一帧一跳」的点连成一条淡出的线 ----
