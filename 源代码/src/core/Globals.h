@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // ===========================================================================
 // core/Globals.h —— 全局上下文（窗口 / 相机 / 光源 / 场景根 / 游戏状态 / 自检开关）
 //
@@ -85,6 +85,7 @@ extern bool tutorialFreezeBall;
 extern bool showReach;			// true = 画出双方拍子的有效击球范围
 extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
 extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
+extern SceneNode* ballNode;			// 场景里的球节点（在 world/Scene.cpp 里创建）
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
 // ---- 道具赛：悬在球网上方的三个悬浮道具（左 / 中 / 右）----

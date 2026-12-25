@@ -100,7 +100,7 @@ int main(int argc, char** argv)
 	if (got.mx != -1 || got.swing != 1) { printf("  [失败] 输入内容不一致\n"); return 1; }
 	printf("  双向输入一致\n");
 
-	printf("[4] 快照 + 开局包 …\n");
+	printf("[4] 快照 …\n");
 	NetSnapshotPkt snap;
 	memset(&snap, 0, sizeof(snap));
 	snap.tick = 42;
@@ -116,11 +116,7 @@ int main(int argc, char** argv)
 		printf("  [失败] 快照内容不对：tick=%u ballX=%.3f active=%d\n", rs.tick, rs.ball.x, rs.ball.active);
 		return 1;
 	}
-
-	host.sendBegin();
-	bool okB = waitFor(host, join, [&] { return join.polledBegin(); }, 2000);
-	if (!okB) { printf("  [失败] 客机没收到开局包\n"); return 1; }
-	printf("  快照与开局包都到了\n");
+	printf("  快照到了\n");
 
 	printf("[5] 客机退出 …\n");
 	join.close();

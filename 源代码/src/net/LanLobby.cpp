@@ -316,7 +316,7 @@ bool lanLobbyEnterRemote()
 	phase = LP_HALL;
 	active = true;
 	sendTimer = 0.0f;
-	netSetLobbyMode(true);
+	netSetLobbyMode();
 
 	// 进馆由流程层在 lanLobbyEnterRemote 返回 true 后完成
 	sendPresence(3);

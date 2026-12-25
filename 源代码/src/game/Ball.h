@@ -12,7 +12,6 @@
 
 #include "Angel.h"
 #include <glm/glm.hpp>
-#include "../core/SceneGraph.h"		// SceneNode（球节点指针的类型）
 
 // ---- 球的飞行状态 ----
 struct Ball
@@ -28,7 +27,6 @@ struct Ball
 };
 
 extern Ball ball;
-extern SceneNode* ballNode;		// 场景里的球节点（位置每帧同步）
 
 extern const float BALL_RADIUS;
 extern const float GRAVITY;
@@ -39,10 +37,9 @@ extern const float GRAVITY;
 extern const float ACTION_APEX[3];		// 每种动作的弧顶高度（相对台面，米）
 extern const float ACTION_DEPTH[3][2];	// 每种动作的落点纵深范围（离网多远，米）
 
-void ballInit(SceneNode* node);
 void ballReset();										// 收起来（不显示）
 void ballHoldAt(const glm::vec3& handPos);				// 发球前握在手里，跟随手
-// 参数：power —— float，连续击球力度倍率（0.90~1.10），用于选择对应强度的击球音效
+// 参数：power —— float，连续击球力度倍率（0.90~1.10），供音效事件按力度选择采样
 void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float power = 1.0f);	// 给速度起飞
 void ballStep(float dt);								// 物理积分 + 台面/地面/球网碰撞
 
@@ -63,6 +60,25 @@ void ballApplyState(const glm::vec3& pos, const glm::vec3& vel, bool active, boo
 	int lastHitter, bool bounced0, bool bounced1, int lastBounceSide, float lifeTime);
 // 球当前状态的确定性指纹：主机和客机按同一 tick 算出来应完全相等，用来发现算歪
 uint32_t ballStateHash();
+
+// ---- 音效事件（Ball 不直接依赖 audio 模块）----
+// 球模块只把「需要发声」记成事件队列，由 game/BallAudio.cpp 每帧取走并调用 audioPlay，
+// 这样 Ball 可以脱离音频/场景单独编译、单独测试。
+enum BallSfxKind
+{
+	BALL_SFX_HIT = 0,		// 球拍/收球「啪」
+	BALL_SFX_HIT_LIGHT,		// 轻力度击球采样
+	BALL_SFX_HIT_MID,		// 中力度击球采样
+	BALL_SFX_HIT_HEAVY,		// 重力度击球采样
+	BALL_SFX_BOUNCE			// 落台「哒」
+};
+struct BallSfxEvent
+{
+	BallSfxKind kind;
+	float gain;				// 音量系数（与 audioPlay 的 gain 同口径）
+};
+// 取出一条待播音效事件：返回 true = out 已填入，false = 队列空
+bool ballPollSfx(BallSfxEvent& out);
 
 // ---- 轨迹解算 ----
 // 由「起点 + 想落到的区域 + 动作 + 力度」算出初速度

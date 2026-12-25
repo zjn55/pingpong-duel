@@ -51,8 +51,6 @@ public:
 	int  localSide() const { return mySide; }
 	void submit(uint32_t tick, const NetInput& in, uint32_t hashTick, uint32_t hash);
 	bool remoteInput(uint32_t tick, NetInput& out, uint32_t& hash);
-	void sendBegin();
-	bool polledBegin();
 	void submitSnapshot(const NetSnapshotPkt& s);
 	bool pollSnapshot(NetSnapshotPkt& out);
 	void close();
@@ -79,8 +77,6 @@ private:
 	char  errText[128];
 
 	double helloClock;				// 客机重发 HELLO 的节拍
-	bool   beginFlag;				// 本帧收到对面的开局通知
-	bool   beginSent;				// 自己按过 Enter（用来重发 BEGIN）
 
 	std::map<uint32_t, NetEntry> outBuf;	// 最近发出的输入（重复携带用）
 	std::map<uint32_t, NetEntry> inBuf;		// 收到的输入

@@ -82,8 +82,6 @@ int  gMyPlaySide = -1;					// 我在球台哪一侧；-1 = 在椅子上看
 bool gAmPlaying = false;					// 我是不是在场上
 uint8_t gBo = 2;							// 赛制：1 一局 / 2 三局两胜 / 3 五局三胜
 uint8_t gPhase = NET_ROOM_WAIT;			// 房间阶段
-NetMemberInfo gRoomMem[NET_MAX_MEMBERS];	// 成员表（主机自己生成，客机从 ROOM 包抄）
-int  gRoomCount = 0;
 uint8_t gMemberLook[NET_MAX_MEMBERS][8];	// 每个人的外观，主机收集后广播
 bool gMemberLookOk[NET_MAX_MEMBERS] = { false, false, false, false, false, false };
 bool gOverHandled = false;				// 这个「整场结束」是否已经处理过
@@ -99,8 +97,6 @@ std::deque<uint8_t> gSwingQ;			// 1..9
 uint32_t gClientFrame = 0;			// 客机自己的帧号（每个包都带）
 // 主机已经执行到「每个座位」的第几帧：多人房里得一个座位记一个，不然会互相踩
 uint32_t gSlotTick[NET_MAX_MEMBERS] = { 0, 0, 0, 0, 0, 0 };
-// 球馆模式（进入球馆大厅后才开打）：不跑旧的「输家下场、排队轮换」，打完由玩家选择回球馆
-bool gLobbyMode = false;
 // 本场对局的物理主机座位号（远程大厅里任意两人开打，物理主机不一定是房主 0 号位）
 bool gMatchHost = false;
 uint32_t gMatchId = 0;				// 本场对局编号（丢弃上一场残留快照）
@@ -192,7 +188,6 @@ void netShutdown()
 	gServeQ.clear();
 	gSwingQ.clear();
 	gIsHost = false;
-	gLobbyMode = false;
 	gMatchHost = false;
 	gMatchId = 0;
 	gMatchOpponentSlot = -1;
@@ -229,7 +224,6 @@ bool netLanHost(int table)
 	gMatchHost = true;
 	gMatchId = gLanCfgMatchId;
 	gMatchOpponentSlot = -1;
-	gLobbyMode = true;
 	gLanSession = true;
 	gLanTable = table;
 	std::cout << "[联机] 大厅主机已在 " << table << " 号台就位，等对方连进来（端口 " << (int)NET_PORT << "）" << std::endl;
@@ -265,7 +259,6 @@ bool netLanJoin(const char* ip)
 	gMatchHost = false;
 	gMatchId = gLanCfgMatchId;
 	gMatchOpponentSlot = -1;
-	gLobbyMode = true;
 	gLanSession = true;
 	gLanTable = -1;
 	std::cout << "[联机] 大厅客机正在连接主机 " << ip << ":" << (int)NET_PORT << " …" << std::endl;
@@ -316,12 +309,6 @@ void netPoll(float dt)
 			if (gMySlot < 0 && t->mySlotId() >= 0)
 				gMySlot = t->mySlotId();
 
-			// 球馆大厅模式：谁在哪张台、怎么配对由 LanLobby 的球台邀请决定，
-			// 房间人数与座位直接看连接层，旧的房间成员表包一律丢弃。
-			{
-				NetRoomPkt rp;
-				while (t->pollRoom(rp)) {}
-			}
 		}
 	}
 #endif
@@ -338,7 +325,7 @@ void netPoll(float dt)
 		return;
 	}
 	// 远程多人大厅：对手那一位已经不在房间里了（中继只发 PEER_LEFT，不断开总连接）
-	if (gInMatch && gLobbyMode && gMatchOpponentSlot >= 0) {
+	if (gInMatch && gMatchOpponentSlot >= 0) {
 		NetTcp* t = dynamic_cast<NetTcp*>(gNet);
 		if (t != NULL && t->statusCode() == 2 && !t->slotPresent(gMatchOpponentSlot)) {
 			gInMatch = false;

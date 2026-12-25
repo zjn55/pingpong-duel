@@ -66,14 +66,8 @@ public:
 	void submit(uint32_t tick, const NetInput& in, uint32_t hashTick, uint32_t hash);
 	bool remoteInput(uint32_t tick, NetInput& out, uint32_t& hash);
 	bool remoteInputFrom(int slot, uint32_t tick, NetInput& out, uint32_t& hash);
-	void sendBegin();
-	bool polledBegin();
 	void submitSnapshot(const NetSnapshotPkt& s);
 	bool pollSnapshot(NetSnapshotPkt& out);
-	// 主机：把房间成员表广播给所有人（含观战者）
-	void submitRoom(const NetRoomPkt& r);
-	// 客户端：取主机发来的最新成员表
-	bool pollRoom(NetRoomPkt& out);
 	// 远程联机球馆大厅：双向发送/轮询大厅状态包（中继原样转发，不需要改协议）
 	void sendHall(const NetHallPkt& p);
 	// 参数：out —— NetHallPkt&，收到的某个座位最新大厅包；fromSlot —— int&，发送者座位号
@@ -87,7 +81,7 @@ public:
 	// 通知对面：我从对局回到球馆大厅了
 	void sendHallBack();
 	bool polledHallBack();
-	// 只清对局用的缓冲（输入/快照/开局），不动 TCP 收包缓冲和房间状态；
+	// 只清对局用的缓冲（输入/快照），不动 TCP 收包缓冲和房间状态；
 	// 远程大厅从对局回球馆时用，避免把同一连接上大厅包拆坏。
 	void clearMatchBuffers();
 	void close();
@@ -153,8 +147,6 @@ private:
 
 	std::vector<char> rxBuf;       // 收包缓冲（TCP 是流，要自己按长度切帧）
 
-	bool   beginFlag;
-	bool   beginSent;
 	double helloClock;             // 重发 CREATE/JOIN 的节拍（服务器没回就重试）
 	double keepClock;              // 保活心跳节拍：定期发 PING，中继回 PONG
 	double connectStartMs;         // 连接开始时刻，用来判连接超时
@@ -175,8 +167,6 @@ private:
 	NetSnapshotPkt snapBuf;
 	bool snapNew;
 
-	NetRoomPkt roomBuf;
-	bool roomNew;
 
 	NetHallPkt hallBuf[NET_MAX_MEMBERS];
 	bool hallHas[NET_MAX_MEMBERS];

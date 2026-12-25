@@ -63,8 +63,8 @@ bool netTakeHallBack();					// 取一次「对面回大厅了」的通知并清�
 void netEndMatchKeepSession();
 // 远程房间是否已经可以进馆（房主房间码已拿到 / 客机已进房）
 bool netRelayRoomOpen();
-// 切到「球馆大厅」模式（远程大厅）：房间人数与座位直接看连接层
-void netSetLobbyMode(bool on);
+// 进入远程大厅：清掉上一场对局配对，丢弃残留对局报文
+void netSetLobbyMode();
 // 远程球馆：任意两人在球台开打，authoritySlot 物理主机 / opponentSlot 对手，matchId 本场编号
 void netBeginLobbyMatch(int item, int bo, int authoritySlot, int opponentSlot, uint32_t matchId);
 // 局域网球台：把球台上选的模式/赛制/编号带进本场开局

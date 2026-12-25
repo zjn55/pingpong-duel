@@ -71,7 +71,6 @@ bool netBeginServerHost(const char* serverAddr, int bo)
 	gMyPlaySide = 0;
 	gAmPlaying = true;
 	gPhase = NET_ROOM_WAIT;
-	gRoomCount = 0;
 	std::cout << "[联机] 正在连服务器 " << serverAddr << " （建房，BO" << bo << "）…" << std::endl;
 	return true;
 #else
@@ -98,7 +97,6 @@ bool netBeginServerJoin(const char* serverAddr, const char* roomCode)
 	gMyPlaySide = -1;
 	gAmPlaying = false;
 	gPhase = NET_ROOM_WAIT;
-	gRoomCount = 0;
 	std::cout << "[联机] 正在连服务器 " << serverAddr << "，房间号 " << roomCode << " …" << std::endl;
 	return true;
 #else
@@ -142,19 +140,14 @@ int netRoomMemberCount()
 	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
 	if (t != NULL) return t->memberCount();
 #endif
-	return gRoomCount;
+	return 0;
 }
 
 bool netRoomMemberAt(int idx, NetMemberInfo& out)
 {
 	if (idx < 0 || idx >= NET_MAX_MEMBERS) return false;
 
-	// 客机：主机发来的成员表是权威，照它显示
-	if (gRoomCount > 0 && idx < gRoomCount) {
-		out = gRoomMem[idx];
-		return true;
-	}
-	// 主机 / 还没收到成员表：直接按「谁连着线」现场拼
+	// 直接按「谁连着线」现场拼（座位号 + 场上/房主标记 + 外观）
 #ifndef NET_DISABLED
 	if (gNet == NULL) return false;
 	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
@@ -197,7 +190,6 @@ void netLeaveRoom()
 	gMySlot = -1;
 	gMyPlaySide = -1;
 	gAmPlaying = false;
-	gRoomCount = 0;
 	gPhase = NET_ROOM_WAIT;
 	gOverHandled = false;
 }
@@ -359,14 +351,12 @@ void netBeginMatchNow()
 	startMatchCore(false);
 }
 
-void netSetLobbyMode(bool on)
+// 进入远程大厅：先不指定对局双方，丢弃上一场残留的对局报文
+void netSetLobbyMode()
 {
-	gLobbyMode = on;
 #ifndef NET_DISABLED
 	NetTcp* t = dynamic_cast<NetTcp*>(gNet);
-	if (t != NULL) t->setMatchPair(on ? -1 : 0, on ? -1 : -1);
-#else
-	(void)on;
+	if (t != NULL) t->setMatchPair(-1, -1);
 #endif
 }
 
@@ -390,7 +380,6 @@ void netBeginLobbyMatch(int item, int bo, int authoritySlot, int opponentSlot, u
 	if (authoritySlot < 0 || authoritySlot >= NET_MAX_MEMBERS) return;
 	if (opponentSlot < 0 || opponentSlot >= NET_MAX_MEMBERS) return;
 
-	gLobbyMode = true;
 	if (gMySlot < 0) gMySlot = t->mySlotId();
 	gBo = (uint8_t)((bo == 1 || bo == 3 || bo == 5 || bo == 7) ? bo : 3);
 	itemMode = (item != 0);

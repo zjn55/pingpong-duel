@@ -10,15 +10,35 @@
 #include "Ball.h"
 #include "../core/Globals.h"
 #include "../core/TableConfig.h"
-#include "../audio/Audio.h"
-#include "../core/SceneGraph.h"
 #include <cmath>
 
 const float BALL_RADIUS = 0.028f;
 const float GRAVITY = 9.8f;
 
 Ball ball;
-SceneNode* ballNode = NULL;
+
+// 音效事件队列（固定容量环形缓冲）：Ball 只往里放事件，不直接调用音频模块
+static const int BALL_SFX_QUEUE = 64;
+static BallSfxEvent gSfxQueue[BALL_SFX_QUEUE];
+static int gSfxHead = 0;
+static int gSfxTail = 0;
+
+static void pushSfx(BallSfxKind kind, float gain)
+{
+	int next = (gSfxTail + 1) % BALL_SFX_QUEUE;
+	if (next == gSfxHead) return;			// 队列满：丢弃最晚的事件（同一帧不会产生这么多）
+	gSfxQueue[gSfxTail].kind = kind;
+	gSfxQueue[gSfxTail].gain = gain;
+	gSfxTail = next;
+}
+
+bool ballPollSfx(BallSfxEvent& out)
+{
+	if (gSfxHead == gSfxTail) return false;
+	out = gSfxQueue[gSfxHead];
+	gSfxHead = (gSfxHead + 1) % BALL_SFX_QUEUE;
+	return true;
+}
 
 // 联机方案 A：击球事件序号 + 最近一次出球状态（主机快照里带给客机本地起飞用）
 static uint32_t gLaunchSeq = 0;
@@ -34,24 +54,6 @@ const float ACTION_APEX[3] = { 1.10f, 0.55f, 0.32f };
 const float ACTION_DEPTH[3][2] = { { 0.70f, 1.15f }, { 0.55f, 1.00f }, { 0.85f, 1.18f } };
 
 // ---------------------------------------------------------------------------
-// 把物理位置同步到渲染节点（唯一允许写 ballNode->position 的地方，除建场景外）
-// ---------------------------------------------------------------------------
-static void syncBallNode()
-{
-	if (ballNode != NULL) ballNode->position = ball.pos;
-}
-
-// ---------------------------------------------------------------------------
-// 初始化：把球节点交给本模块管理
-// 参数：node —— SceneNode*，场景里那颗球的节点（可以为 NULL，纯物理测试用）
-// ---------------------------------------------------------------------------
-void ballInit(SceneNode* node)
-{
-	ballNode = node;
-	ballReset();
-}
-
-// ---------------------------------------------------------------------------
 // 收球：球回到球桌正上方待机位置（不参与碰撞）
 // ---------------------------------------------------------------------------
 void ballReset()
@@ -65,9 +67,6 @@ void ballReset()
 	ball.bouncedOn[1] = false;
 	ball.lastBounceSide = -1;
 	ball.lifeTime = 0.0f;
-	// 击球 / 发球都走 ballLaunch，这一声「啪」就是球拍碰到球的瞬间
-	audioPlay("hit", 0.75f);
-	syncBallNode();
 }
 
 // ---------------------------------------------------------------------------
@@ -80,7 +79,6 @@ void ballHoldAt(const glm::vec3& handPos)
 	ball.vel = glm::vec3(0.0f);
 	ball.active = false;
 	ball.held = true;
-	syncBallNode();
 }
 
 // ---------------------------------------------------------------------------
@@ -120,15 +118,14 @@ void ballLaunch(const glm::vec3& from, const glm::vec3& vel, int hitter, float p
 	else if (p > 1.10f) p = 1.10f;
 	if (p < 1.00f) {
 		float u = (p - 0.90f) / 0.10f;				// 0=轻，1=中
-		if (u < 0.999f) audioPlay("hit_light", 0.78f * (1.0f - u));
-		if (u > 0.001f) audioPlay("hit_mid", 0.90f * u);
+		if (u < 0.999f) pushSfx(BALL_SFX_HIT_LIGHT, 0.78f * (1.0f - u));
+		if (u > 0.001f) pushSfx(BALL_SFX_HIT_MID, 0.90f * u);
 	}
 	else {
 		float u = (p - 1.00f) / 0.10f;				// 0=中，1=重
-		if (u < 0.999f) audioPlay("hit_mid", 0.90f * (1.0f - u));
-		if (u > 0.001f) audioPlay("hit_heavy", 0.98f * u);
+		if (u < 0.999f) pushSfx(BALL_SFX_HIT_MID, 0.90f * (1.0f - u));
+		if (u > 0.001f) pushSfx(BALL_SFX_HIT_HEAVY, 0.98f * u);
 	}
-	syncBallNode();
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +147,6 @@ void ballApplyState(const glm::vec3& pos, const glm::vec3& vel, bool active, boo
 	ball.bouncedOn[1] = bounced1;
 	ball.lastBounceSide = lastBounceSide;
 	ball.lifeTime = lifeTime;
-	syncBallNode();
 }
 
 // ---------------------------------------------------------------------------
@@ -198,8 +194,7 @@ uint32_t ballStateHash()
 void ballStep(float dt)
 {
 	if (!ball.active) {
-		syncBallNode();
-		return;
+			return;
 	}
 	if (dt > 0.033f) dt = 0.033f;			// 掉帧保护
 	ball.lifeTime += dt;
@@ -293,10 +288,9 @@ void ballStep(float dt)
 			float impact = fabsf(vyHit);
 			float g = 0.35f + impact * 0.09f;
 			if (g > 0.9f) g = 0.9f;
-			audioPlay("bounce", g);
+			pushSfx(BALL_SFX_BOUNCE, g);
 			if (ball.vel.y < 0.35f) ball.vel.y = 0.35f;	// 防止彻底贴台面
-			syncBallNode();
-			return;
+					return;
 		}
 
 		if (ev == 2) {
@@ -308,8 +302,7 @@ void ballStep(float dt)
 			ball.vel.x = v0.x * 0.35f;
 			ball.vel.y = (vyHit > 0.0f) ? (vyHit * 0.35f) : vyHit;
 			netHits++;
-			syncBallNode();
-			return;
+					return;
 		}
 
 		if (ev == 3) {
@@ -317,8 +310,7 @@ void ballStep(float dt)
 			ball.pos = glm::vec3(hit.x, BALL_RADIUS, hit.z);
 			ball.vel = glm::vec3(0.0f);
 			ball.active = false;			// 交给 Match 判分
-			syncBallNode();
-			return;
+					return;
 		}
 
 		// 本子步无碰撞：直接落到解析式算出的位置，速度精确加上重力冲量
@@ -331,7 +323,6 @@ void ballStep(float dt)
 			ball.vel.y = -fabsf(ball.vel.y) * 0.4f;
 		}
 	}
-	syncBallNode();
 }
 
 // ---------------------------------------------------------------------------

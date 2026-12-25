@@ -59,10 +59,8 @@ enum NetPktType
 	NETPKT_HELLO   = 1,		// 客机 → 主机：我要进来
 	NETPKT_WELCOME = 2,		// 主机 → 客机：进来吧，你是 1 号位
 	NETPKT_INPUTS  = 3,		// 客户端 → 主机：最近几帧的按键
-	NETPKT_BEGIN   = 4,		// 双向：开局（谁按 Enter 谁发，双方同时 matchStart）
 	NETPKT_BYE     = 5,		// 双向：我走了
 	NETPKT_SNAP    = 6,		// 主机 → 全员：一份世界快照（球位、两人、比分）
-	NETPKT_ROOM    = 8,		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
 	NETPKT_HALL    = 9,		// 双向：远程联机球馆大厅的在场/位置/邀请状态（走中继 TCP 转发）
 	NETPKT_HALL_BACK = 10,	// 双向：一方从对局返回球馆大厅，通知对面也回大厅
 	NETPKT_PING    = 12,	// 局域网 UDP：测往返延迟（信号格用）
@@ -243,18 +241,6 @@ enum NetRoomPhase
 	NET_ROOM_WAIT   = 0,	// 人还没凑齐 / 还没开局
 	NET_ROOM_PLAY   = 1		// 正在打（球馆模式打完停在这里，由玩家回球馆重新开局）
 };
-
-struct NetRoomPkt
-{
-	NetPktHeader h;			// type = NETPKT_ROOM, side = 主机座位号（0）
-	uint8_t  count;			// 房间里一共几个人
-	uint8_t  bo;			// 几局几胜：1 = 一局定胜负 / 2 = 三局两胜 / 3 = 五局三胜
-	uint8_t  phase;			// NetRoomPhase
-	uint8_t  itemMode;		// 房主建房时选的模式：0 = 经典 / 1 = 道具赛（全房跟着房主）
-	uint8_t  playing[2];	// 场上两个座位号（和快照里的含义一致）
-	NetMemberInfo m[NET_MAX_MEMBERS];
-};
-
 // ---------------------------------------------------------------------------
 // 局域网直连（UDP）的握手包：HELLO 和 WELCOME 共用这一份小结构
 // 目的：把「建房时选的模式」和「整场打几局」捎过去。

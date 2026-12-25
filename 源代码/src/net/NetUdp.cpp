@@ -27,7 +27,7 @@ bool NetUdp::wsaInit()
 
 NetUdp::NetUdp()
 	: sock(INVALID_SOCKET), havePeer(false), isHost(false), mySide(0),
-	  status(0), helloClock(0.0), beginFlag(false), beginSent(false),
+	  status(0), helloClock(0.0),
 	  hashTick(0), hashValue(0), snapNew(false), lastRecvMs(0),
 	  pingClock(0.0), rtt(-1), m_hostTable(-1), m_peerTable(-1)
 {
@@ -234,10 +234,6 @@ void NetUdp::recvAll()
 			}
 			break;
 
-		case NETPKT_BEGIN:
-			beginFlag = true;
-			break;
-
 		case NETPKT_SNAP:
 			if (n < (int)sizeof(NetSnapshotPkt)) break;
 			snapBuf = *(NetSnapshotPkt*)buf;	// 只留最新一份：旧快照没有价值
@@ -346,29 +342,6 @@ bool NetUdp::remoteInput(uint32_t tick, NetInput& out, uint32_t& hash)
 }
 
 // ---------------------------------------------------------------------------
-// 开局通知：连发三份，丢一份也还能收到
-// ---------------------------------------------------------------------------
-void NetUdp::sendBegin()
-{
-	if (status != 2) return;
-	beginSent = true;
-	NetPktHeader h;
-	h.magic = NET_MAGIC;
-	h.type = NETPKT_BEGIN;
-	h.side = (uint16_t)mySide;
-	for (int i = 0; i < 3; i++) sendToPeer(&h, sizeof(h));
-}
-
-bool NetUdp::polledBegin()
-{
-	bool b = beginFlag;
-	beginFlag = false;
-	return b;
-}
-
-// ---------------------------------------------------------------------------
-// 主机发快照：整包直接扔出去，不做重传（下一帧还有新的）
-// ---------------------------------------------------------------------------
 void NetUdp::submitSnapshot(const NetSnapshotPkt& s)
 {
 	if (status != 2) return;
@@ -423,7 +396,6 @@ void NetUdp::resetStream()
 	inBuf.clear();
 	hashTick = 0;
 	hashValue = 0;
-	beginFlag = false;
 	snapNew = false;
 	memset(&snapBuf, 0, sizeof(snapBuf));
 

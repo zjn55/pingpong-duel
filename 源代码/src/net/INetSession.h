@@ -43,11 +43,6 @@ public:
 	// 返回：bool，true = 这个 tick 的输入已经到了
 	virtual bool remoteInput(uint32_t tick, NetInput& out, uint32_t& hash) = 0;
 
-	// 通知对面「开局」（谁按 Enter 谁发；收到的一方也一起 matchStart）
-	virtual void sendBegin() = 0;
-	// 本帧是否收到了对面的「开局」
-	virtual bool polledBegin() = 0;
-
 	// ---- 主机权威用：快照 ----
 	// 主机每帧把世界拍一张发给客机；客机只收不发（默认空实现，NetNull 不用改）
 	virtual void submitSnapshot(const NetSnapshotPkt&) {}

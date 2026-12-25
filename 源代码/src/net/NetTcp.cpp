@@ -43,9 +43,9 @@ bool NetTcp::wsaInit()
 
 NetTcp::NetTcp()
 	: sock(INVALID_SOCKET), stage(ST_IDLE), status(0), mySlot(-1), boSet(2), isHost(false),
-	  errKind(0), beginFlag(false), beginSent(false), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
+	  errKind(0), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
 	  lastRecvMs(0), rtt(-1), trouble(false), pingStamp(0), hashTick(0), hashValue(0),
-	  snapNew(false), roomNew(false), matchAuthoritySlot(0), matchOpponentSlot(-1), matchId(0), hallBackFlag(false)
+	  snapNew(false), matchAuthoritySlot(0), matchOpponentSlot(-1), matchId(0), hallBackFlag(false)
 {
 	code[0] = '\0';
 	errText[0] = '\0';
@@ -477,21 +477,12 @@ void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 			if (inBuf[fromSlot].size() > 256) inBuf[fromSlot].erase(inBuf[fromSlot].begin());
 		}
 		break;
-	case NETPKT_BEGIN:
-		if (fromSlot == 0) beginFlag = true;				// 只有房主能喊开局
-		break;
 	case NETPKT_SNAP:
 		if (matchAuthoritySlot < 0 || fromSlot != matchAuthoritySlot) break;
 		if (n < (int)sizeof(NetSnapshotPkt)) break;
 		if (matchId != 0 && ((NetSnapshotPkt*)buf)->matchId != matchId) break;	// 上一场残留快照
 		snapBuf = *(NetSnapshotPkt*)buf;
 		snapNew = true;
-		break;
-	case NETPKT_ROOM:
-		if (fromSlot != 0) break;							// 成员表只认主机
-		if (n < (int)sizeof(NetRoomPkt)) break;
-		roomBuf = *(NetRoomPkt*)buf;
-		roomNew = true;
 		break;
 	case NETPKT_HALL:
 		if (fromSlot == mySlot) break;						// 自己发的不要
@@ -582,24 +573,6 @@ bool NetTcp::remoteInputFrom(int slot, uint32_t tick, NetInput& out, uint32_t& h
 	return true;
 }
 
-void NetTcp::sendBegin()
-{
-	if (status != 2) return;
-	beginSent = true;
-	NetPktHeader h;
-	h.magic = NET_MAGIC;
-	h.type = NETPKT_BEGIN;
-	h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
-	sendPacket(&h, (int)sizeof(h));      // TCP 不丢包，发一份就够
-}
-
-bool NetTcp::polledBegin()
-{
-	bool b = beginFlag;
-	beginFlag = false;
-	return b;
-}
-
 void NetTcp::submitSnapshot(const NetSnapshotPkt& s)
 {
 	if (status != 2) return;
@@ -615,26 +588,6 @@ bool NetTcp::pollSnapshot(NetSnapshotPkt& out)
 	if (!snapNew) return false;
 	out = snapBuf;
 	snapNew = false;
-	return true;
-}
-
-// 主机：把房间成员表广播给房里所有人（包括观战者）
-// 参数：r —— const NetRoomPkt&，成员表
-void NetTcp::submitRoom(const NetRoomPkt& r)
-{
-	if (status != 2) return;
-	NetRoomPkt p = r;
-	p.h.magic = NET_MAGIC;
-	p.h.type = NETPKT_ROOM;
-	p.h.side = 0;
-	sendPacket(&p, (int)sizeof(p));
-}
-
-bool NetTcp::pollRoom(NetRoomPkt& out)
-{
-	if (!roomNew) return false;
-	out = roomBuf;
-	roomNew = false;
 	return true;
 }
 
@@ -693,7 +646,6 @@ void NetTcp::clearMatchBuffers()
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();
 	snapNew = false;
 	memset(&snapBuf, 0, sizeof(snapBuf));
-	beginFlag = false;
 	hashTick = 0;
 	hashValue = 0;
 }
@@ -736,8 +688,6 @@ void NetTcp::close()
 	rxBuf.clear();
 	outBuf.clear();
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) { inBuf[i].clear(); present[i] = false; }
-	beginFlag = false;
-	roomNew = false;
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
 	if (stage != ST_ERROR) {
@@ -759,10 +709,8 @@ void NetTcp::resetStream()
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();	// 每个人上一局的 tick 全清
 	snapNew = false;	// 上一局最后一张快照，别让新一局第一帧先跳一下
 	memset(&snapBuf, 0, sizeof(snapBuf));
-	roomNew = false;	// 上一局的旧成员表也别留在新一局里用
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
-	beginFlag = false;
 	hashTick = 0;
 	hashValue = 0;
 

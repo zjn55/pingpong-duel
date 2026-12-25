@@ -1,4 +1,4 @@
-﻿// ===========================================================================
+// ===========================================================================
 // world/Scene.cpp —— 场景搭建（房间 / 球桌 / 长椅 / 吊灯 / 比分牌 / 小人）
 // ===========================================================================
 #include "Angel.h"
@@ -104,6 +104,9 @@ SceneNode* arenaRoot = NULL;
 
 // 造一个击球范围盒（定义在文件末尾；两侧各一个，颜色不同）
 static SceneNode* buildReachBox(const glm::vec3& color);
+
+// 场景里的球节点（Ball.cpp 不再持有场景指针，由场景创建并在此定义）
+SceneNode* ballNode = NULL;
 
 void buildScene()
 {
@@ -217,7 +220,9 @@ void buildScene()
 		glm::vec3(1.0f),
 		newSphere(0.032f, 20, 14), "", lookLocal.ball, 0.4f, 48.0f, 0);
 	ballNode->cullBack = 1;			// 封闭球体：背面不画
-	ballInit(ballNode);			// 交给 game/Ball 管理（位置由 ballReset 决定）
+	// 球初始收在球桌正上方（Ball 模块只管物理位置；节点位置由这里/表现层同步）
+	ballReset();
+	ballNode->position = ball.pos;
 
 	// ---- 球的落地影子（半透明圆盘）----
 	// 单独挂在场景根上、不进主绘制通道：它每帧都要按球的高度重新定位，
