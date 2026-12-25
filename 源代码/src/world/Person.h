@@ -7,7 +7,7 @@
 //   场景 → 小人 → 身体 → 髋 → 膝 → 踝 → 脚
 //
 // 外观：第 7 个展示角色「机器人·白橙」的分件 OBJ+MTL 模型（assets/models/mech_orange），
-//       挥拍 / 走路 / 站姿沿用模型展示里 MascotPose 的 4 关键姿态与日常摆臂动作。
+//       挥拍 / 走路 / 站姿采用 4 关键姿态与日常摆臂动作。
 //
 // 对外接口：
 //   buildPerson()     在指定位置造一个机甲小人，返回可操控的骨架句柄
@@ -110,7 +110,7 @@ void updateWalk(PersonRig& rig, float dx, float dz, float maxPerFrame, float dt)
 
 // ---------------------------------------------------------------------------
 // 一个关键帧的完整手臂姿势（肩三轴 / 肘 / 腕 / 拍面世界朝向 / 转腰）
-// 字段顺序与模型展示厅 MascotPose 的四关键姿态保持一致。
+// 字段顺序与四关键姿态动作保持一致。
 // ---------------------------------------------------------------------------
 struct ArmPose {
 	float shoulder, shoulderY, shoulderZ, elbow, wrist;
@@ -125,7 +125,7 @@ struct ArmPose {
 // 调试预览用：每种球取「预备 / 引拍 / 击球」三个手臂关键姿态
 extern const ArmPose SWING_KEYS[3][3];
 
-extern const float SWING_TIME;			// 一次挥拍的总时长（秒，展示厅节奏 0.78）
+extern const float SWING_TIME;			// 一次挥拍的总时长（秒，节奏 0.78）
 extern const float SWING_IMPACT_T;		// 击球瞬间在挥拍里的进度（0~1，0.47）
 extern const float SWING_FOLLOW_T;		// 随挥最大幅度在挥拍里的进度（0~1，0.75）
 

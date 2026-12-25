@@ -1,7 +1,7 @@
 // ===========================================================================
 // world/PersonBuild.cpp —— 橙白机甲角色建模
-//   外观：模型展示第 7 个角色「机器人·白橙」的分件 OBJ+MTL（assets/models/mech_orange）
-//   骨架：展示厅 buildModelStriker 的关节尺寸（髋 .492 / 大腿 .245 / 小腿 .245 /
+//   外观：「机器人·白橙」的分件 OBJ+MTL（assets/models/mech_orange）
+//   骨架：buildModelStriker 的关节尺寸（髋 .492 / 大腿 .245 / 小腿 .245 /
 //         肩 ±.156, .772 / 肘 .1736/.1984 / 腕 .1612/.18848 / 头 .894），
 //         与游戏原角色同为 PERSON_SCALE=1.35，判定盒高度 / IK 范围兼容；
 //   球拍：直拍握法，拍面在球拍节点 +Y 侧（paddleFaceLocalY 记录真实拍面中心）。
@@ -134,7 +134,7 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 			<< "torso.obj (机甲模型资源未部署，角色将只有骨架)" << std::endl;
 	}
 
-	// 骨架尺寸（与模型展示厅 buildModelStriker 一致）
+	// 骨架尺寸（与 buildModelStriker 一致）
 	const float thighLen = 0.245f, shinLen = 0.245f, hipY = 0.492f, hipX = 0.062f;
 	const float shoulderX = 0.156f, shoulderY = 0.772f;
 	const float elbowYR = -0.1736f, elbowYL = -0.1984f;
@@ -195,7 +195,7 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	}
 	rig.lShoulder = lSh; rig.lElbow = lEl; rig.lWrist = lWr;
 
-	// 手指 / 手掌颜色（与展示厅同一份 hand_color.txt）
+	// 手指 / 手掌颜色（读取 hand_color.txt）
 	glm::vec3 gloveCol(0.13f, 0.16f, 0.22f);
 	{
 		std::ifstream gcf((std::string(MECH_MODEL_DIR) + "hand_color.txt").c_str());
@@ -204,7 +204,7 @@ PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec
 	}
 	const glm::vec3 fingerCol = gloveCol * 1.25f;
 
-	// 球拍（直拍握法）：与展示厅 buildModelStriker 同一套几何
+	// 球拍（直拍握法）：与 buildModelStriker 同一套几何
 	// 节点先放大 armScale 补偿原肩节点缩放，再整体缩到 0.74 倍避免拍面比头大
 	const float paddleScale = armScale * 0.74f;
 	SceneNode* paddle = addNode("球拍", rWr, glm::vec3(0.0f, -0.030f * armScale, -0.020f * armScale),
