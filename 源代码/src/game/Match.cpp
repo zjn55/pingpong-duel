@@ -2267,7 +2267,7 @@ void matchStart()
 	if (playerRig.root != NULL) playerRig.root->rotation.y = 0.0f;
 	if (aiRig.root != NULL) aiRig.root->rotation.y = 180.0f;
 	lookApplyFaces();				// 联机时开局前刚收到对面外观，这里确保脸是对的
-	lookApplyBodies();				// 身体颜色同理（单机 AI 固定原木色，我方 = 外观页选的颜色）
+	lookApplyBodies();				// 球衣颜色同理（单机 AI 固定红色球衣，我方 = 外观页选的颜色）
 
 	updatePlayCamera();
 

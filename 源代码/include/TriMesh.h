@@ -16,6 +16,18 @@ typedef struct vIndex {
 	vIndex(int ix, int iy, int iz) : x(ix), y(iy), z(iz) {}
 } vec3i;
 
+// 放样截面：给「沿轴逐层变化」的自定义曲面网格用。
+//   center —— 该层截面中心（沿放样轴的坐标生效）
+//   halfA / halfB —— 截面内两个半轴（LoftY: X/Z；LoftZ: X/Y）
+//   power —— 超椭圆指数（2 = 椭圆，2.2~2.8 = 略带方圆感，适合衣身/鞋底）
+struct LoftSection {
+	glm::vec3 center;
+	float halfA, halfB, power;
+	LoftSection() : center(0.0f), halfA(0.0f), halfB(0.0f), power(2.0f) {}
+	LoftSection(const glm::vec3& c, float a, float b, float p = 2.0f)
+		: center(c), halfA(a), halfB(b), power(p) {}
+};
+
 class TriMesh
 {
 public:
@@ -89,6 +101,11 @@ public:
 
 	// 生成球体（半径、经线数、纬线数）
 	void generateSphere(float radius, int slices, int stacks);
+
+	// 生成自定义放样网格：截面沿 Y 轴 / Z 轴排列，截面形状为可调超椭圆。
+	// 用途：人物躯干、四肢、头发、鞋等曲面造型，不再依赖球/椭球拼装。
+	void generateLoftY(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd);
+	void generateLoftZ(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd);
 
 	// 生成球面贴片：一块贴在半径 R 的球面上、朝 -Z 的小圆片（脸）
 	// 顶点就落在球面上（不平面化），所以贴在头上不会翘边；

@@ -19,7 +19,7 @@
 struct Look
 {
 	int       avatar = 0;						// 头像编号 0..7（assets/avatars/av0..7.png）
-	glm::vec3 body   = glm::vec3(0.84f, 0.66f, 0.43f);	// 木偶人身体颜色（默认原木色）
+	glm::vec3 body   = glm::vec3(0.15f, 0.42f, 0.82f);	// 球衣主色（默认蓝色）
 	glm::vec3 ball   = glm::vec3(1.0f);			// 球颜色
 	glm::vec3 trail  = glm::vec3(1.0f);			// 拖尾颜色
 };
@@ -29,7 +29,7 @@ extern Look lookRemote;			// 联机对面 / 单机里的 AI
 
 // ---- 可选的颜色表（菜单里画成一排色块，点击即选）----
 extern const int LOOK_SWATCH_COUNT;				// 6
-extern const glm::vec3 BODY_SWATCH[6];			// 身体颜色：原木 / 红 / 蓝 / 绿 / 黄 / 紫
+extern const glm::vec3 BODY_SWATCH[6];			// 身体颜色：蓝 / 红 / 绿 / 黄 / 紫 / 青
 extern const glm::vec3 BALL_SWATCH[6];			// 球色：白 / 橙 / 青 / 粉 / 绿 / 紫
 extern const glm::vec3 TRAIL_SWATCH[6];			// 拖尾：青 / 橙 / 粉 / 绿 / 金 / 蓝紫
 
@@ -66,8 +66,8 @@ void lookApplyBall(int ownerSide);
 void lookApplyFaces();
 
 // ---------------------------------------------------------------------------
-// 把本机选的身体颜色刷到自己的木偶人身上（球馆里的角色 + 比赛里的我方小人）：
-//   · 单机里 AI 小人固定用原木色；
+// 把本机选的球衣主色刷到自己的角色身上（球馆里的角色 + 比赛里的我方小人）：
+//   · 单机里 AI 小人固定用红色球衣，和默认蓝色本机区分开；
 //   · 联机里对面小人用对面的身体颜色（lookRemote.body）。
 // 参数：无。在外观页选了身体颜色、开局前、联机收到对面外观时调。
 // ---------------------------------------------------------------------------

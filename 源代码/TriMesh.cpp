@@ -641,6 +641,143 @@ void TriMesh::generateSphere(float radius, int slices, int stacks)
 }
 
 // ---------------------------------------------------------------------------
+// 超椭圆截面坐标：power=2 时是普通椭圆；>2 略方（衣身 / 鞋底），<2 略尖。
+// ---------------------------------------------------------------------------
+static float superEllipseCoord(float v, float power)
+{
+	float e = 2.0f / power;
+	if (v >= 0.0f) return powf(v, e);
+	return -powf(-v, e);
+}
+
+// ---------------------------------------------------------------------------
+// 放样曲面（截面沿 Y 轴由下到上排列）：每层截面是一个带圆角/方圆感的超椭圆。
+// 参数：
+//   sections —— const std::vector<LoftSection>&，从下到上至少 2 层截面
+//   slices   —— int，每层截面分成多少段（建议 12~28）
+//   capStart / capEnd —— bool，底 / 顶端是否封口（封口是一圈三角扇）
+// 说明：只生成平滑曲面，法向量用 TriMesh::computeVertexNormals() 自动算。
+// ---------------------------------------------------------------------------
+void TriMesh::generateLoftY(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd)
+{
+	cleanData();
+	const int n = (int)sections.size();
+	if (n < 2) return;
+	if (slices < 6) slices = 6;
+
+	for (int i = 0; i < n; i++) {
+		const LoftSection& s = sections[i];
+		float power = s.power < 1.0f ? 1.0f : s.power;
+		for (int j = 0; j < slices; j++) {
+			float a = 2.0f * (float)M_PI * (float)j / (float)slices;
+			float x = s.halfA * superEllipseCoord(cosf(a), power);
+			float z = s.halfB * superEllipseCoord(sinf(a), power);
+			vertex_positions.push_back(glm::vec3(s.center.x + x, s.center.y, s.center.z + z));
+			vertex_colors.push_back(glm::vec3(1.0f));
+			vertex_textures.push_back(glm::vec2((float)j / (float)slices, (float)i / (float)(n - 1)));
+		}
+	}
+	for (int i = 0; i + 1 < n; i++) {
+		for (int j = 0; j < slices; j++) {
+			int a = i * slices + j;
+			int b = i * slices + (j + 1) % slices;
+			int c = (i + 1) * slices + j;
+			int d = (i + 1) * slices + (j + 1) % slices;
+			// 截面按 +Y 递增时，这个绕序让法向朝外
+			faces.push_back(vec3i(a, c, b));
+			faces.push_back(vec3i(b, c, d));
+		}
+	}
+	if (capStart) {
+		int centerIdx = (int)vertex_positions.size();
+		vertex_positions.push_back(sections[0].center);
+		vertex_colors.push_back(glm::vec3(1.0f));
+		vertex_textures.push_back(glm::vec2(0.5f, 0.5f));
+		for (int j = 0; j < slices; j++) {
+			faces.push_back(vec3i(centerIdx, j, (j + 1) % slices));
+		}
+	}
+	if (capEnd) {
+		int centerIdx = (int)vertex_positions.size();
+		vertex_positions.push_back(sections[n - 1].center);
+		vertex_colors.push_back(glm::vec3(1.0f));
+		vertex_textures.push_back(glm::vec2(0.5f, 0.5f));
+		int base = (n - 1) * slices;
+		for (int j = 0; j < slices; j++) {
+			faces.push_back(vec3i(centerIdx, base + (j + 1) % slices, base + j));
+		}
+	}
+
+	computeVertexNormals();
+	normal_index = faces;
+	color_index = faces;
+	texture_index = faces;
+	storeFacesPoints();
+}
+
+// ---------------------------------------------------------------------------
+// 放样曲面（截面沿 Z 轴从前往后排列）：每层截面是 XY 平面内的超椭圆。
+// 用在运动鞋（鞋头→鞋跟）、球拍面板这类沿前后方向延伸的造型。
+// 参数含义同 generateLoftY。
+// ---------------------------------------------------------------------------
+void TriMesh::generateLoftZ(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd)
+{
+	cleanData();
+	const int n = (int)sections.size();
+	if (n < 2) return;
+	if (slices < 6) slices = 6;
+
+	for (int i = 0; i < n; i++) {
+		const LoftSection& s = sections[i];
+		float power = s.power < 1.0f ? 1.0f : s.power;
+		for (int j = 0; j < slices; j++) {
+			float a = 2.0f * (float)M_PI * (float)j / (float)slices;
+			float x = s.halfA * superEllipseCoord(cosf(a), power);
+			float y = s.halfB * superEllipseCoord(sinf(a), power);
+			vertex_positions.push_back(glm::vec3(s.center.x + x, s.center.y + y, s.center.z));
+			vertex_colors.push_back(glm::vec3(1.0f));
+			vertex_textures.push_back(glm::vec2((float)j / (float)slices, (float)i / (float)(n - 1)));
+		}
+	}
+	for (int i = 0; i + 1 < n; i++) {
+		for (int j = 0; j < slices; j++) {
+			int a = i * slices + j;
+			int b = i * slices + (j + 1) % slices;
+			int c = (i + 1) * slices + j;
+			int d = (i + 1) * slices + (j + 1) % slices;
+			// 截面按 +Z 递增时，这个绕序让法向朝外
+			faces.push_back(vec3i(a, b, c));
+			faces.push_back(vec3i(b, d, c));
+		}
+	}
+	if (capStart) {
+		int centerIdx = (int)vertex_positions.size();
+		vertex_positions.push_back(sections[0].center);
+		vertex_colors.push_back(glm::vec3(1.0f));
+		vertex_textures.push_back(glm::vec2(0.5f, 0.5f));
+		for (int j = 0; j < slices; j++) {
+			faces.push_back(vec3i(centerIdx, (j + 1) % slices, j));
+		}
+	}
+	if (capEnd) {
+		int centerIdx = (int)vertex_positions.size();
+		vertex_positions.push_back(sections[n - 1].center);
+		vertex_colors.push_back(glm::vec3(1.0f));
+		vertex_textures.push_back(glm::vec2(0.5f, 0.5f));
+		int base = (n - 1) * slices;
+		for (int j = 0; j < slices; j++) {
+			faces.push_back(vec3i(centerIdx, base + j, base + (j + 1) % slices));
+		}
+	}
+
+	computeVertexNormals();
+	normal_index = faces;
+	color_index = faces;
+	texture_index = faces;
+	storeFacesPoints();
+}
+
+// ---------------------------------------------------------------------------
 // 球面贴片（给小人贴脸用）
 // 平面圆片贴在球头上会翘边、侧面能看到缝，所以顶点直接落在球面上：
 //   z = -sqrt(R² - r²)

@@ -474,9 +474,11 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 	if (action > 2) action = 2;
 
 	// 纵深：保留三种动作原来的落点区别（高球深、正常居中、扣杀短而陡），
-	// 再由连续力度放大/缩短；时机偏早偏短、偏晚偏长也会微调，但最终落点夹在台内，
+	// 再由连续力度小幅放大/缩短（削弱力度对深度的放大，避免高力度正常击球过快）；
+	// 时机偏早偏短、偏晚偏长也会微调，但最终落点夹在台内，
 	// 不允许因为一次偏晚的击球直接把球送出桌面（旧版可推到 1.85m，是偶发「飞出桌面」的来源）。
-	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1]) * power;
+	float depth = randRange(ACTION_DEPTH[action][0], ACTION_DEPTH[action][1])
+		* (1.0f + 0.4f * (power - 1.0f));
 	if (depth > 1.18f) depth = 1.18f;			// 给时机误差留出台面余量
 	if (depth < 0.20f) depth = 0.20f;
 	depth += depthDelta;
@@ -509,7 +511,7 @@ glm::vec3 solveShotByTiming(const glm::vec3& from, int side, int action, int zon
 		apex = TABLE_HEIGHT + ACTION_APEX[2] + 0.02f;
 	}
 	else {
-		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.30f;	// 正常：中等弧线
+		apex = TABLE_HEIGHT + ACTION_APEX[1] - (power - 1.0f) * 0.12f;	// 正常：力度只轻微压低弧顶，避免高力度时速度过快
 		// 贴台低球正常平打：击球点越接近台面，弧顶越低越平，避免看起来像在高抛；
 		// 正常高度来球（约 0.95m 以上）仍保持原版弧顶不变。
 		float low = (TABLE_HEIGHT + 0.19f - from.y) / 0.19f;	// 0.95m→0，0.76m→1

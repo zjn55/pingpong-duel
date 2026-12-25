@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// world/Person.h —— 方块小人（骨架 + 姿势 + 走位）
+// world/Person.h —— 运动装扮角色（骨架 + 姿势 + 走位）
 //
 // 层级（最深 6 层）：
 //   场景 → 小人 → 肩 → 肘 → 腕 → 球拍
@@ -21,9 +21,9 @@
 #include <string>
 #include <vector>
 
-// 木偶人身上会跟着「身体颜色」变色的部件：
-//   node  —— 部件网格节点（椭球 / 头）
-//   shade —— 相对身体主色的明暗系数（1 = 主体色，<1 = 关节、手脚等压暗）
+// 角色身上会跟着「球衣主色」变色的部件（球衣 / 短裤 / 袜口 / 鞋后跟等）：
+//   node  —— 部件网格节点
+//   shade —— 相对球衣主色的明暗系数（1 = 球衣主色，<1 = 短裤、配饰等压暗）
 struct PersonBodyPart {
 	SceneNode* node;
 	float      shade;
@@ -132,10 +132,10 @@ void setFaceAvatar(PersonRig& rig, int idx);
 void setFaceAiLevel(PersonRig& rig, int level);
 
 // ---------------------------------------------------------------------------
-// 换身体颜色：木偶人全身（头、躯干、四肢）按 bodyColor 重新上色，关节和手脚按固定明暗压暗
-//   rig       —— PersonRig&，要换色的小人（buildPerson 时会登记好可换色部件）
-//   bodyColor —— const glm::vec3&，身体主色（RGB 0~1），默认原木色
-// 说明：只改部件网格的 baseColor，不碰骨架节点位置 / 关节角，判定和动画完全不受影响。
+// 换球衣主色：球衣、短裤、袜口和鞋后跟按 bodyColor 重新上色，皮肤 / 头发 / 球袜保持原色
+//   rig       —— PersonRig&，要换色的角色（buildPerson 时会登记好可换色部件）
+//   bodyColor —— const glm::vec3&，球衣主色（RGB 0~1），默认蓝色
+// 说明：只改衣服部件的 baseColor，不碰骨架节点位置 / 关节角，判定和动画完全不受影响。
 // ---------------------------------------------------------------------------
 void setBodyColor(PersonRig& rig, const glm::vec3& bodyColor);
 

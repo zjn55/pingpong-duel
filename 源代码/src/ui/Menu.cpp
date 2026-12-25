@@ -91,7 +91,7 @@ static Rect netBtn[4];			// 联机中心：只用到 [3]（返回）
 static Rect lookBtn[8];			// 8 个表情头像
 static Rect ballSw[6];			// 球色色块
 static Rect trailSw[6];			// 拖尾色色块
-static Rect bodySw[6];			// 木偶人身体颜色色块
+static Rect bodySw[6];			// 球衣主色色块
 static Rect lookBack;			// 外观页的返回
 static Rect helpBtn;			// 右上角「?」操作说明按钮
 static Rect helpTutBtn;		// 操作说明面板底部的「新手教程」按钮（面板画的时候算，点击时用）
@@ -3124,7 +3124,7 @@ bool menuClick(double x, double y)
 				return true;
 			}
 		}
-		// 选身体颜色：立刻刷到自己木偶人身上（球馆里 / 比赛里 / 联机对局都生效）
+		// 选球衣主色：立刻刷到自己角色身上（球馆里 / 比赛里 / 联机对局都生效）
 		for (int i = 0; i < LOOK_SWATCH_COUNT; i++) {
 			if (bodySw[i].has(x, y)) {
 				lookLocal.body = BODY_SWATCH[i];

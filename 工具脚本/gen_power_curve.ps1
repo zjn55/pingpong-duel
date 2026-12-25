@@ -5,7 +5,7 @@
 Add-Type -AssemblyName System.Drawing
 
 $W = 1500; $H = 960
-$outPath = Join-Path $PSScriptRoot '..\击球力度曲线.png'
+$outPath = Join-Path $PSScriptRoot '..\docs\images\击球力度曲线.png'
 
 $bmp = New-Object System.Drawing.Bitmap $W, $H
 $g = [System.Drawing.Graphics]::FromImage($bmp)

@@ -31,11 +31,7 @@ $srvOut = Join-Path $out "服务器"
 New-Item -ItemType Directory -Force -Path $srvOut | Out-Null
 Copy-Item (Join-Path $root "服务器\relay_server.py") $srvOut -Force
 Copy-Item (Join-Path $root "服务器\启动中继.bat")    $srvOut -Force
-Copy-Item (Join-Path $root "服务器\一键开房.bat")    $srvOut -Force
-Copy-Item (Join-Path $root "服务器\一键开房.ps1")    $srvOut -Force
-Copy-Item (Join-Path $root "远程联机使用说明.md")    $out  -Force
-# 根目录放一个快捷入口，解压后双击就能开房，不用进 服务器 文件夹
-Copy-Item (Join-Path $root "一键开房.bat")          $out  -Force
+Copy-Item (Join-Path $root "docs\远程联机使用说明.md") $out  -Force
 
 # 4. 压缩（顶层带一个文件夹，解压后不会散落一地）
 if (Test-Path $zip) { Remove-Item $zip -Force }
