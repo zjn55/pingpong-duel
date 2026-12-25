@@ -254,9 +254,9 @@ void resolveHit(int side)
 
 	float progress = 1.0f - ps.swing / SWING_TIME;
 
-	// 发球：球还握在手里，挥到固定击球点就从手心起飞
+	// 发球：球还握在手里，挥到击球瞬间（47%）就从手心起飞
 	if (ps.pendingServe) {
-		if (progress < 0.42f) return;
+		if (progress < SWING_IMPACT_T) return;
 		glm::vec3 from = ball.pos;
 		// 发球不判按下时机，固定用原正常击球的 100% 力度（0.90~1.10 的中间基准）；
 		// 道具「力量 +30%」：发球也吃这个倍率；发球仍走两跳轨迹（先己方台面、再对方台面）

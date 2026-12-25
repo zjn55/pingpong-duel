@@ -115,6 +115,19 @@ public:
 	void readOff(const std::string& filename);
 	void readObj(const std::string& filename);
 
+	// ---- 通用模型加载通道：Wavefront OBJ + MTL ----
+	// 读入一个 OBJ（v/vt/vn/f/mtllib/usemtl），按材质拆成若干组，
+	// 每组一个独立 TriMesh + Kd 颜色 / Ks 高光 / Ns 指数；材质名以 glow 开头视为自发光。
+	struct ObjGroup {
+		std::string material;
+		glm::vec3   color;
+		float       specular;
+		float       shininess;
+		int         unlit;
+		TriMesh*    mesh;			// 归调用方所有（addMeshNode 会登记释放）
+	};
+	static bool loadObjGroups(const std::string& filename, std::vector<ObjGroup>& out);
+
 	// 将读取的顶点根据三角面片上的顶点下标逐个加入
 	// 要传递给GPU的points等容器内
 	void storeFacesPoints();

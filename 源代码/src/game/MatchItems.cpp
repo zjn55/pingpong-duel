@@ -46,7 +46,9 @@ void applyPaddleScale(int side)
 	PersonRig& rig = rigOf(side);
 	if (rig.paddle == NULL) return;
 	float k = stateOf(side).paddleScale;
-	rig.paddle->scale = glm::vec3(k, k, 1.0f);
+	// 乘在拍子初始缩放上：机甲拍子节点自带 0.9176 缩放，道具效果结束后能回到原大小
+	float bx = (rig.paddleBaseScale > 1e-5f) ? rig.paddleBaseScale : 1.0f;
+	rig.paddle->scale = glm::vec3(bx * k, bx * k, bx);
 }
 // ---------------------------------------------------------------------------
 // 按「还剩几个得分回合」重算一方的拍子大小和击球力度，然后同步到模型上

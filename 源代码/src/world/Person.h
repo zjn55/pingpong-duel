@@ -1,18 +1,22 @@
 #pragma once
 // ===========================================================================
-// world/Person.h —— 运动装扮角色（骨架 + 姿势 + 走位）
+// world/Person.h —— 橙白机甲角色（骨架 + 姿势 + 走位）
 //
-// 层级（最深 6 层）：
-//   场景 → 小人 → 肩 → 肘 → 腕 → 球拍
-//   场景 → 小人 → 髋 → 膝 → 踝 → 脚
+// 层级（最深 7 层）：
+//   场景 → 小人 → 身体（转腰/倾斜） → 肩 → 肘 → 腕 → 球拍
+//   场景 → 小人 → 身体 → 髋 → 膝 → 踝 → 脚
+//
+// 外观：第 7 个展示角色「机器人·白橙」的分件 OBJ+MTL 模型（assets/models/mech_orange），
+//       挥拍 / 走路 / 站姿沿用模型展示里 MascotPose 的 4 关键姿态与日常摆臂动作。
 //
 // 对外接口：
-//   buildPerson()   在指定位置造一个小人，返回可操控的骨架句柄
-//   poseArm()       摆持拍臂（肩抬头 / 肩侧摆 / 肘 / 腕）
-//   poseLegs()      摆腿（前后步 / 侧移碎步）
-//   updateWalk()    按这一帧的实际位移推进步态
-//   animateSwing()  三段式挥拍动画（引拍 → 击球 → 随挥）
-//   paddleWorldPos()拍面中心的世界坐标（判定与渲染同源）
+//   buildPerson()     在指定位置造一个机甲小人，返回可操控的骨架句柄
+//   poseArm()         摆持拍臂（肩三轴 / 肘 / 腕）与直拍握法
+//   poseStrokeArm()   按完整 ArmPose 摆持拍臂 + 拍面世界朝向
+//   poseLegs()        摆腿（前后步 / 侧移碎步）
+//   updateWalk()      按这一帧的实际位移推进步态
+//   animateSwing()    四关键姿态挥拍动画（预备 → 引拍 → 击球 → 随挥）
+//   paddleWorldPos()  球拍节点原点世界坐标（判定盒参考）
 // ===========================================================================
 
 #include "Angel.h"
@@ -31,7 +35,8 @@ struct PersonBodyPart {
 
 // 一个可动的骨架：所有关节指针 + 步态状态
 struct PersonRig {
-	SceneNode* root;		// 小人根节点（脚底为原点）
+	SceneNode* root;		// 小人根节点（脚底为原点；外部只改它的位置与朝向 yaw）
+	SceneNode* body;		// 身体转轴（转腰 bodyYaw / 前倾 / 侧倾都作用在这里，不抢 root 的朝向）
 	SceneNode* thighL;		// 左大腿（绕 X 前后摆 / 绕 Z 侧摆）
 	SceneNode* shinL;		// 左小腿（膝盖）
 	SceneNode* footL;		// 左脚
@@ -41,11 +46,13 @@ struct PersonRig {
 	SceneNode* shoulder;	// 持拍侧上臂（肩关节）
 	SceneNode* elbow;		// 前臂（肘关节）
 	SceneNode* wrist;		// 手腕关节
-	SceneNode* paddle;		// 球拍
-	SceneNode* torso;		// 躯干（胸前贴校徽用）
-	SceneNode* face;		// 脸（贴在头上的球面贴片，贴图 = 玩家选的头像）
-	SceneNode* lShoulder;	// 左肩（不持拍那只手，走路摆臂 / 挥拍配平用）
+	SceneNode* paddle;		// 球拍（握把）
+	SceneNode* torso;		// 躯干（胸前徽章用）
+	SceneNode* head;		// 头（抬头看前方 / 转腰反向补偿）
+	SceneNode* face;		// 头像贴片（机甲胸前徽章，贴图 = 玩家选的头像）
+	SceneNode* lShoulder;	// 左肩（不持拍那只手）
 	SceneNode* lElbow;		// 左肘
+	SceneNode* lWrist;		// 左腕
 	// ---- 走位 / 发力时的身体律动（角度：度；位移：米；都是平滑后的当前值）----
 	float walkPhase;		// 走路相位（按走过的距离累加）
 	float walkAmount;		// 走的幅度 0~1（平滑过）
@@ -54,32 +61,34 @@ struct PersonRig {
 	float bodyLeanFwd;		// 身体前倾（正 = 往前压）
 	float bodyLeanSide;		// 身体侧倾（正 = 往自己的右边压）
 	float bodyDrop;			// 重心下沉（正 = 往下沉，单位米）
+	float bodyYawDeg;		// 转腰角（度，相对朝向；挥拍关键帧驱动）
 	float idlePhase;		// 站定时的呼吸计时（秒）
-	float lShX, lShZ, lElX;	// 左臂当前角度（肩抬头 / 肩侧摆 / 肘弯）
-	std::vector<PersonBodyPart> bodyParts;	// 会被 setBodyColor 改色的身体部件
+	float lShX, lShY, lShZ, lElX, lWrX;	// 左臂当前角度（肩三轴 / 肘 / 腕）
+	float paddleBaseScale;	// 拍子节点初始缩放（道具放大/缩小时乘在它上面）
+	float paddleFaceLocalY;	// 拍面中心在球拍节点局部 Y 方向上的位置（米）
+	std::vector<PersonBodyPart> bodyParts;	// 会被 setBodyColor 改色的部件（机甲保留原配色，列表为空）
 
-	PersonRig() : root(NULL), thighL(NULL), shinL(NULL), footL(NULL),
+	PersonRig() : root(NULL), body(NULL), thighL(NULL), shinL(NULL), footL(NULL),
 		thighR(NULL), shinR(NULL), footR(NULL),
-		shoulder(NULL), elbow(NULL), wrist(NULL), paddle(NULL), torso(NULL), face(NULL),
-		lShoulder(NULL), lElbow(NULL),
+		shoulder(NULL), elbow(NULL), wrist(NULL), paddle(NULL), torso(NULL), head(NULL), face(NULL),
+		lShoulder(NULL), lElbow(NULL), lWrist(NULL),
 		walkPhase(0.0f), walkAmount(0.0f), walkLateral(0.0f), walkFwd(0.0f),
-		bodyLeanFwd(0.0f), bodyLeanSide(0.0f), bodyDrop(0.0f), idlePhase(0.0f),
-		lShX(16.0f), lShZ(-6.0f), lElX(78.0f) {}
+		bodyLeanFwd(0.0f), bodyLeanSide(0.0f), bodyDrop(0.0f), bodyYawDeg(0.0f), idlePhase(0.0f),
+		lShX(10.0f), lShY(6.0f), lShZ(-15.0f), lElX(32.0f), lWrX(-6.0f),
+		paddleBaseScale(1.0f), paddleFaceLocalY(-0.07f) {}
 };
 
 // ---------------------------------------------------------------------------
 // 身体律动：走位时的前倾 / 侧倾 / 每步一沉 + 左臂反向摆动；
-// 挥拍时的发力前压 / 下沉 / 左臂配平；站定时轻微呼吸起伏
+// 挥拍时按 4 关键姿态直接写全身；站定时轻微呼吸起伏
 // 参数：
-//   rig       —— PersonRig&，要摆的小人（会改 root 的 rotation.x / z，以及左臂节点）
-//   swingType —— int，-1 = 这一帧没在挥拍；否则 0 放高球 / 1 正常 / 2 扣杀
+//   rig       —— PersonRig&，要摆的小人（会改 body 转轴的旋转与左臂节点）
+//   swingType —— int，-1 = 这一帧没在挥拍；否则 0 放高球 / 1 扣杀 / 2 普通击球
 //   swingT    —— float，挥拍进度 0~1（只在 swingType >= 0 时看）
 //   dt        —— float，这一帧的时间（秒），用来做状态平滑，避免姿势瞬跳
-//   playMode  —— bool，true = 对局中（乒乓球准备姿势：屈膝压重心、两臂弯在身前、走位带运动感）；
-//                false = 日常走路（身体直立，左右手各自与同侧腿反相前后自然摆动，肘随摆幅微屈）
+//   playMode  —— bool，true = 对局中（乒乓球准备姿势：屈膝压重心、左臂自然垂下）；
+//                false = 日常走路（身体直立，左右手各自与同侧腿反相自然摆动）
 // 返回值：float，这一帧根节点该加的竖直偏移（米，负数 = 重心下沉；调用方加在 root->position.y 上）
-// 说明：只转根节点（脚底为轴）和左臂 /（日常模式下的）右臂，不碰持拍臂关节和节点位置——
-//       对局中手臂 IK、判定盒、球拍世界坐标完全不受影响。
 // ---------------------------------------------------------------------------
 float poseBody(PersonRig& rig, int swingType, float swingT, float dt, bool playMode = true);
 
@@ -92,23 +101,36 @@ extern const float WRIST_BASE;
 PersonRig buildPerson(const std::string& name, SceneNode* parent, const glm::vec3& position,
 	const glm::vec3& shirtColor, float faceYaw);
 
-void poseArm(PersonRig& rig, float shoulderDeg, float elbowDeg, float wristDeg, float shoulderZ = 0.0f);
+void poseArm(PersonRig& rig, float shoulderDeg, float elbowDeg, float wristDeg,
+	float shoulderZ = 0.0f, float shoulderY = 0.0f);
 
 void poseLegs(PersonRig& rig, float amount, float lateral = 0.0f);
 
 void updateWalk(PersonRig& rig, float dx, float dz, float maxPerFrame, float dt);
 
 // ---------------------------------------------------------------------------
-// 挥拍动作：0 = 放高球（下→上挑）、1 = 扣杀（上→下压）、2 = 普通击球（右下→左上）
+// 一个关键帧的完整手臂姿势（肩三轴 / 肘 / 腕 / 拍面世界朝向 / 转腰）
+// 字段顺序与模型展示厅 MascotPose 的四关键姿态保持一致。
 // ---------------------------------------------------------------------------
-struct ArmPose { float shoulder, shoulderZ, elbow, wrist; };
+struct ArmPose {
+	float shoulder, shoulderY, shoulderZ, elbow, wrist;
+	float paddlePitch, paddleYaw, paddleRoll, bodyYaw;
+	ArmPose()
+		: shoulder(0.0f), shoulderY(0.0f), shoulderZ(0.0f), elbow(0.0f), wrist(0.0f),
+		  paddlePitch(0.0f), paddleYaw(0.0f), paddleRoll(0.0f), bodyYaw(0.0f) {}
+	ArmPose(float sh, float shZ, float el, float wr)
+		: shoulder(sh), shoulderY(0.0f), shoulderZ(shZ), elbow(el), wrist(wr),
+		  paddlePitch(0.0f), paddleYaw(0.0f), paddleRoll(0.0f), bodyYaw(0.0f) {}
+};
+// 调试预览用：每种球取「预备 / 引拍 / 击球」三个手臂关键姿态
 extern const ArmPose SWING_KEYS[3][3];
 
-extern const float SWING_TIME;			// 一次挥拍的总时长（秒）
-extern const float SWING_IMPACT_T;		// 击球瞬间在挥拍里的进度（0~1，0.42）
-extern const float SWING_FOLLOW_T;		// 随挥最大幅度在挥拍里的进度（0~1，0.62）
+extern const float SWING_TIME;			// 一次挥拍的总时长（秒，展示厅节奏 0.78）
+extern const float SWING_IMPACT_T;		// 击球瞬间在挥拍里的进度（0~1，0.47）
+extern const float SWING_FOLLOW_T;		// 随挥最大幅度在挥拍里的进度（0~1，0.75）
 
 void animateSwing(PersonRig& rig, float& timer, int type, float dt);
+void poseStrokeArm(PersonRig& rig, const ArmPose& p);
 
 // 挥拍进行到「击球瞬间」的进度（0~1，1 = 已经过了击球点）
 float swingImpactT(float timer);

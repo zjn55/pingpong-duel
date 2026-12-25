@@ -1,4 +1,6 @@
 #include "TriMesh.h"
+#include <map>
+#include <cstdlib>
 
 // 一些基础颜色
 const glm::vec3 basic_colors[8] = {
@@ -1026,4 +1028,177 @@ void Light::setAttenuation(float _constant, float _linear, float _quadratic)
 float Light::getConstant() { return constant; };
 float Light::getLinear() { return linear; };
 float Light::getQuadratic() { return quadratic; };
+
+// ===========================================================================
+// OBJ + MTL 分组加载（机甲角色分件模型用）
+//   filename —— .obj 路径，同目录通过 mtllib 引用 .mtl
+//   out      —— 按材质拆好的网格组，调用方负责把每组挂成场景节点
+// 支持 v/vt/vn/f（任意多边形扇形三角化、负索引、v//vn）、usemtl 分组、Kd/Ks/Ns。
+// ===========================================================================
+bool TriMesh::loadObjGroups(const std::string& filename, std::vector<ObjGroup>& out)
+{
+	out.clear();
+	std::ifstream fin(filename.c_str());
+	if (!fin) {
+		std::cout << "MODEL LOAD ERROR: cannot open " << filename << std::endl;
+		return false;
+	}
+
+	std::string dir;
+	size_t slash = filename.find_last_of("/\\");
+	if (slash != std::string::npos) dir = filename.substr(0, slash + 1);
+
+	struct MatDef { glm::vec3 color; float specular; float shininess; };
+	std::map<std::string, MatDef> mats;
+	auto loadMtl = [&](const std::string& path) {
+		std::ifstream mf(path.c_str());
+		if (!mf) return;
+		std::string ln, nm;
+		while (std::getline(mf, ln)) {
+			std::istringstream ss(ln);
+			std::string k; ss >> k;
+			if (k == "newmtl") {
+				ss >> nm;
+				MatDef md; md.color = glm::vec3(0.8f); md.specular = 0.2f; md.shininess = 16.0f;
+				mats[nm] = md;
+			}
+			else if (k == "Kd") {
+				float r, g, b; ss >> r >> g >> b;
+				if (!nm.empty()) mats[nm].color = glm::vec3(r, g, b);
+			}
+			else if (k == "Ks") {
+				float r, g, b; ss >> r >> g >> b;
+				if (!nm.empty()) mats[nm].specular = (r + g + b) / 3.0f;
+			}
+			else if (k == "Ns") {
+				float s; ss >> s;
+				if (!nm.empty()) mats[nm].shininess = s;
+			}
+		}
+	};
+
+	std::vector<glm::vec3> P, N;
+	std::vector<glm::vec2> T;
+	struct Corner { glm::vec3 p, n; glm::vec2 t; };
+	struct Tri { Corner c[3]; };
+	std::map<std::string, std::vector<Tri>> groups;
+	std::vector<std::string> order;
+	std::string cur = "_default";
+	order.push_back(cur);
+
+	std::string line;
+	while (std::getline(fin, line)) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		std::istringstream ss(line);
+		std::string key; ss >> key;
+		if (key == "v") {
+			float x, y, z; ss >> x >> y >> z;
+			P.push_back(glm::vec3(x, y, z));
+		}
+		else if (key == "vt") {
+			float u, v; ss >> u >> v;
+			T.push_back(glm::vec2(u, v));
+		}
+		else if (key == "vn") {
+			float x, y, z; ss >> x >> y >> z;
+			glm::vec3 n(x, y, z);
+			float len = glm::length(n);
+			N.push_back(len > 1e-8f ? n / len : glm::vec3(0.0f, 0.0f, 1.0f));
+		}
+		else if (key == "mtllib") {
+			std::string rest; std::getline(ss, rest);
+			while (!rest.empty() && (rest[0] == ' ' || rest[0] == '\t')) rest.erase(rest.begin());
+			if (!rest.empty()) loadMtl(dir + rest);
+		}
+		else if (key == "usemtl") {
+			std::string m; ss >> m;
+			if (!m.empty()) {
+				cur = m;
+				bool seen = false;
+				for (size_t i = 0; i < order.size(); i++) if (order[i] == cur) { seen = true; break; }
+				if (!seen) order.push_back(cur);
+			}
+		}
+		else if (key == "f") {
+			std::vector<Corner> cs;
+			std::string tok;
+			while (ss >> tok) {
+				int vi = 0, ti = 0, ni = 0;
+				std::string parts[3];
+				size_t start = 0;
+				for (int s = 0; s < 3; s++) {
+					size_t p = tok.find('/', start);
+					parts[s] = tok.substr(start, p == std::string::npos ? std::string::npos : p - start);
+					if (p == std::string::npos) break;
+					start = p + 1;
+				}
+				if (!parts[0].empty()) vi = std::atoi(parts[0].c_str());
+				if (!parts[1].empty()) ti = std::atoi(parts[1].c_str());
+				if (!parts[2].empty()) ni = std::atoi(parts[2].c_str());
+				int pi = vi < 0 ? (int)P.size() + vi : vi - 1;
+				if (pi < 0 || pi >= (int)P.size()) continue;
+				Corner c;
+				c.p = P[pi];
+				c.n = glm::vec3(0.0f);
+				if (ni != 0) {
+					int nIdx = ni < 0 ? (int)N.size() + ni : ni - 1;
+					if (nIdx >= 0 && nIdx < (int)N.size()) c.n = N[nIdx];
+				}
+				c.t = glm::vec2(0.0f);
+				if (ti != 0) {
+					int tIdx = ti < 0 ? (int)T.size() + ti : ti - 1;
+					if (tIdx >= 0 && tIdx < (int)T.size()) c.t = T[tIdx];
+				}
+				cs.push_back(c);
+			}
+			for (size_t k = 1; k + 1 < cs.size(); k++) {
+				Tri t; t.c[0] = cs[0]; t.c[1] = cs[k]; t.c[2] = cs[k + 1];
+				groups[cur].push_back(t);
+			}
+		}
+	}
+
+	for (size_t gi = 0; gi < order.size(); gi++) {
+		const std::string& name = order[gi];
+		std::map<std::string, std::vector<Tri>>::iterator it = groups.find(name);
+		if (it == groups.end() || it->second.empty()) continue;
+
+		TriMesh* mesh = new TriMesh();
+		const std::vector<Tri>& tris = it->second;
+		mesh->points.reserve(tris.size() * 3);
+		mesh->normals.reserve(tris.size() * 3);
+		mesh->textures.reserve(tris.size() * 3);
+		for (size_t k = 0; k < tris.size(); k++) {
+			const Tri& tr = tris[k];
+			glm::vec3 fn = glm::cross(tr.c[1].p - tr.c[0].p, tr.c[2].p - tr.c[0].p);
+			float fl = glm::length(fn);
+			fn = fl > 1e-10f ? fn / fl : glm::vec3(0.0f, 1.0f, 0.0f);
+			for (int c = 0; c < 3; c++) {
+				mesh->points.push_back(tr.c[c].p);
+				mesh->normals.push_back(glm::length(tr.c[c].n) > 1e-6f ? tr.c[c].n : fn);
+				mesh->textures.push_back(tr.c[c].t);
+			}
+		}
+
+		ObjGroup g;
+		g.material = name;
+		g.color = glm::vec3(0.8f);
+		g.specular = 0.2f;
+		g.shininess = 16.0f;
+		std::map<std::string, MatDef>::iterator mi = mats.find(name);
+		if (mi != mats.end()) {
+			g.color = mi->second.color;
+			g.specular = mi->second.specular;
+			g.shininess = mi->second.shininess;
+		}
+		g.unlit = (name.size() >= 4 && name.compare(0, 4, "glow") == 0) ? 1 : 0;
+		g.mesh = mesh;
+		out.push_back(g);
+	}
+	if (out.empty()) {
+		std::cout << "MODEL LOAD ERROR: no usable faces in " << filename << std::endl;
+		return false;
+	}
+	return true;
+}
 

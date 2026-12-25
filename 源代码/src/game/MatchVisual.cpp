@@ -139,12 +139,14 @@ void applyContactIK(int side, float dt)
 
 	solvePaddleIK(rig, target, sol, 26);
 
-	ArmPose mix;
+	ArmPose mix = seed;
 	mix.shoulder = seed.shoulder + (sol.shoulder - seed.shoulder) * w;
+	mix.shoulderY = seed.shoulderY + (sol.shoulderY - seed.shoulderY) * w;
 	mix.shoulderZ = seed.shoulderZ + (sol.shoulderZ - seed.shoulderZ) * w;
 	mix.elbow = seed.elbow + (sol.elbow - seed.elbow) * w;
 	mix.wrist = seed.wrist + (sol.wrist - seed.wrist) * w;
-	poseArm(rig, mix.shoulder, mix.elbow, mix.wrist, mix.shoulderZ);
+	// 拍面世界朝向 / 转腰保持该拍的关键帧设定，IK 只修正手臂把拍面带到球附近
+	poseStrokeArm(rig, mix);
 }
 // ---------------------------------------------------------------------------
 // 每帧把状态写回场景节点，并推进动作动画
@@ -165,12 +167,13 @@ void syncPerson(int side, float dt)
 
 	if (ps.sit > 0.01f) {
 		// 局间休息：坐姿直接盖掉步态和手臂（不然腿还在迈步，人是「站着劈叉」）；
-		// 身体律动也一起归位，别让倾斜的姿势带到椅子上
+		// 身体律动也一起归位，别让倾斜的姿势带到椅子上（poseSit 会把 body 转轴清零）
 		poseSit(rig, ps.sit);
 		rig.walkAmount = 0.0f; rig.walkFwd = 0.0f; rig.walkLateral = 0.0f;
 		rig.bodyLeanFwd = 0.0f; rig.bodyLeanSide = 0.0f; rig.bodyDrop = 0.0f;
+		rig.bodyYawDeg = 0.0f;
+		if (rig.head != NULL) rig.head->rotation = glm::vec3(0.0f);
 		if (rig.root != NULL) { rig.root->rotation.x = 0.0f; rig.root->rotation.z = 0.0f; }
-		// 左臂交给 poseSit 摆（弯肘搭腿），这里不再强行归零
 	}
 	else {
 		// 步态要「相对小人自己」的位移：1 号位面朝 +Z，世界 x / z 都要取反
@@ -206,11 +209,8 @@ void syncPerson(int side, float dt)
 		}
 	}
 
-	// 挥拍动画由 matchUpdate 统一推进，这里只在「没在挥拍、也不是坐着」时回到准备姿势
-	if (ps.swing <= 0.0f && ps.sit <= 0.01f) {
-		ps.swing = 0.0f;
-		poseArm(rig, SHOULDER_BASE, ELBOW_BASE, WRIST_BASE, 0.0f);
-	}
+	// 持拍臂的待机 / 呼吸 / 挥拍统一由 animateSwing 推进（matchVisualTick 每帧都调），
+	// 这里不再用旧的三段姿势常量覆盖它，否则会把四关键姿态的待机微动压掉
 }
 // ---------------------------------------------------------------------------
 // 局间休息：一局打完的那 10 秒，两个人走到场边的长椅上坐下，快结束时再走回来
@@ -318,8 +318,9 @@ void benchUpdate()
 void matchVisualTick(float dt)
 {
 	tickShotFeedback(dt);
-	if (playerState.swing > 0.0f) animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
-	if (aiState.swing > 0.0f) animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
+	// 每帧都推进持拍臂：timer > 0 时播挥拍，timer <= 0 时播展示厅的待机准备姿势 + 呼吸微动
+	animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
+	animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 
 	syncPerson(0, dt);
 	syncPerson(1, dt);

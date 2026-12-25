@@ -11,17 +11,15 @@
 #include <cstdio>
 #include <cmath>
 
-const float SWING_TIME = 0.45f;		// 一次挥拍动作的总时长（秒；判定窗就开在这段里）
-// 挥拍三段的时间比例：引拍到 42% 正好是「击球瞬间」（与 Match.cpp 的 CONTACT_T 对齐，
-// 这样球离开球拍的那一帧，手也正好在击球姿势上），62% 甩到随挥最大幅度，之后收回来
-const float SWING_IMPACT_T = 0.42f;
-const float SWING_FOLLOW_T = 0.62f;
+const float SWING_TIME = 0.78f;			// 展示厅四关键姿态节奏（秒；判定窗开在这段里）
+const float SWING_IMPACT_T = 0.47f;		// 击球瞬间在挥拍里的进度（与 MatchInternal::CONTACT_T 对齐）
+const float SWING_FOLLOW_T = 0.75f;		// 随挥最大幅度在挥拍里的进度
 const float PERSON_SCALE = 1.35f;		// 小人整体缩放
 
 // 默认站姿角度（度，绕 X 轴）
-const float SHOULDER_BASE = 10.0f;		// 上臂稍微往前
-const float ELBOW_BASE = 60.0f;			// 肘弯着，小臂往前伸
-const float WRIST_BASE = 0.0f;			// 手腕不额外转
+const float SHOULDER_BASE = 10.0f;
+const float ELBOW_BASE = 60.0f;
+const float WRIST_BASE = 0.0f;
 
 glm::vec3 paddleWorldPos(PersonRig& rig)
 {
@@ -30,15 +28,17 @@ glm::vec3 paddleWorldPos(PersonRig& rig)
 }
 
 // ---------------------------------------------------------------------------
-// 拍面（胶皮中心）的世界坐标：球拍节点再往下偏 0.07（拍柄在手上，拍面在下面）
+// 拍面（红色胶皮中心）的世界坐标
 // 参数：rig —— PersonRig&
 // 返回值：glm::vec3，胶皮中心的世界坐标
+// 说明：不同造型拍面在球拍节点局部 Y 上的位置不同（机甲拍柄朝下、拍面在 +Y 侧，存在
+//       rig.paddleFaceLocalY 里），用统一字段，IK / 出球兜底判断才不会被造型带偏。
 // ---------------------------------------------------------------------------
 glm::vec3 paddleFaceWorldPos(PersonRig& rig)
 {
 	if (rig.paddle == NULL) return glm::vec3(0.0f);
 	glm::mat4 m = worldMatrix(rig.paddle);
-	glm::vec4 p = m * glm::vec4(0.0f, -0.07f, 0.0f, 1.0f);
+	glm::vec4 p = m * glm::vec4(0.0f, rig.paddleFaceLocalY, 0.0f, 1.0f);
 	return glm::vec3(p.x, p.y, p.z);
 }
 
@@ -50,10 +50,10 @@ static float clampJoint(float v, float lo, float hi)
 	return v;
 }
 
-// 把一组角度摆到骨架上，然后读出拍面中心（IK 迭代内部用）
+// 把一组完整手臂姿势摆到骨架上（保留拍面世界朝向），然后读出拍面中心（IK 迭代内部用）
 static glm::vec3 bladePosWith(PersonRig& rig, const ArmPose& a)
 {
-	poseArm(rig, a.shoulder, a.elbow, a.wrist, a.shoulderZ);
+	poseStrokeArm(rig, a);
 	return paddleFaceWorldPos(rig);
 }
 
@@ -109,10 +109,11 @@ float solvePaddleIK(PersonRig& rig, const glm::vec3& target, ArmPose& pose, int 
 		pose.shoulderZ = clampJoint(pose.shoulderZ, -110.0f, 110.0f);
 		pose.elbow = clampJoint(pose.elbow, -15.0f, 150.0f);
 		pose.wrist = clampJoint(pose.wrist, -70.0f, 95.0f);
+		pose.shoulderY = clampJoint(pose.shoulderY, -70.0f, 70.0f);
 	}
 
 	// 最后把解摆上去，返回残差
-	poseArm(rig, pose.shoulder, pose.elbow, pose.wrist, pose.shoulderZ);
+	poseStrokeArm(rig, pose);
 	return glm::length(target - paddleFaceWorldPos(rig));
 }
 
@@ -190,8 +191,8 @@ void setBodyColor(PersonRig& rig, const glm::vec3& bodyColor)
 // 参数：
 //   rig —— PersonRig&，要摆的小人
 //   t   —— float，0 = 站姿，1 = 坐姿；中间值就是坐下/起身的过渡
-// 说明：大腿抬到前平（绕 X 约 82°）、小腿再往回折 88° 垂向地面，
-//       持拍臂放下来搭在膝盖上，这样从侧面看就是坐在椅面上、脚快够到地。
+// 说明：大腿抬到前平、小腿往回折垂向地面，持拍臂放下来搭在膝盖上，左臂也弯曲搭腿；
+//       同时把转腰 / 前倾 / 侧倾归零，避免把挥拍姿势带到椅子上。
 //       根节点高度不在这里改（由调用方按 t 把屁股压到椅面高度）。
 // ---------------------------------------------------------------------------
 void poseSit(PersonRig& rig, float t)
@@ -199,22 +200,22 @@ void poseSit(PersonRig& rig, float t)
 	if (t < 0.0f) t = 0.0f;
 	if (t > 1.0f) t = 1.0f;
 
+	// 坐姿覆盖身体律动：重心回中，身体挺直，转腰回正
+	rig.bodyYawDeg = 0.0f;
+	rig.bodyLeanFwd = 0.0f;
+	rig.bodyLeanSide = 0.0f;
+	if (rig.body != NULL) rig.body->rotation = glm::vec3(0.0f);
+
 	const float thighDeg = 82.0f;
 	const float shinDeg = -88.0f;
 	const float footDeg = 6.0f;
 
-	if (rig.thighL != NULL) {
-		rig.thighL->rotation.x = thighDeg * t;
-		rig.thighL->rotation.z = -4.0f * t;			// 两腿稍微分开一点，别夹在一起
-	}
-	if (rig.thighR != NULL) {
-		rig.thighR->rotation.x = thighDeg * t;
-		rig.thighR->rotation.z = 4.0f * t;
-	}
+	if (rig.thighL != NULL) { rig.thighL->rotation.x = thighDeg * t; rig.thighL->rotation.y = 0.0f; rig.thighL->rotation.z = -4.0f * t; }
+	if (rig.thighR != NULL) { rig.thighR->rotation.x = thighDeg * t; rig.thighR->rotation.y = 0.0f; rig.thighR->rotation.z = 4.0f * t; }
 	if (rig.shinL != NULL) rig.shinL->rotation.x = shinDeg * t;
 	if (rig.shinR != NULL) rig.shinR->rotation.x = shinDeg * t;
-	if (rig.footL != NULL) rig.footL->rotation.x = footDeg * t;
-	if (rig.footR != NULL) rig.footR->rotation.x = footDeg * t;
+	if (rig.footL != NULL) { rig.footL->rotation.x = footDeg * t; rig.footL->rotation.z = 0.0f; }
+	if (rig.footR != NULL) { rig.footR->rotation.x = footDeg * t; rig.footR->rotation.z = 0.0f; }
 
 	// 持拍臂：手搁在膝盖上（肩往下收、肘弯着），走路时的手臂姿势被它盖掉
 	if (rig.shoulder != NULL) {
@@ -224,12 +225,20 @@ void poseSit(PersonRig& rig, float t)
 			WRIST_BASE,
 			8.0f * t);
 	}
-	// 左手同样弯着肘搭到腿上（t = 0 时正好接回站姿：肩 16 / 肘 78）
+	// 左臂弯着搭到腿上（与展示厅坐姿一致）
 	if (rig.lShoulder != NULL) {
-		rig.lShoulder->rotation.x = 16.0f + 18.0f * t;
-		rig.lShoulder->rotation.z = -6.0f + 14.0f * t;
+		rig.lShoulder->rotation.x = 10.0f + 16.0f * t;
+		rig.lShoulder->rotation.y = 6.0f * (1.0f - t);
+		rig.lShoulder->rotation.z = -15.0f + 16.0f * t;
 	}
-	if (rig.lElbow != NULL) rig.lElbow->rotation.x = 78.0f - 20.0f * t;
+	if (rig.lElbow != NULL) rig.lElbow->rotation.x = 32.0f - 14.0f * t;
+	if (rig.lWrist != NULL) rig.lWrist->rotation.x = -6.0f * (1.0f - t);
+	rig.lShX = 10.0f + 16.0f * t;
+	rig.lShY = 6.0f * (1.0f - t);
+	rig.lShZ = -15.0f + 16.0f * t;
+	rig.lElX = 32.0f - 14.0f * t;
+	rig.lWrX = -6.0f * (1.0f - t);
 
+	if (rig.head != NULL) rig.head->rotation = glm::vec3(0.0f);
 	rig.walkAmount = 0.0f;
 }

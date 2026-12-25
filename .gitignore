@@ -2,6 +2,7 @@
 build/
 build_nonet/
 *.obj
+!源代码/assets/models/mech_orange/*.obj
 *.pdb
 *.ilk
 *.exp

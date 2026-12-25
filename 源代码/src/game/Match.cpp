@@ -693,14 +693,15 @@ void matchUpdate(float dt)
 	}
 
 	// ---- 4) 挥拍推进 + 到击球点触球 ----
-	// animateSwing 先摆关键帧，applyContactIK 再把拍面拉到球上（有接触点时才做）
+	// animateSwing 每帧都调：有挥拍时摆关键帧，没挥拍时摆展示厅的待机准备姿势 + 呼吸微动；
+	// 只有真正在挥拍时才做接触 IK / 命中结算
+	animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
 	if (playerState.swing > 0.0f) {
-		animateSwing(playerRig, playerState.swing, playerState.swingType, dt);
 		applyContactIK(0, dt);
 		resolveHit(0);
 	}
+	animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 	if (aiState.swing > 0.0f) {
-		animateSwing(aiRig, aiState.swing, aiState.swingType, dt);
 		applyContactIK(1, dt);
 		resolveHit(1);
 	}
