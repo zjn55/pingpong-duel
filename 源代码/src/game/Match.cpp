@@ -316,6 +316,7 @@ void resetBothForNextRound()
 	playerState.pos = glm::vec3(0.0f, 0.0f, 2.10f);
 	playerState.swing = 0.0f;
 	playerState.hitPending = false;
+	playerState.hitPause = false;
 	playerState.pendingServe = false;
 	playerState.slideTime = 0.0f;
 	playerState.slideT = 0.0f;
@@ -328,6 +329,7 @@ void resetBothForNextRound()
 	aiState.pos = glm::vec3(0.0f, 0.0f, AI_Z);
 	aiState.swing = 0.0f;
 	aiState.hitPending = false;
+	aiState.hitPause = false;
 	aiState.pendingServe = false;
 	aiState.slideTime = 0.0f;
 	aiState.slideT = 0.0f;
@@ -556,10 +558,12 @@ void matchResetBall()
 	playerState.hitPending = false;
 	playerState.pendingServe = false;
 	playerState.swing = 0.0f;
+	playerState.hitPause = false;
 
 	aiState.hitPending = false;
 	aiState.pendingServe = false;
 	aiState.swing = 0.0f;
+	aiState.hitPause = false;
 	aiState.aiTried = false;
 
 	// 相持计数复位：新的一分，球还在手里，一次网都还没过

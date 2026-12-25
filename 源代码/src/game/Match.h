@@ -117,6 +117,7 @@ struct PlayerState
 	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
 	float pendingTiming = 0.0f;			// 按下击球时相对最佳时机的偏差（秒，正 = 偏早，负 = 偏晚）
 	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
+	bool hitPause = false;				// 这一拍起手是否要轻顿：按下时球就在有效击球范围内才 true，空挥不顿
 	float slideFrom = 0.0f;				// 自动够球：起始 x
 	float slideTo = 0.0f;				// 自动够球：目标 x
 	float slideFromZ = 0.0f;			// 自动够球：起始 z（够身前/身后的球用）
