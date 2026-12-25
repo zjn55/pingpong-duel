@@ -13,8 +13,6 @@
 #include "../world/Person.h"
 #include "../world/Scoreboard.h"
 #include "../audio/Audio.h"
-#include "../net/NetGame.h"
-#include "../ui/Tutorial.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -23,9 +21,8 @@ const int WIN_SCORE = 11;				// 11 分制
 const float ROUND_PAUSE = 2.0f;			// 每分之间停 2 秒
 const float ROUND_END_PAUSE = 10.0f;		// 一局打完停 10 秒（敲锣 + 看大比分）
 const float SERVE_TIME = 8.0f;			// 发球时限 8 秒，超时判这一分输
-const float PERSON_RADIUS = 0.28f;		// 小人身体半径（挡球桌用）
-const float PLAYER_SPEED = 2.6f;		// 玩家移动速度 m/s
 const float REACH_RADIUS = 0.50f;		// 玩家拍子能碰到的半径（贴着拍面那一小块）
+// PERSON_RADIUS / PLAYER_SPEED 已迁到 core/TableConfig.cpp（由 Match.h include 带入）
 
 // ---- 内部常量 ----
 
@@ -167,16 +164,27 @@ static void tickShotFeedback(float dt)
 // ---------------------------------------------------------------------------
 static bool netMode = false;
 static int  netSide = 0;
+static bool netIsHostLocal = true;		// 本机是不是这一场的物理主机（由 net 层经 matchSetNetMode 推入）
+static int  benchSitters = 0;			// 场下观战（坐长椅）的人数 0..2（由 net 层每帧推入）
 static int  tickMX[2] = { 0, 0 };		// 本 tick 两个方向的左右输入
 static int  tickMZ[2] = { 0, 0 };		// 本 tick 两个方向的前后输入
 
-void matchSetNetMode(bool on, int localSide)
+void matchSetNetMode(bool on, int localSide, bool isHost)
 {
 	netMode = on;
 	netSide = localSide;
+	netIsHostLocal = isHost;
+	if (!on) benchSitters = 0;
 	tickMX[0] = tickMX[1] = 0;
 	tickMZ[0] = tickMZ[1] = 0;
 	if (netMode) aiState.serveTimer = 0.0f;		// 联机里 1 号位是人，不需要 AI 自动发球
+}
+
+void matchSetBenchCount(int n)
+{
+	if (n < 0) n = 0;
+	if (n > 2) n = 2;
+	benchSitters = n;
 }
 
 bool matchIsNetMode() { return netMode; }
@@ -629,7 +637,7 @@ static bool sideUseItem(int side)
 	s.itemHalf = false;
 	// 音效只由「跑规则的那一方」播：单机 / 联机主机自己播，
 	// 联机客机等主机的快照 evt 位再播，否则两边各响一次会变成双响
-	if (!netMode || netIsHost()) {
+	if (!netMode || netIsHostLocal) {
 		audioPlay("item", 0.72f);
 		itemSfxCounter++;						// 主机记一笔，快照里告诉客机「刚有人放道具了」
 	}
@@ -760,7 +768,7 @@ bool coinAction(int side, int choice)
 // ---------------------------------------------------------------------------
 static void updateCoinToss(float dt)
 {
-	int localSide = (netInMatch() && netLocalPlaySide() == 1) ? 1 : 0;
+	int localSide = (netMode && netSide == 1) ? 1 : 0;
 	if (match.coinPhase == 1) {
 		match.coinClock -= dt;
 		if (match.coinClock <= 0.0f) {
@@ -953,7 +961,7 @@ static void awardPoint(int who)
 		int need = matchRoundsToWin();
 		if (match.roundsPlayer >= need || match.roundsAI >= need) {
 			match.over = true;
-			gameState = GS_OVER;
+			gameSetState(GS_OVER);		// 整场结束：进结算（切状态顺带清按住型按键）
 		}
 	}
 }
@@ -1714,7 +1722,6 @@ static void updatePlayerMove(float dt)
 {
 	if (playerState.swing > 0.0f) return;		// 挥拍中交给自动滑步
 	if (match.pointPause > 0.0f) return;
-	if (tutorialLockMove()) return;				// 教程第 4 步：站定接球，人不许走
 	if (keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT]) return;	// 调试相机时人不许动
 
 	int mx = 0, mz = 0;
@@ -1840,8 +1847,8 @@ static void applyContactIK(int side, float dt)
 	// 约束：每帧最多 1.5 m/s、整拍累计不超过 0.35 米，球桌 / 边界照旧拦。
 	// ★教程第 4 步球是钉死不动的（tutorialLockMove），这时候绝对不许挪脚：
 	//   球不动、人一挪就永远差那么一点，玩家会看到「人自己一直走、怎么按都打不到」。
-	if (!tutorialLockMove()
-		&& bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
+	// （原教程「站定接球」的锁走 tutorialLockMove()，该接口已恒返回 false，故这里直接放开）
+	if (bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
 		glm::vec3 away = predictBallPos(bestTau) - anchor;
 		float horiz = sqrtf(away.x * away.x + away.z * away.z);
 		if (horiz > 0.02f) {
@@ -2255,7 +2262,7 @@ void matchStart()
 
 	setScoreDisplay(0, 0);
 	setRoundDisplay(0, 0);			// 大比分也归零（match = MatchState() 已经把局分清了）
-	gameState = GS_PLAYING;
+	gameSetState(GS_PLAYING);		// 开局即进入比赛阶段（切状态顺带清按住型按键）
 	matchResetBall();
 
 	// 道具赛：开局时三块道具板收起来，球拍恢复原大小、道具效果清零
@@ -2647,21 +2654,12 @@ static void benchUpdate()
 		if (benchRig[i].root != NULL) benchRig[i].root->visible = 0;
 	}
 
-#ifndef NET_DISABLED
-	if (!netInMatch()) return;
-
-	int cnt = netRoomMemberCount();
-	int seat = 0;
-	for (int k = 0; k < cnt && seat < 2; k++) {
-		NetMemberInfo mi;
-		if (!netRoomMemberAt(k, mi)) continue;
-		if (mi.flags & NET_MB_PLAYING) continue;		// 正在打球的人不坐椅子
-		if (benchRig[seat].root == NULL) { seat++; continue; }
+	// 场下观战人数由 net 层每帧推入（matchSetBenchCount），本模块不再直接查网络成员表
+	for (int seat = 0; seat < benchSitters && seat < 2; seat++) {
+		if (benchRig[seat].root == NULL) continue;
 		benchRig[seat].root->visible = 1;
 		poseSit(benchRig[seat], 1.0f);
-		seat++;
 	}
-#endif
 }
 
 // ---------------------------------------------------------------------------

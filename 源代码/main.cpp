@@ -29,6 +29,7 @@
 #include "stb_image.h"
 
 #include "core/Globals.h"
+#include "app/GameFlow.h"
 #include "core/Renderer.h"
 #include "core/SceneGraph.h"
 #include "world/Person.h"
@@ -128,6 +129,9 @@ void init()
 	// 外观（头像 / 球色 / 拖尾色）必须在建场景之前初始化：
 	// Scene 建球和拖影时就要读 lookLocal 的颜色，Person 建完还要靠 lookApplyFaces() 贴脸
 	lookInit();
+
+	// 起始站位要先于建场景设好（小人节点按这个位置建）；场景层不再直接调 game/Match
+	matchInitPositions();
 
 	buildScene();
 
@@ -950,21 +954,10 @@ static void clearKeyStates()
 }
 
 // ---------------------------------------------------------------------------
-// 单机对局中 / 结算时退出对局：直接回球馆继续走动（不是回主菜单）
-// 参数：无
-// 说明：暂停浮层的「结束对局」、对局中的 Tab / Esc 都走这里：
-//       解除暂停 → 清掉按住型按键 → 停脚步循环 → hallWalkEnter()（藏比赛场地、
-//       放回馆内角色、切回 GS_HALL）；下一场开局时 matchStart() 会重新重置比赛状态。
+// 单机对局中 / 结算时退出对局：回球馆 / 回主菜单 / 重开一局等流程切换
+// 已统一收拢到 app/GameFlow（flowReturnToHall / flowOpenMenu / flowRestartMatch / flowStartTutorial）：
+// 切 gameState、清按键、进馆/离馆、停脚步循环都在那边一处完成。
 // ---------------------------------------------------------------------------
-static void singleMatchReturnToHall()
-{
-	pauseResume();
-	clearKeyStates();
-	audioLoop("step", 0.0f);
-	hallWalkEnter();
-	std::cout << "[提示] 已结束对局，返回球馆" << std::endl;
-}
-
 // 窗口焦点变化：失去焦点时清空按键，免得按键卡在「按下」状态
 static void focus_callback(GLFWwindow* window, int focused)
 {
@@ -1124,7 +1117,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			std::cout << "[提示] 继续比赛" << std::endl;
 			return;
 		}
-		if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_TAB) singleMatchReturnToHall();
+		if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_TAB) flowReturnToHall();
 		return;
 	}
 
@@ -1151,9 +1144,8 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 					audioPlay("bounce", 0.4f);
 					return;
 				}
-				lanLobbyLeave();
 			}
-			menuOpen();				// Esc：回主菜单
+			flowOpenMenu();			// Esc：回主菜单（流程层负责退出大厅 + 离馆 + 切 GS_MENU）
 			return;
 		}
 		if (key == GLFW_KEY_SPACE) {
@@ -1193,7 +1185,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 		// F3：随时打开新手教程（快捷上手入口）
 		if (key == GLFW_KEY_F3 && !tutorialActive()) {
-			tutorialStart();
+			flowStartTutorial();
 			return;
 		}
 
@@ -1212,7 +1204,7 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 
 	// ---- F3：比赛里也能随时叫出新手教程（联机中不给，免得打断房间）----
 	if (key == GLFW_KEY_F3 && !tutorialActive() && !netInMatch()) {
-		tutorialStart();
+		flowStartTutorial();
 		return;
 	}
 
@@ -1273,20 +1265,15 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 		// 而是发一个「要不要再来一局」的请求，等对面点头才真的开（见 net/NetGame.cpp）
 		if (netRematchEnter()) break;
 		if (lanLobbyActive()) break;					// 球馆模式：结束/练球后按 Esc/Tab 回球馆，不在这里单机重开
-		matchStart();								// 单机：重开一局
+		flowRestartMatch();							// 单机：重开一局（流程层负责清暂停并开局）
 		break;
 
 	case GLFW_KEY_TAB:								// 对局中：返回球馆
-		if (lanLobbyActive()) {						// 联机大厅里：Tab = 回球馆大厅（AI 练球 / 联机对局都回得去，大厅不掉线）
-			lanLobbyReturnToHall();
-			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
+		if (lanLobbyActive() || !netInMatch()) {		// 联机大厅（保留房间）或单机对局 → 流程层回球馆
+			flowReturnToHall();
 			break;
 		}
-		if (!netInMatch()) {						// 单机对局：直接结束对局回球馆
-			singleMatchReturnToHall();
-			break;
-		}
-		menuOpen();
+		flowOpenMenu();									// 旧版联机（非大厅）：回主菜单
 		std::cout << "[提示] 已回到主菜单（Enter 或点「单机」重开一局）" << std::endl;
 		break;
 
@@ -1296,19 +1283,13 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
 			netRematchCancel();
 			break;
 		}
-		// 联机大厅里（和 AI 练球 / 联机对局）：Esc = 离开这一场，回联机大厅球馆（对方会收到离开通知）
-		if (lanLobbyActive()) {
-			lanLobbyReturnToHall();
-			std::cout << "[联机大厅] 已回到联机大厅球馆" << std::endl;
-			break;
-		}
-		// 单机对局：Esc = 通用退出键的一级，直接结束对局回球馆（球馆里再按 = 回主菜单，主菜单再按 = 退出游戏）
-		if (!netInMatch()) {
-			singleMatchReturnToHall();
+		// 联机大厅里 / 单机对局：Esc = 结束这一场，回球馆（大厅里保留房间连接）
+		if (lanLobbyActive() || !netInMatch()) {
+			flowReturnToHall();
 			break;
 		}
 		// 旧版联机（非大厅）：Esc 回主菜单，不直接关程序
-		menuOpen();
+		flowOpenMenu();
 		std::cout << "[提示] 已回到主菜单（要退出请再按一次 Esc）" << std::endl;
 		break;
 
@@ -1483,13 +1464,11 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 					audioPlay("bounce", 0.45f);
 					std::cout << "[提示] 继续比赛" << std::endl;
 				}
-				else if (r == 2) {			// 结束对局：回球馆
-					pauseResume();
-					singleMatchReturnToHall();
+				else if (r == 2) {			// 结束对局：回球馆（流程层负责解除暂停、清键、进馆、切 GS_HALL）
+					flowReturnToHall();
 				}
-				else if (r == 3) {			// 返回菜单：回主菜单
-					pauseResume();
-					menuOpen();
+				else if (r == 3) {			// 返回菜单：回主菜单（流程层负责解除暂停、离馆、切 GS_MENU）
+					flowOpenMenu();
 					std::cout << "[提示] 已返回主菜单" << std::endl;
 				}
 				return;
@@ -1738,7 +1717,7 @@ int main(int argc, char** argv)
 		if (a == "--walk") { walkPreview = true; autoMode = true; }
 		if (a == "--idle") {					// 出图用：跳过菜单，直接看空闲全景（比分牌、场景细节）
 			menuPage = MP_NONE;
-			gameState = GS_IDLE;
+			gameSetState(GS_IDLE);
 			autoMode = true;
 		}
 		if (a == "--rounds" && i + 1 < argc) {	// 出图用：把大比分设成 "1:0"，检查牌子下排数字
@@ -1963,6 +1942,7 @@ int main(int argc, char** argv)
 	glEnable(GL_MULTISAMPLE);
 
 	init();
+	flowInit();				// 流程层初始化（注册教程结束回调等）
 
 	GLenum err = glGetError();
 	if (err != GL_NO_ERROR) {
@@ -1984,8 +1964,8 @@ int main(int argc, char** argv)
 
 	// 动作预览：只摆姿势不跑玩法，方便截图检查（跳过主菜单，直接摆到 1 号球台上看）
 	if (posePreview >= 0 || walkPreview) {
-		gameState = GS_PLAYING;
 		menuPage = MP_NONE;
+		gameSetState(GS_PLAYING);
 		sceneSetArenaVisible(1);
 		hallAlignToTable(1);
 		camera->radius = 2.8f;
@@ -2027,7 +2007,7 @@ int main(int argc, char** argv)
 	}
 	// ---- 球馆升级版自检：进馆 / 摆机位 / 弹面板 / 在指定球台开局 ----
 	if (hallPreview) {
-		hallWalkEnter();
+		flowEnterHallKeepLobby();			// 流程层：收起菜单面板 + hallWalkEnter + 切 GS_HALL
 		if (hallCamSet) {
 			hallWalkDebug(hallCamArg[0], hallCamArg[1], hallCamArg[2], hallCamArg[3], hallHoverArg);
 		}
@@ -2065,8 +2045,8 @@ int main(int argc, char** argv)
 	if (netAutoArgs == 3) netBeginServerHost(netSrvAddr.c_str(), netAutoBo);
 	if (netAutoArgs == 4) netBeginServerJoin(netSrvAddr.c_str(), netSrvCode.c_str());
 	if (lanEnterPreview || lanDirectPreview) {
-		if (lanDirectPreview) lanLobbyEnterWithIP(lanDirectIP.c_str());
-		else                  lanLobbyEnter();
+		bool ok = lanDirectPreview ? lanLobbyEnterWithIP(lanDirectIP.c_str()) : lanLobbyEnter();
+		if (ok) flowEnterHallKeepLobby();	// 大厅建好 → 流程层切到馆内（原先是 lanLobbyEnter 内部调 hallWalkEnter）
 		if (AUTO_MODE_FRAMES == 30) AUTO_MODE_FRAMES = 150;
 	}
 	if (netAutoBot) {
@@ -2087,7 +2067,7 @@ int main(int argc, char** argv)
 	}
 	else if (tutorialDebugN == -2) {
 		// --tutorial -2：只弹「第一次来？」开场对话，停在主菜单（出图自检用）
-		menuOpen();
+		flowOpenMenu();
 		tutorialIntroShow();
 		std::cout << "[自检] 开场对话已弹出" << std::endl;
 	}
@@ -2097,18 +2077,8 @@ int main(int argc, char** argv)
 
 	while (!glfwWindowShouldClose(window))
 	{
-		// ---- 状态切换（菜单 ↔ 对局 ↔ 结算）时把「按住型」按键表清空 ----
-		// 联机中途对面退出会直接回菜单（netTakePeerGone）；如果在场上按着 Shift 调相机、
-		// 又因为切窗口收不到 RELEASE，keyDown[Shift] 会一直为 true，
-		// 而 updatePlayerMove 里「按着 Shift 人不许动」那条会把人锁死——
-		// 表现就是「回到人机对战以后人物一步都走不了」。这里和失焦回调一起兜住。
-		{
-			static GameState prevState = GS_MENU;
-			if (gameState != prevState) {
-				clearKeyStates();
-				prevState = gameState;
-			}
-		}
+		// 说明：状态切换时清空「按住型」按键表已并入 gameSetState（core/Globals.cpp），
+		// 所有状态切换都走它，主循环不再自己对比 prevState。
 
 		// ---- 比赛里藏起系统箭头（只留自绘准星）；单机对局要露出箭头去点右上角「暂停」按钮 ----
 		{
@@ -2145,75 +2115,10 @@ int main(int argc, char** argv)
 		netPoll(dt);
 		serverHostPump();				// 远程房主：进了等待页/球馆后也继续推进后台中继与隧道
 
-		// ---- 远程联机：房间一建好 / 一进房就立刻进和局域网一样的球馆大厅，不等第二个人 ----
-		if (gameState == GS_MENU && menuPage == MP_SERVER && netRelayRoomOpen()) {
-			if (lanLobbyEnterRemote()) {
-				audioPlay("bounce", 0.5f);
-				std::cout << "[远程联机] 已进入球馆大厅（可等人加入，也可先选球台）" << std::endl;
-			}
-		}
-
-		// ---- 联机大厅：收发广播、推进邀请/握手（不管在球馆还是练球都在跑）----
-		lanLobbyUpdate(dt);
-
-		// ---- 联机大厅：双方接受邀请（局域网握手完成）→ 对齐球台并同时开局 ----
-		if (lanLobbyActive()) {
-			LobbyStartInfo startInfo;
-			if (!netInMatch() && lanLobbyTakeStart(startInfo)) {
-				hallWalkBeginMatch(startInfo.table);		// 藏馆内角色、放出比赛场地、球馆平移到约定球台
-				menuPage = MP_NONE;
-				if (startInfo.remote) {
-					// 远程球馆：任意两人开打，物理主机不一定是房主 0 号位
-					netBeginLobbyMatch(startInfo.itemMode ? 1 : 0, startInfo.bo,
-						startInfo.authoritySlot, startInfo.opponentSlot, startInfo.matchId);
-				}
-				else {
-					netSetLanMatchConfig(startInfo.itemMode, startInfo.bo, startInfo.matchId);
-					netBeginMatchNow();					// 局域网：主机算物理发快照，客机发按键收快照
-				}
-				lanLobbyOnMatchStarted(startInfo.table);
-				audioPlay("round", 0.8f);
-				std::cout << "[联机大厅] 联机对局开始：" << startInfo.table << " 号球台（"
-					<< (startInfo.itemMode ? "道具赛" : "经典模式") << "，BO" << startInfo.bo << "）" << std::endl;
-			}
-		}
-
-		// ---- 对局里对手退出 / 掉线：大厅模式下回球馆（房间继续），不在大厅时才回主菜单 ----
-		if (netTakePeerGone()) {
-			if (lanLobbyActive()) {
-				if (lanLobbyRemote()) {
-					if (!netRelayRoomOpen()) {
-						lanLobbyLeave();
-						menuOpen();
-						menuShowNotice("m_rm_back", 4.5f);
-						std::cout << "[远程联机] 房间连接已断开，回到主菜单" << std::endl;
-					}
-					else {
-						lanLobbyReturnToHall();
-						std::cout << "[远程联机] 对手已离开对局，回到球馆大厅（房间继续）" << std::endl;
-					}
-				}
-				else {
-					lanLobbyReturnToHall();
-					std::cout << "[联机大厅] 对手已离开对局，回到联机大厅球馆" << std::endl;
-				}
-			}
-			else {
-				netShutdown();
-				serverHostShutdown();
-				menuOpen();
-				menuShowNotice("m_rm_back", 4.5f);
-				std::cout << "[联机] 对方已离开，回到主菜单" << std::endl;
-			}
-		}
-
-		// 远程大厅里连接断了（房主解散房间 / 中继断开）：别把人困在空球馆里
-		if (lanLobbyActive() && lanLobbyRemote() && !netRelayRoomOpen()) {
-			lanLobbyLeave();
-			menuOpen();
-			menuShowNotice("m_rm_back", 4.5f);
-			std::cout << "[远程联机] 房间连接已断开，回到主菜单" << std::endl;
-		}
+		// ---- 流程层推进（app/GameFlow）：消费菜单意图 → 远程房间建好自动进馆 → 喂大厅本机在场数据
+		//      并推进大厅 → 消费大厅事件（开局 / 对手外观 / 回大厅）→ 联机对手离开或断线回退 →
+		//      每帧同步「菜单面板开着」给 HallWalk 当移动锁 ----
+		flowUpdate(dt);
 
 		// ---- 自动联机大厅自检（无键鼠注入，仅用真实大厅 API 驱动流程；由环境变量打开）----
 		// LT_ROLE=host|guest|watch  LT_TARGET_NO=N  LT_RETURN_ROUND=N  LT_EXIT=秒  LT_TABLE=N

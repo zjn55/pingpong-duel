@@ -18,6 +18,7 @@
 #include "Angel.h"
 #include <glm/glm.hpp>
 #include "Ball.h"
+#include "../core/TableConfig.h"
 #include "../world/Person.h"
 
 extern const int WIN_SCORE;			// 11 分制
@@ -175,14 +176,8 @@ extern PersonRig aiRig;
 // 场下观战的两个小人（多人房间：输的人坐到长椅上）
 extern PersonRig benchRig[2];
 
-// 场景常数（其他模块也要用）
-extern const float TABLE_LENGTH;
-extern const float TABLE_WIDTH;
-extern const float TABLE_HEIGHT;
-extern const float TABLE_THICK;
-extern const float NET_HEIGHT;
-extern const float PERSON_RADIUS;
-extern const float PLAYER_SPEED;
+// 场景常数（TABLE_LENGTH / TABLE_WIDTH / TABLE_HEIGHT / TABLE_THICK / NET_HEIGHT /
+// PERSON_RADIUS / PLAYER_SPEED）已统一迁到 core/TableConfig.h，由上面 include 带入。
 
 // ---- 生命周期 ----
 void matchInitPositions();			// 建场景时把两个人放到起始站位
@@ -255,9 +250,13 @@ bool sideSwing(int side, int action, int zone);
 bool sideSwingTiered(int side, int action, int zone, int tier, float timingOffset);
 
 // ---- 联机模式：两人都由人控制，AI 不参与；移动来自「这一 tick 的输入帧」----
-// 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机）
-void matchSetNetMode(bool on, int localSide);
+// 本模块不认识网络层：联机状态由 net 层经下面两个入口推入（数据注入，不再 include NetGame.h）
+// 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机，-1 = 观战）
+//       isHost    —— bool，本机是不是这一场的物理主机（只影响道具音效由哪边播）
+void matchSetNetMode(bool on, int localSide, bool isHost = true);
 bool matchIsNetMode();
+// 场下观战（坐长椅）的人数 0..2（net 层每帧推入；单机不需要调）
+void matchSetBenchCount(int sitters);
 // 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
 void matchSetTickInput(int side, int mx, int mz);
 // 联机客机本地预测自己的走位：按和主机 updateNetMove 同一套 speed/边界/球桌碰撞

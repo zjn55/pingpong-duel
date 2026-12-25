@@ -1147,21 +1147,41 @@ static void drawTitle(const char* title, const char* sub)
 }
 
 // ---------------------------------------------------------------------------
-// 打开菜单
+// 意图队列：菜单只置一个待执行的意图，由 app/GameFlow::flowUpdate 取走执行
+// （切 gameState / 进馆 / 开局都在流程层；菜单不再直接调 hallWalkEnter / matchStart）
 // ---------------------------------------------------------------------------
-void menuOpen()
+static MenuIntent pendingIntent = MI_NONE;
+
+MenuIntent menuTakeIntent()
 {
-	if (lanLobbyActive()) lanLobbyLeave();	// 回主菜单 = 退出联机大厅（停广播、关会话）
-	hallWalkLeave();					// 回菜单：藏馆内角色、收悬停光圈、球馆复位、藏比赛场地
+	MenuIntent mi = pendingIntent;
+	pendingIntent = MI_NONE;
+	return mi;
+}
+
+// ---------------------------------------------------------------------------
+// 菜单自己回到主页面（由 app/GameFlow::flowOpenMenu 调用：离馆、离大厅、切 GS_MENU 由流程层做）
+// ---------------------------------------------------------------------------
+void menuResetToMain()
+{
 	fromHall = false;
 	pendingTable = -1;
 	menuPage = MP_MAIN;
-	gameState = GS_MENU;
 	toastTimer = 0.0f;
 	toastTex = "m_toast";
 	helpOpen = false;					// 回菜单时操作说明一律收起
 	pauseOn = false;					// 回菜单也解除暂停
-	audioLoop("step", 0.0f);			// 回菜单要停掉脚步循环
+}
+
+// ---------------------------------------------------------------------------
+// 收起菜单面板（流程层进馆 / 开局前调用）：清掉页面与「从球馆选台」的临时状态
+// ---------------------------------------------------------------------------
+void menuClosePanel()
+{
+	menuPage = MP_NONE;
+	fromHall = false;
+	pendingTable = -1;
+	helpOpen = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1317,29 +1337,15 @@ int menuPendingTable()
 }
 
 // ---------------------------------------------------------------------------
-// 按当前 AI 强度开局（从球馆选台来的，先让球馆对齐到那张球台）
+// 点「开始比赛」/ 回车：收起面板并抛出 MI_START_AI_MATCH，真正开局由 app/GameFlow 执行
 // ---------------------------------------------------------------------------
-void menuStartMatch()
+static void requestStartMatch()
 {
-	if (!lanLobbyActive() && netStatusCode() != 0) netShutdown();	// 旧联机会话先断掉；联机大厅里要保留房间连接
-	if (lanLobbyActive()) {
-		lanLobbyCancelInvite();		// 去和 AI 练球就不挂着对战邀请了（大厅广播照常）
-		lanLobbyOnAiPracticeStarted();
-	}
-	if (fromHall && pendingTable >= 0) {
-		hallWalkBeginMatch(pendingTable);		// 藏馆内角色、显示比赛场地、球馆平移到所选球台
-	}
-	else {
-		sceneSetArenaVisible(1);				// 不是从球馆来的（比如教程 / 旧入口）：把比赛场地摆到 1 号球台
-		hallAlignToTable(1);
-	}
 	fromHall = false;
 	pendingTable = -1;
 	menuPage = MP_NONE;
 	helpOpen = false;
-	pauseOn = false;				// 开局清掉上一次的暂停状态
-	matchStart();						// 里面会把 gameState 置成 GS_PLAYING
-	audioPlay("round", 0.8f);
+	pendingIntent = MI_START_AI_MATCH;
 }
 
 // ---------------------------------------------------------------------------
@@ -2626,12 +2632,12 @@ static void enterLanLobbyPage(bool direct)
 	netIPFocus = false;
 	menuPage = MP_NONE;
 	if (!lanLobbyAvailable()) {
-		hallWalkEnter();				// 没编联机：至少让人进馆
+		pendingIntent = MI_ENTER_HALL;	// 没编联机：直接进馆（由流程层执行）
 		menuShowNotice("m_toast", 3.0f);
 		return;
 	}
-	if (direct) lanLobbyEnterWithIP(netIP);
-	else        lanLobbyEnter();
+	bool ok = direct ? lanLobbyEnterWithIP(netIP) : lanLobbyEnter();
+	if (ok) pendingIntent = MI_ENTER_HALL_KEEP_LOBBY;	// 大厅建好后由流程层切到馆内
 }
 
 // ---------------------------------------------------------------------------
@@ -2660,7 +2666,7 @@ bool menuClick(double x, double y)
 		if (helpTutBtn.w > 1.0f && helpTutBtn.has(x, y)) {
 			helpOpen = false;
 			audioPlay("ui", 0.5f);
-			tutorialStart();
+			pendingIntent = MI_START_TUTORIAL;		// 由流程层开始教程
 			return true;
 		}
 		helpOpen = false;
@@ -2674,8 +2680,7 @@ bool menuClick(double x, double y)
 			pendingTable = -1;
 			menuPage = MP_NONE;
 			helpOpen = false;
-			if (lanLobbyActive()) lanLobbyLeave();	// 从单机入口进馆 = 不是联机大厅
-			hallWalkEnter();
+			pendingIntent = MI_ENTER_HALL;	// 流程层负责：离开大厅（若在）+ 进馆
 			return true;
 		}
 		if (mainBtn[1].has(x, y)) {			// 联机对战：先进「局域网联机 / 远程联机」选择页
@@ -2798,7 +2803,7 @@ bool menuClick(double x, double y)
 		// 专门的「开始比赛」按钮：选项（模式 / 强度 / 赛制）都选好了，点它才真正开局（和 AI 打）
 		if (startBtn.has(x, y)) {
 			audioPlay("ui", 0.5f);
-			menuStartMatch();
+			requestStartMatch();
 			return true;
 		}
 		if (diffBtn[5].has(x, y)) {
@@ -2836,7 +2841,7 @@ bool menuClick(double x, double y)
 		// 怎么打：点一下就从这个设置页直接进新手教程（「已看过」以外的设置都不动）
 		if (setBtn[11].has(x, y)) {
 			tutorialResetSeen();
-			tutorialStart();
+			pendingIntent = MI_START_TUTORIAL;		// 由流程层开始教程
 			return true;
 		}
 
@@ -3322,17 +3327,16 @@ bool menuKey(int key)
 	}
 
 	if (key == GLFW_KEY_ENTER && menuPage == MP_MAIN) {
-		// 主菜单回车 = 进入球馆（老朋友快捷路径；单机入口，先确保不在联机大厅）
+		// 主菜单回车 = 进入球馆（老朋友快捷路径；单机入口，流程层负责先离开大厅）
 		fromHall = false;
 		pendingTable = -1;
 		menuPage = MP_NONE;
-		if (lanLobbyActive()) lanLobbyLeave();
-		hallWalkEnter();
+		pendingIntent = MI_ENTER_HALL;
 		return true;
 	}
 	if (key == GLFW_KEY_ENTER && menuPage == MP_DIFFICULTY) {
 		// 对战设置页回车 = 按当前选好的模式 / 强度 / 赛制直接开始比赛
-		menuStartMatch();
+		requestStartMatch();
 		return true;
 	}
 

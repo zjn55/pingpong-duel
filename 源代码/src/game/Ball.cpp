@@ -9,7 +9,7 @@
 // ===========================================================================
 #include "Ball.h"
 #include "../core/Globals.h"
-#include "Match.h"
+#include "../core/TableConfig.h"
 #include "../audio/Audio.h"
 #include "../core/SceneGraph.h"
 #include <cmath>

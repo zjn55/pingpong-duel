@@ -111,7 +111,20 @@ bool lanLobbyTakeStart(LobbyStartInfo& out);
 // 兼容旧接口：只取球台号（只返回一次）
 int  lanLobbyPendingStart();
 
-// ---- 状态变化通知（主循环切状态时调用）----
+// ---- 状态变化通知（流程层切状态时调用）----
 void lanLobbyOnMatchStarted(int table);   // 正式开局：清邀请、标记正在对局
 void lanLobbyOnAiPracticeStarted();       // 和 AI 练球：大厅里标成忙碌，别人不会邀请我
 void lanLobbyReturnToHall();              // 从 AI 练球 / 联机对局回球馆：收拾对局状态、保留房间
+
+// ---- 与流程层（app/GameFlow）的边界：数据喂入 + 事件取走 ----
+// 说明：大厅模块不再直接认识球馆（HallWalk）/ 外观（Appearance）/ 菜单（Menu）：
+//   · 本机在馆里的位置、朝向、球衣色、头像，由流程层每帧用 lanLobbySetLocalPresence 喂进来；
+//   · 「要回大厅」「对手外观变了」「对手外观新值」由大厅置标志，流程层每帧取走后再去调对应模块。
+// 喂入本机在场数据（位置 x/z、朝向角 yawDeg、球衣色 body、头像 avatar 0..7）
+void lanLobbySetLocalPresence(float x, float z, float yawDeg, const glm::vec3& body, int avatar);
+// 取走一次「请切回球馆（保留房间）」事件；没有返回 false
+bool lanLobbyTakeHallEnter();
+// 取走一次「对手外观变了，对局中需要刷新人物」事件；没有返回 false
+bool lanLobbyTakeLookApply();
+// 取走一次对手外观（球衣色 + 头像）；没有新值返回 false
+bool lanLobbyTakeRemoteLook(glm::vec3& body, int& avatar);

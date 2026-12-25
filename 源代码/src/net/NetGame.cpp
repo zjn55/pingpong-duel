@@ -866,7 +866,7 @@ void netShutdown()
 	gUdpInQ.clear();
 	gUdpHasLastIn = false;
 	if (gInMatch) {
-		matchSetNetMode(false, 0);
+		matchSetNetMode(false, 0, false);
 		gInMatch = false;
 	}
 	if (gNet != &gNull) {
@@ -1261,7 +1261,7 @@ int netRttMs()
 void netLeaveRoom()
 {
 	if (gInMatch) {
-		matchSetNetMode(false, 0);
+		matchSetNetMode(false, 0, false);
 		gInMatch = false;
 	}
 	netShutdown();
@@ -1325,7 +1325,7 @@ void netEndMatchKeepSession()
 {
 #ifndef NET_DISABLED
 	if (gInMatch) {
-		matchSetNetMode(false, 0);
+		matchSetNetMode(false, 0, false);
 		gInMatch = false;
 	}
 	gRematch = NR_NONE;
@@ -1357,7 +1357,7 @@ const char* netIPHint() { return ""; }
 // ---------------------------------------------------------------------------
 static void startMatchCore(bool keepTcpStream)
 {
-	matchSetNetMode(true, gMyPlaySide);		// 在场上：0/1 是我这一侧；-1 表示观战（两侧都听网络）
+	matchSetNetMode(true, gMyPlaySide, gMatchHost);		// 在场上：0/1 是我这一侧；-1 表示观战（两侧都听网络）
 	// 局域网球台：模式 / 赛制 / 对局编号从球台设置带进来，两边一致
 	if (gLanSession) {
 		itemMode = gLanCfgItem;
@@ -1573,7 +1573,7 @@ void netPoll(float dt)
 				syncLocalRole();
 				if (gInMatch) {
 					// 场上换人了：相机得跟着换边（观战则交给观战相机）
-					matchSetNetMode(true, gMyPlaySide);
+					matchSetNetMode(true, gMyPlaySide, gMatchHost);
 				}
 			}
 
@@ -2264,7 +2264,7 @@ static void applySnapshot(const NetSnapshotPkt& p)
 	match.over = (p.over != 0);
 	// 客机不跑 matchUpdate，gameState 不会自己变成 GS_OVER；
 	// 但主机判定整场结束之后，客机也得进结算画面（否则「再来一局」的提示根本没地方显示）
-	if (match.over && gameState == GS_PLAYING) gameState = GS_OVER;
+	if (match.over && gameState == GS_PLAYING) gameSetState(GS_OVER);
 	match.lastPointWinner = p.lastPointWinner;
 	match.pointPause = p.pointPause;
 	if (scoreChanged) setScoreDisplay(match.scorePlayer, match.scoreAI);
@@ -2417,6 +2417,17 @@ void netStep(float dt)
 	netHostAuthority = !(dynamic_cast<NetTcp*>(gNet) != NULL && gNet->ready() && !gMatchHost);
 
 	if (!gInMatch || !gNet->ready()) return;
+	// 把「场下坐长椅的人数」推给比赛层：Match 不再直接查成员表（保持 game 不依赖 net）
+	{
+		int total = netRoomMemberCount();
+		int sitters = 0;
+		for (int k = 0; k < total; k++) {
+			NetMemberInfo mi;
+			if (!netRoomMemberAt(k, mi)) continue;
+			if ((mi.flags & NET_MB_PLAYING) == 0) sitters++;
+		}
+		matchSetBenchCount(sitters);
+	}
 	if (gBot && gMatchHost) botDriveHost(dt);
 	if (gRematchBot) rematchBotStep(dt);
 

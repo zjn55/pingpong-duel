@@ -27,6 +27,10 @@ void hallWalkBeginMatch(int table);
 //   dt —— float，本帧时间（秒）
 void hallWalkUpdate(float dt);
 
+// 菜单面板盖在馆内时锁住移动（true = 人不许走）。
+// 由流程层每帧同步传入（原先是 HallWalk 直接 include ui/Menu.h 查 menuPageOpen()）。
+void hallWalkSetInputLocked(bool locked);
+
 // 鼠标拖动转视角：dx/dy —— double，本帧鼠标位移（像素）
 void hallWalkMouse(double dx, double dy);
 

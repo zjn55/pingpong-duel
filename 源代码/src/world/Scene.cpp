@@ -11,6 +11,11 @@
 #include "TriMesh.h"
 #include "MeshPainter.h"
 #include "../core/Globals.h"
+#include "../core/TableConfig.h"
+// Scene.cpp 是比赛场地（球桌/球/选手骨架/长椅）的装配点：建人的节点必须拿到
+// playerRig / aiRig / benchRig 与 ballNode，所以这里保留对 game 的装配依赖；
+// 尺寸常量本身已改从 core/TableConfig.h 取，不再依赖 Match.h 的声明。
+#include "../game/Ball.h"
 #include "../game/Match.h"
 #include "../game/Appearance.h"
 #include <cmath>
@@ -86,12 +91,8 @@ static void attachChestLogo(PersonRig& rig)
 	logo->castShadow = 0;				// 衣服上的贴图不投影
 }
 
-// 尺寸常量（单位：米，乒乓球台标准尺寸）
-const float TABLE_LENGTH = 2.74f;	// 沿 Z 方向
-const float TABLE_WIDTH = 1.525f;	// 沿 X 方向
-const float TABLE_HEIGHT = 0.76f;	// 台面高度
-const float TABLE_THICK = 0.04f;	// 台面厚度
-const float NET_HEIGHT = 0.1525f;	// 球网高度
+// 尺寸常量 TABLE_LENGTH / TABLE_WIDTH / TABLE_HEIGHT / TABLE_THICK / NET_HEIGHT
+// 已迁到 core/TableConfig.{h,cpp}（world 与 game 共用，不再反向依赖 game/Match.h）
 
 // 房间尺寸（升级成深大乒乓球馆后，这里沿用球馆的尺寸给相机钳制 / 球的天花板用）
 const float ROOM_SIZE = 2.0f * HALL_HX;
@@ -106,8 +107,8 @@ static SceneNode* buildReachBox(const glm::vec3& color);
 
 void buildScene()
 {
-	// 先把两个人的起始站位定好（小人节点要按这个位置建）
-	matchInitPositions();
+	// 说明：两个人的起始站位由调用方在 buildScene() 之前调 matchInitPositions() 设好
+	// （见 main.cpp init()），场景层不再直接调用 game/Match 的函数。
 	// 颜色
 	const glm::vec3 tableColor(0.09f, 0.26f, 0.47f);	// 深蓝色台面
 	const glm::vec3 lineColor(0.95f, 0.95f, 0.95f);		// 白线

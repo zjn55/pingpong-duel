@@ -71,6 +71,14 @@ static const char* STEP_TEX[] = {
 // 状态
 // ---------------------------------------------------------------------------
 static bool active = false;
+
+// 教程结束时的回调（app/GameFlow 启动时注册：回主菜单）；未注册时教程结束时只停在原地
+static TutorialExitFn exitHandler = NULL;
+
+void tutorialSetExitHandler(TutorialExitFn fn)
+{
+	exitHandler = fn;
+}
 static int  step = TS_MOVE;
 static float stepT = 0.0f;			// 这一步已经过了多少秒
 static float okT = 0.0f;			// 「做得好」还挂多久
@@ -382,7 +390,8 @@ static void finishTutorial()
 	itemMode = savedItemMode;
 	matchBestOf = savedBestOf;
 	markSeen();
-	menuOpen();
+	// 回主菜单交给流程层注册的退出回调（app/GameFlow::flowOpenMenu）
+	if (exitHandler != NULL) exitHandler();
 	std::cout << "[教程] 结束，已记下「看过了」" << std::endl;
 }
 

@@ -12,18 +12,81 @@
 
 #include "NetGame.h"
 #include "ServerHost.h"
-#include "../game/Appearance.h"
-#include "../game/HallWalk.h"
-#include "../ui/Menu.h"
 #include "../core/Globals.h"
-#include "../audio/Audio.h"
-#include "../world/Hall.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
 #include <iostream>
+
+// ---------------------------------------------------------------------------
+// 大厅与流程层（app/GameFlow）、外观（Appearance）、球馆（HallWalk）的边界
+//
+// 方向：流程层 → 大厅（喂数据 / 取事件）。大厅不再 #include HallWalk / Appearance / Menu：
+//   · 本机在馆里的位置/朝向/球衣色/头像 → 流程层每帧用 lanLobbySetLocalPresence 喂进来
+//   · 「回大厅」「对手外观变了，刷新人物」→ 大厅只置标志，流程层取走后再去调球馆/外观
+// ---------------------------------------------------------------------------
+static float       locX = 0.0f;			// 本机在球馆里的位置 / 朝向（广播用）
+static float       locZ = 0.0f;
+static float       locYaw = 0.0f;
+static glm::vec3   locBody(0.75f, 0.75f, 0.78f);	// 本机球衣色
+static int         locAvatar = 0;		// 本机头像 0..7
+static bool        wantHallEnter = false;	// 大厅请流程层「切回球馆（保留房间）」
+static bool        wantLookApply = false;	// 对手外观变了：流程层在对局里刷新人物
+static bool        remoteLookDirty = false;	// 对手外观有新值待流程层取走
+static glm::vec3   remoteBody(0.75f, 0.75f, 0.78f);
+static int         remoteAvatar = 0;
+
+// 流程层每帧喂入本机在场数据（位置/朝向/球衣色/头像）
+void lanLobbySetLocalPresence(float x, float z, float yawDeg, const glm::vec3& body, int avatar)
+{
+	locX = x;
+	locZ = z;
+	locYaw = yawDeg;
+	locBody = body;
+	locAvatar = avatar;
+}
+
+// 取走一次「回大厅」请求（取完清掉）
+bool lanLobbyTakeHallEnter()
+{
+	bool v = wantHallEnter;
+	wantHallEnter = false;
+	return v;
+}
+
+// 取走一次「对手外观变了，需要刷新人物」（取完清掉）
+bool lanLobbyTakeLookApply()
+{
+	bool v = wantLookApply;
+	wantLookApply = false;
+	return v;
+}
+
+// 取走一次对手外观（球衣色 + 头像）；没变过返回 false
+bool lanLobbyTakeRemoteLook(glm::vec3& body, int& avatar)
+{
+	if (!remoteLookDirty) return false;
+	body = remoteBody;
+	avatar = remoteAvatar;
+	remoteLookDirty = false;
+	return true;
+}
+
+#ifndef NET_DISABLED
+// 记下对手外观（球衣色 + 头像）：标脏给流程层取走，并提示刷新
+static void setOppLook(const glm::vec3& body, int avatar)
+{
+	if (avatar < 0) avatar = 0;
+	avatar %= 8;
+	if (remoteLookDirty && remoteBody == body && remoteAvatar == avatar) return;
+	remoteBody = body;
+	remoteAvatar = avatar;
+	remoteLookDirty = true;
+	wantLookApply = true;
+}
+#endif
 
 #ifndef NET_DISABLED
 
@@ -179,7 +242,7 @@ struct PeerState
 
 	PeerState()
 		: present(false), id(0), remoteSlot(-1), ipAddr(0), rawPos(0.0f), pos(0.0f),
-		  yaw(0.0f), shownYaw(0.0f), lastSeen(0.0f), body(BODY_SWATCH[0]), avatar(0),
+		  yaw(0.0f), shownYaw(0.0f), lastSeen(0.0f), body(0.15f, 0.42f, 0.82f), avatar(0),
 		  invTable(-1), invSeq(0), invTarget(0), invMatchId(0), invItem(false), invBo(3),
 		  accTable(-1), accSeq(0), accTarget(0), playing(false), playingTable(-1),
 		  aiPractice(false), acceptPending(false)
@@ -328,12 +391,12 @@ static void sendPresence(int copies)
 		hp.inviteSeq = myInvSeq;
 		hp.acceptTable = myAccepting ? myAccTable : -1;
 		hp.acceptSeq = myAccSeq;
-		hp.x = hallWalkPos.x;
-		hp.z = hallWalkPos.z;
-		hp.yaw = hallWalkCamYawDeg();
-		hp.bodyR = (uint8_t)(lookLocal.body.r * 255.0f + 0.5f);
-		hp.bodyG = (uint8_t)(lookLocal.body.g * 255.0f + 0.5f);
-		hp.bodyB = (uint8_t)(lookLocal.body.b * 255.0f + 0.5f);
+		hp.x = locX;
+		hp.z = locZ;
+		hp.yaw = locYaw;
+		hp.bodyR = (uint8_t)(locBody.r * 255.0f + 0.5f);
+		hp.bodyG = (uint8_t)(locBody.g * 255.0f + 0.5f);
+		hp.bodyB = (uint8_t)(locBody.b * 255.0f + 0.5f);
 		hp.inviteTarget = (myInvTable >= 0) ? myInvTargetId : 0;
 		hp.acceptTarget = myAccepting ? myAccTargetId : 0;
 		hp.inviteItem = myInvItem ? 1 : 0;
@@ -342,7 +405,7 @@ static void sendPresence(int copies)
 		hp.myPlayingTable = (uint8_t)((myPlaying && myPlayingTable >= 0) ? myPlayingTable : 255);
 		// 邀请里带了本场对局编号：邀请期间广播邀请编号，对局/空闲时广播当前对局号
 		hp.matchId = (myInvTable >= 0) ? myInvMatchId : myMatchId;
-		hp.avatar = (uint8_t)(((lookLocal.avatar % 8) + 8) % 8);
+		hp.avatar = (uint8_t)(((locAvatar % 8) + 8) % 8);
 		memcpy(hp.nick, myNick, sizeof(hp.nick));
 		netSendHall(hp);
 		return;
@@ -362,12 +425,12 @@ static void sendPresence(int copies)
 	p.inviteSeq = myInvSeq;
 	p.acceptTable = myAccepting ? myAccTable : -1;
 	p.acceptSeq = myAccSeq;
-	p.x = hallWalkPos.x;
-	p.z = hallWalkPos.z;
-	p.yaw = hallWalkCamYawDeg();
-	p.bodyR = (uint8_t)(lookLocal.body.r * 255.0f + 0.5f);
-	p.bodyG = (uint8_t)(lookLocal.body.g * 255.0f + 0.5f);
-	p.bodyB = (uint8_t)(lookLocal.body.b * 255.0f + 0.5f);
+	p.x = locX;
+	p.z = locZ;
+	p.yaw = locYaw;
+	p.bodyR = (uint8_t)(locBody.r * 255.0f + 0.5f);
+	p.bodyG = (uint8_t)(locBody.g * 255.0f + 0.5f);
+	p.bodyB = (uint8_t)(locBody.b * 255.0f + 0.5f);
 	p.inviteTarget = (myInvTable >= 0) ? myInvTargetId : 0;
 	p.acceptTarget = myAccepting ? myAccTargetId : 0;
 	p.inviteItem = myInvItem ? 1 : 0;
@@ -375,7 +438,7 @@ static void sendPresence(int copies)
 	p.myPlaying = myPlaying ? 1 : 0;
 	p.myPlayingTable = (uint8_t)((myPlaying && myPlayingTable >= 0) ? myPlayingTable : 255);
 	p.matchId = (myInvTable >= 0) ? myInvMatchId : myMatchId;
-	p.avatar = (uint8_t)(((lookLocal.avatar % 8) + 8) % 8);
+	p.avatar = (uint8_t)(((locAvatar % 8) + 8) % 8);
 	memcpy(p.nick, myNick, sizeof(p.nick));
 
 	for (int c = 0; c < copies; c++) {
@@ -492,7 +555,7 @@ static void breakLocalMatchForPeer()
 	connectWait = 0.0f;
 	phase = LP_HALL;
 	resetMatchPeerGrace();
-	hallWalkEnter();
+	wantHallEnter = true;			// 请流程层切回球馆（保留房间）
 	sendPresence(4);
 }
 
@@ -603,8 +666,7 @@ static void beginLanConnect(int table, const PeerState& opp, bool item, int bo, 
 	confirmMatchId = matchId;
 	myMatchOpponentId = opp.id;
 	myMatchTable = table;
-	lookRemote.body = opp.body;
-	lookRemote.avatar = opp.avatar % 8;
+	setOppLook(opp.body, opp.avatar);
 	pendingValid = false;
 	connectWait = 0.0f;
 
@@ -642,8 +704,7 @@ static bool launchAcceptedMatch(const PeerState& pr, int table, bool item, int b
 	myAccWaitAge = 0.0f;
 	myMatchOpponentId = pr.id;
 	myMatchTable = table;
-	lookRemote.body = pr.body;
-	lookRemote.avatar = pr.avatar % 8;
+	setOppLook(pr.body, pr.avatar);
 
 	if (remoteBackend) {
 		if (netStatusCode() != 2 || netInMatch()) return false;
@@ -696,8 +757,7 @@ static bool doAcceptPeer(const PeerState& pr)
 		myAccWaitAge = 0.0f;
 		myMatchOpponentId = pr.id;
 		myMatchTable = table;
-		lookRemote.body = pr.body;
-		lookRemote.avatar = pr.avatar % 8;
+		setOppLook(pr.body, pr.avatar);
 		phase = LP_HALL;
 		sendPresence(4);
 		std::cout << "[联机大厅] 接受玩家 " << lanLobbyPlayerNo(pr.id) << " 的公开邀请（"
@@ -767,12 +827,7 @@ static void onPresence(const LanPresencePkt& p, uint32_t fromAddr, int fromSlot)
 		sanitizeNick(rawNick, pr.nick);
 	}
 	if (myMatchOpponentId == 0 || pr.id == myMatchOpponentId) {
-		lookRemote.body = pr.body;			// 对局里对手小人用他的颜色
-		lookRemote.avatar = pr.avatar;
-		if (netInMatch()) {
-			lookApplyBodies();
-			lookApplyFaces();
-		}
+		setOppLook(pr.body, pr.avatar);		// 对局里对手小人用他的颜色和头像（流程层取走后刷新）
 	}
 	pr.invTable = (p.inviteTable >= 0 && p.inviteTable <= 7) ? p.inviteTable : -1;
 	pr.invSeq = p.inviteSeq;
@@ -889,7 +944,7 @@ bool lanLobbyTakeStart(LobbyStartInfo&) { return false; }
 int  lanLobbyPendingStart() { return -1; }
 void lanLobbyOnMatchStarted(int) {}
 void lanLobbyOnAiPracticeStarted() {}
-void lanLobbyReturnToHall() { hallWalkEnter(); }
+void lanLobbyReturnToHall() { wantHallEnter = true; }
 
 #endif
 
@@ -956,7 +1011,7 @@ static bool enterLobbyInternal(const char* peerIP)
 	sendTimer = 0.0f;
 	buildBroadcastTargets();
 
-	hallWalkEnter();
+	// 进馆（切 GS_HALL + hallWalkEnter）由流程层在 lanLobbyEnter 成功后完成
 	sendPresence(3);
 
 	std::cout << "[联机大厅] 已进入局域网大厅（id " << myId
@@ -996,7 +1051,7 @@ bool lanLobbyEnterRemote()
 	sendTimer = 0.0f;
 	netSetLobbyMode(true);
 
-	hallWalkEnter();
+	// 进馆由流程层在 lanLobbyEnterRemote 返回 true 后完成
 	sendPresence(3);
 	std::cout << "[远程联机] 已进入远程球馆大厅（座位 " << myRemoteSlot
 		<< "，id " << myId << "，房间最多 6 人）。可等人加入，或直接选球台设模式开打" << std::endl;
@@ -1021,6 +1076,10 @@ bool lanLobbyDirectWaiting()
 
 void lanLobbyLeave()
 {
+	// 离开大厅：清掉还没被流程层取走的事件，避免下次进馆误用旧状态
+	wantHallEnter = false;
+	wantLookApply = false;
+	remoteLookDirty = false;
 	if (!active && sock == INVALID_SOCKET && !remoteBackend) return;
 	if (remoteBackend) {
 		bool wasHost = netIsHost();
@@ -1557,8 +1616,7 @@ void lanLobbyUpdate(float dt)
 				myAccWaitAge = 0.0f;
 				myMatchOpponentId = opp.id;
 				myMatchTable = table;
-				lookRemote.body = opp.body;
-				lookRemote.avatar = opp.avatar % 8;
+				setOppLook(opp.body, opp.avatar);
 				if (remoteBackend) {
 					confirmTable = table;
 					confirmOppId = opp.id;
@@ -1707,8 +1765,8 @@ void lanLobbyReturnToHall()
 	sendTimer = 0.0f;
 	resetMatchPeerGrace();
 
-	// 清掉自己记录的“别人正在对局”的旧状态：靠对方下一次广播刷新
-	hallWalkEnter();
+	// 请流程层切回球馆（保留房间连接）；大厅自己不再直接调 hallWalkEnter
+	wantHallEnter = true;
 	sendPresence(4);
 	std::cout << "[联机大厅] 已回到球馆大厅（仍在原房间，可重新选台设模式）" << std::endl;
 }

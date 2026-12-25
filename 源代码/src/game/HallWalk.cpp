@@ -8,8 +8,6 @@
 #include "../world/Person.h"
 #include "Appearance.h"
 #include "../core/Globals.h"
-#include "../core/Renderer.h"
-#include "../ui/Menu.h"
 #include <cmath>
 #include <cstdio>
 
@@ -261,6 +259,13 @@ void hallWalkSetMouse(double mx, double my)
 // ---------------------------------------------------------------------------
 // 进入球馆
 // ---------------------------------------------------------------------------
+static bool inputLocked = false;		// 菜单面板盖在馆内时锁住移动（由流程层每帧同步，不再直接查 ui/Menu）
+
+void hallWalkSetInputLocked(bool locked)
+{
+	inputLocked = locked;
+}
+
 void hallWalkEnter()
 {
 	if (!avatarBuilt) {
@@ -287,9 +292,8 @@ void hallWalkEnter()
 	// 其他玩家角色先藏起来，等大厅每帧按在线状态再摆出来
 	hideAllPeerRigs();
 
-	// 切到馆内走动状态（菜单收起）
-	gameState = GS_HALL;
-	menuPage = MP_NONE;
+	// 说明：切到 GS_HALL 与收起菜单面板由流程层（app/GameFlow）负责，本模块只管球馆自己
+	// （角色、球馆复位、比赛场地显隐）
 
 	sceneSetArenaVisible(0);			// 藏起比赛场地，让 8 张静态球台都露出来
 	hallReset();						// 球馆回原点、8 张静态球台全显示
@@ -339,7 +343,7 @@ void hallWalkUpdate(float dt)
 {
 	if (avatarBuilt) {
 		// 面板开着（比如点球台弹出对战设置）时，人站着不动
-		bool locked = menuPageOpen() || debugCamLocked;
+		bool locked = inputLocked || debugCamLocked;
 		glm::vec3 move(0.0f);
 
 		if (!locked) {
