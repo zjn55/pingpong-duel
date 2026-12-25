@@ -134,6 +134,7 @@ void shotModifiers(const PlayerState& ps, float& power, float& timingPower,
 void resolveHit(int side);
 void serveSwing(int side, int zone, int tier);
 void updateSlide(int side, float dt);
+bool humanWantsMove(int side);			// 人类玩家这一侧是否正按方向键（手动移动优先于自动滑步 / 自动挪脚）
 
 // MatchReach.cpp —— 判定盒几何与甜区预测
 bool shotTimingReachAt(int side, const glm::vec3& p);

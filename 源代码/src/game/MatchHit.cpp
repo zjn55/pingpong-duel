@@ -429,16 +429,38 @@ bool sideSwing(int side, int action, int zone)
 	// 旧入口：默认中档 + 甜区时机
 	return sideSwingTiered(side, action, zone, 1, 0.0f);
 }
+// 人类玩家这一侧当前有没有按方向键（含联机远端输入帧）：
+// 手动走位优先于自动滑步，否则挥拍期间自动滑步会把玩家自己按方向键走出来的位置覆盖掉。
+bool humanWantsMove(int side)
+{
+	if (netMode) {
+		if (side == netSide) {
+			return keyDown[GLFW_KEY_A] || keyDown[GLFW_KEY_D]
+				|| keyDown[GLFW_KEY_W] || keyDown[GLFW_KEY_S];
+		}
+		return tickMX[side] != 0 || tickMZ[side] != 0;
+	}
+	if (side != 0) return false;		// 单机 1 号位是 AI，保留自动滑步
+	return keyDown[GLFW_KEY_A] || keyDown[GLFW_KEY_D]
+		|| keyDown[GLFW_KEY_W] || keyDown[GLFW_KEY_S];
+}
+
 // ---------------------------------------------------------------------------
 // 挥拍中的自动滑步：把身体挪到「拍面能迎上球」的位置（球本身不动）
 // 参数：side —— int；dt —— float
 // 说明：x / z 一起插值（够身前的球要往前后走一点），滑完顺手做一次球桌碰撞，
-//       免得为了够球把身体挪进球桌里。
+//       免得为了够球把身体挪进球桌里。人类玩家主动按方向键时取消自动滑步，
+//       移动完全交给输入，不会边挥拍边走不动或被滑步拉回去。
 // ---------------------------------------------------------------------------
 void updateSlide(int side, float dt)
 {
 	PlayerState& ps = stateOf(side);
 	if (!ps.hitPending || ps.slideTime <= 0.0f) return;
+	if (humanWantsMove(side)) {
+		ps.slideTime = 0.0f;			// 让位给手动移动；清掉滑步目标，避免松键后又被拽回旧目标
+		ps.slideT = 0.0f;
+		return;
+	}
 
 	ps.slideT += dt;
 	float u = ps.slideT / ps.slideTime;

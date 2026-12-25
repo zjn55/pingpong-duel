@@ -106,9 +106,8 @@ void matchSetTickInput(int side, int mx, int mz)
 void matchNetLocalMove(int side, int mx, int mz, float dt)
 {
 	if (side < 0 || side > 1) return;
-	PlayerState& ps = stateOf(side);
-	if (ps.swing > 0.0f) return;
 	if (match.pointPause > 0.0f) return;
+	// 挥拍中也允许走位（与主机 updateNetMove 一致），保证本地预测不把移动锁死
 	moveBy(side, mx, mz, dt);
 }
 
@@ -431,7 +430,6 @@ void moveBy(int side, int mx, int mz, float dt)
 // ---------------------------------------------------------------------------
 void updatePlayerMove(float dt)
 {
-	if (playerState.swing > 0.0f) return;		// 挥拍中交给自动滑步
 	if (match.pointPause > 0.0f) return;
 	if (keyDown[GLFW_KEY_LEFT_SHIFT] || keyDown[GLFW_KEY_RIGHT_SHIFT]) return;	// 调试相机时人不许动
 
@@ -441,6 +439,7 @@ void updatePlayerMove(float dt)
 	if (keyDown[GLFW_KEY_W]) mz -= 1;
 	if (keyDown[GLFW_KEY_S]) mz += 1;
 
+	// 挥拍中不锁移动：按下方向键立刻能走（updateSlide 检测到手动输入会让位，不再回写位置）
 	moveBy(0, mx, mz, dt);
 }
 
@@ -453,9 +452,8 @@ void updatePlayerMove(float dt)
 void updateNetMove(float dt)
 {
 	for (int side = 0; side < 2; side++) {
-		PlayerState& ps = stateOf(side);
-		if (ps.swing > 0.0f) continue;				// 挥拍中交给自动滑步
 		if (match.pointPause > 0.0f) continue;
+		// 双方都是人：挥拍中同样能走位，手动输入优先于自动滑步
 
 		if (side == netSide) {
 			// 我这一侧：键盘。Shift 按住是调试相机，人不许动

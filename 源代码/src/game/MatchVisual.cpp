@@ -78,7 +78,9 @@ void applyContactIK(int side, float dt)
 	// ★教程第 4 步球是钉死不动的（tutorialLockMove），这时候绝对不许挪脚：
 	//   球不动、人一挪就永远差那么一点，玩家会看到「人自己一直走、怎么按都打不到」。
 	// （原教程「站定接球」的锁走 tutorialLockMove()，该接口已恒返回 false，故这里直接放开）
-	if (bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f) {
+	// 玩家自己正按方向键走位时不抢方向盘：只让手臂 IK 去够球，不再自动挪脚
+	if (bestD > 0.22f && t >= 0.12f && t <= 0.62f && ps.chaseUsed < 0.50f
+		&& !humanWantsMove(side)) {
 		glm::vec3 away = predictBallPos(bestTau) - anchor;
 		float horiz = sqrtf(away.x * away.x + away.z * away.z);
 		if (horiz > 0.02f) {
