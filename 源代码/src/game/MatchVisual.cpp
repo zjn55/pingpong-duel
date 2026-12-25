@@ -74,7 +74,7 @@ void applyContactIK(int side, float dt)
 
 	// ---- 第 2 步：手臂够不着（球最近点都离锚点 0.26 米开外）才小步挪脚 ----
 	// 这一步放在摆手臂之前：先把站位凑近，手臂才够得着，否则永远是空气球。
-	// 约束：每帧最多 1.5 m/s、整拍累计不超过 0.35 米，球桌 / 边界照旧拦。
+	// 约束：每帧最多 1.8 m/s（原 2.2，配合玩家走位放慢）、整拍累计不超过 0.50 米，球桌 / 边界照旧拦。
 	// ★教程第 4 步球是钉死不动的（tutorialLockMove），这时候绝对不许挪脚：
 	//   球不动、人一挪就永远差那么一点，玩家会看到「人自己一直走、怎么按都打不到」。
 	// （原教程「站定接球」的锁走 tutorialLockMove()，该接口已恒返回 false，故这里直接放开）
@@ -86,7 +86,7 @@ void applyContactIK(int side, float dt)
 		float horiz = sqrtf(away.x * away.x + away.z * away.z);
 		if (horiz > 0.02f) {
 			float room = 0.50f - ps.chaseUsed;
-			float step = 2.2f * dt;
+			float step = 1.8f * dt;
 			if (step > room) step = room;
 			if (step > horiz) step = horiz;
 			glm::vec3 np = ps.pos;
