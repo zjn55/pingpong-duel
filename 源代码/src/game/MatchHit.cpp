@@ -89,7 +89,6 @@ bool startSwing(int side, int action, int zone, bool leanIn, int tier, float tim
 	ps.pendingServe = false;
 	ps.pendingAuto = false;			// 固定动作（AI / 客机转发 / 自检）；玩家的自动动作在 sideSwingAuto 里再打开
 	ps.hitArmed = false;
-	ps.hitPause = false;			// 默认空挥不顿；tryHitAtTiered 确认范围内有球后再打开
 
 	// 这一拍的目标点：按「挥拍到击球点那一刻」预推球会飞到哪。
 	// ★身体不在起挥拍时一次性滑过去：等手臂摆好了还够不着，才在挥拍过程中
@@ -144,8 +143,6 @@ bool tryHitAtTiered(int side, const glm::vec3& ballPosition, int action, int zon
 
 	startSwing(side, action, zone, leanIn, tier, timingOffset);		// ★够不着也照样挥拍
 	PlayerState& ps = stateOf(side);
-	// 起手轻顿只给「按下时范围里确实有球」的拍子；空挥 / 球还没进范围都不停人物
-	ps.hitPause = inRange && ps.swing > 0.0f;
 	if (inRange && ps.swing > 0.0f) {
 		// 先给一个即时反馈；真正命中时 resolveHit 会按出球点再刷新一次
 		ps.lastShotPower = shotPowerForTiming(timingOffset);
@@ -365,7 +362,6 @@ void serveSwing(int side, int zone, int tier)
 	ps.pendingTiming = 0.0f;
 	ps.pendingServe = true;
 	ps.pendingAuto = false;
-	ps.hitPause = true;			// 发球时球就在手上，算「范围内有球」，保留起手轻顿
 
 	// ★发球就站在自己现在的这个位置发：清掉上一拍残留的自动侧移，
 	//   否则发球瞬间会被旧的 slideTo 拽到另一边去（就是「人物瞬移」的原因）
@@ -461,7 +457,6 @@ void updateSlide(int side, float dt)
 		ps.slideT = 0.0f;
 		return;
 	}
-	if (inHitPause(side)) return;		// 击球起手轻顿：这一小段连自动滑步一起停住，脚不动
 
 	ps.slideT += dt;
 	float u = ps.slideT / ps.slideTime;
