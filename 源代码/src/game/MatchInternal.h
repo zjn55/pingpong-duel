@@ -32,7 +32,8 @@ const float AI_Z_MIN = -2.85f;			// AI 最后退到这里（再退就要撞到�
 const float AI_Z_MAX = -1.68f;			// AI 最前只到球台端边外一点点
 const float X_LIMIT = 2.20f;			// 左右活动范围
 const float CONTACT_T = 0.47f;			// 挥拍到 47% 是动作上的「击球瞬间」（与 SWING_IMPACT_T 对齐）
-const float HIT_PAUSE_TIME = 0.35f;		// 挥拍起手瞬间的轻微停顿（秒）：只停一小下，不锁整段挥拍
+const float HIT_PAUSE_TIME = 0.35f;		// 普通击球起手瞬间的轻微停顿（秒）：只停一小下，不锁整段挥拍
+const float SERVE_PAUSE_TIME = 0.10f;	// 发球起手停顿（秒）：发球动作更轻，只停 0.1 秒
 const float CONTACT_MIN = 0.10f;		// 球拍从这个进度（10%）起才开始参与判定
 const float SWING_WINDOW_END = 0.80f;	// 判定窗一直开到挥拍进度 80%
 const float REACH_FORWARD = 0.22f;		// 判定盒整体往身前挪这么多（米）
@@ -111,8 +112,8 @@ extern int  tickMZ[2];				// 本 tick 两侧的前后输入（-1/0/+1）
 
 // 人类玩家这一拍是不是正处在「起手轻微停顿」里：
 //   · 只有起挥拍那一刻球就在有效击球范围内的拍子才会置 ps.hitPause，空挥不给停顿；
-//   · 只看挥拍最前面 HIT_PAUSE_TIME 这一小段（swing > SWING_TIME - HIT_PAUSE_TIME），
-//     后面整段挥拍仍可自由走位；
+//   · 普通击球停 HIT_PAUSE_TIME（0.35s），发球（pendingServe）停 SERVE_PAUSE_TIME（0.1s），
+//     只看挥拍最前面这一小段，后面整段挥拍仍可自由走位；
 //   · 单机只作用于 0 号玩家（1 号 AI 本来挥拍就不跑位）；联机两侧都是人，两侧都生效。
 // 参数：side —— int，0 近端 / 1 远端
 // 返回值：true = 这一帧该侧暂时不能走位 / 自动滑步 / 挪脚；false = 可自由移动
@@ -120,7 +121,9 @@ inline bool inHitPause(int side)
 {
 	if (!netMode && side != 0) return false;
 	const PlayerState& ps = stateOf(side);
-	return ps.hitPause && ps.swing > SWING_TIME - HIT_PAUSE_TIME;
+	if (!ps.hitPause) return false;
+	const float pauseTime = ps.pendingServe ? SERVE_PAUSE_TIME : HIT_PAUSE_TIME;
+	return ps.swing > SWING_TIME - pauseTime;
 }
 extern bool  rallyNetPassed;		// 发球飞过去的那一次过网只记「已经过网」，不计入来回数
 extern float rallyPrevZ;			// 上一帧球心的 z（用来发现穿过球网 z = 0）
