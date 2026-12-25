@@ -12,4 +12,4 @@ const float NET_HEIGHT = 0.1525f;	// 球网高度
 
 // ---- 角色 ----
 const float PERSON_RADIUS = 0.28f;	// 小人身体半径（挡球桌用）
-const float PLAYER_SPEED = 2.2f;	// 玩家移动速度 m/s（原 2.6，放慢一点让走位更从容）
+const float PLAYER_SPEED = 2.09f;	// 玩家移动速度 m/s（原 2.6 → 2.2 → 再降 5% 到 2.09，让走位更从容）

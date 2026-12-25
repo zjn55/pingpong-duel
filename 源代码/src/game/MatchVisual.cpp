@@ -86,7 +86,7 @@ void applyContactIK(int side, float dt)
 		float horiz = sqrtf(away.x * away.x + away.z * away.z);
 		if (horiz > 0.02f) {
 			float room = 0.50f - ps.chaseUsed;
-			float step = 1.8f * dt;
+			float step = 1.71f * dt;	// 自动挪脚速度，随人物移速同步再降 5%（原 1.8）
 			if (step > room) step = room;
 			if (step > horiz) step = horiz;
 			glm::vec3 np = ps.pos;
