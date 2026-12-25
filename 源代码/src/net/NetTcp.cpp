@@ -43,17 +43,15 @@ bool NetTcp::wsaInit()
 
 NetTcp::NetTcp()
 	: sock(INVALID_SOCKET), stage(ST_IDLE), status(0), mySlot(-1), boSet(2), isHost(false),
-	  errKind(0), beginFlag(false), beginSent(false), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
+	  errKind(0), helloClock(0.0), keepClock(0.0), connectStartMs(0.0),
 	  lastRecvMs(0), rtt(-1), trouble(false), pingStamp(0), hashTick(0), hashValue(0),
-	  snapNew(false), roomNew(false), matchAuthoritySlot(0), matchOpponentSlot(-1), matchId(0), hallBackFlag(false),
-	  rematchCount(0)
+	  snapNew(false), matchAuthoritySlot(0), matchOpponentSlot(-1), matchId(0), hallBackFlag(false)
 {
 	code[0] = '\0';
 	errText[0] = '\0';
 	memset(&srvAddr, 0, sizeof(srvAddr));
 	memset(hallBuf, 0, sizeof(hallBuf));
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
-	memset(rematchRx, 0, sizeof(rematchRx));
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) present[i] = false;
 }
 
@@ -479,21 +477,12 @@ void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 			if (inBuf[fromSlot].size() > 256) inBuf[fromSlot].erase(inBuf[fromSlot].begin());
 		}
 		break;
-	case NETPKT_BEGIN:
-		if (fromSlot == 0) beginFlag = true;				// 只有房主能喊开局
-		break;
 	case NETPKT_SNAP:
 		if (matchAuthoritySlot < 0 || fromSlot != matchAuthoritySlot) break;
 		if (n < (int)sizeof(NetSnapshotPkt)) break;
 		if (matchId != 0 && ((NetSnapshotPkt*)buf)->matchId != matchId) break;	// 上一场残留快照
 		snapBuf = *(NetSnapshotPkt*)buf;
 		snapNew = true;
-		break;
-	case NETPKT_ROOM:
-		if (fromSlot != 0) break;							// 成员表只认主机
-		if (n < (int)sizeof(NetRoomPkt)) break;
-		roomBuf = *(NetRoomPkt*)buf;
-		roomNew = true;
 		break;
 	case NETPKT_HALL:
 		if (fromSlot == mySlot) break;						// 自己发的不要
@@ -508,14 +497,6 @@ void NetTcp::handlePacket(const char* buf, int n, int fromSlot)
 		break;
 	case NETPKT_BYE:
 		// 有人退出：多人房里这是常态，等中继发 PEER_LEFT 就行，这里不断线
-		break;
-	case NETPKT_REMATCH:
-		if (n < (int)sizeof(NetRematchPkt)) break;
-		{
-			uint8_t c = ((NetRematchPkt*)buf)->code;
-			if (rematchCount < (int)(sizeof(rematchRx) / sizeof(rematchRx[0])))
-				rematchRx[rematchCount++] = c;
-		}
 		break;
 	default:
 		break;
@@ -592,24 +573,6 @@ bool NetTcp::remoteInputFrom(int slot, uint32_t tick, NetInput& out, uint32_t& h
 	return true;
 }
 
-void NetTcp::sendBegin()
-{
-	if (status != 2) return;
-	beginSent = true;
-	NetPktHeader h;
-	h.magic = NET_MAGIC;
-	h.type = NETPKT_BEGIN;
-	h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
-	sendPacket(&h, (int)sizeof(h));      // TCP 不丢包，发一份就够
-}
-
-bool NetTcp::polledBegin()
-{
-	bool b = beginFlag;
-	beginFlag = false;
-	return b;
-}
-
 void NetTcp::submitSnapshot(const NetSnapshotPkt& s)
 {
 	if (status != 2) return;
@@ -625,26 +588,6 @@ bool NetTcp::pollSnapshot(NetSnapshotPkt& out)
 	if (!snapNew) return false;
 	out = snapBuf;
 	snapNew = false;
-	return true;
-}
-
-// 主机：把房间成员表广播给房里所有人（包括观战者）
-// 参数：r —— const NetRoomPkt&，成员表
-void NetTcp::submitRoom(const NetRoomPkt& r)
-{
-	if (status != 2) return;
-	NetRoomPkt p = r;
-	p.h.magic = NET_MAGIC;
-	p.h.type = NETPKT_ROOM;
-	p.h.side = 0;
-	sendPacket(&p, (int)sizeof(p));
-}
-
-bool NetTcp::pollRoom(NetRoomPkt& out)
-{
-	if (!roomNew) return false;
-	out = roomBuf;
-	roomNew = false;
 	return true;
 }
 
@@ -703,9 +646,6 @@ void NetTcp::clearMatchBuffers()
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();
 	snapNew = false;
 	memset(&snapBuf, 0, sizeof(snapBuf));
-	beginFlag = false;
-	rematchCount = 0;
-	memset(rematchRx, 0, sizeof(rematchRx));
 	hashTick = 0;
 	hashValue = 0;
 }
@@ -721,27 +661,6 @@ int NetTcp::memberCount() const
 	int n = 0;
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) if (present[i]) n++;
 	return n;
-}
-
-void NetTcp::sendRematch(uint8_t c)
-{
-	if (status != 2) return;
-	NetRematchPkt p;
-	memset(&p, 0, sizeof(p));
-	p.h.magic = NET_MAGIC;
-	p.h.type = NETPKT_REMATCH;
-	p.h.side = (uint16_t)(mySlot < 0 ? 0 : mySlot);
-	p.code = c;
-	sendPacket(&p, (int)sizeof(p));
-}
-
-bool NetTcp::pollRematch(uint8_t& c)
-{
-	if (rematchCount <= 0) return false;
-	c = rematchRx[0];
-	for (int i = 1; i < rematchCount; i++) rematchRx[i - 1] = rematchRx[i];
-	rematchCount--;
-	return true;
 }
 
 bool NetTcp::peerAlive() const
@@ -769,10 +688,6 @@ void NetTcp::close()
 	rxBuf.clear();
 	outBuf.clear();
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) { inBuf[i].clear(); present[i] = false; }
-	mySlot = -1;
-	rematchCount = 0;
-	beginFlag = false;
-	roomNew = false;
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
 	if (stage != ST_ERROR) {
@@ -782,12 +697,10 @@ void NetTcp::close()
 }
 
 // ---------------------------------------------------------------------------
-// 清收发缓冲，但不动连接本身（重开一局时用）
-// 上一局留下的 tick 表、最后一张快照、成员表、开局通知、重复的「再来一局」消息，
+// 清收发缓冲，但不动连接本身（回球馆 / 开下一场时用）
+// 上一局留下的 tick 表、最后一张快照、成员表、开局通知，
 // 以及内核 TCP 接收缓冲里还没读上来的旧字节，全部一次清干净；
 // 不清的话新一局第一帧会先用到上一局的快照 / 按键。
-// 说明：调用点都在「再来一局」已经商量完（或本机已经发出 YES）之后，
-//       此时清掉 rematch 队列不会丢有效协商消息，只会丢掉多余副本。
 // ---------------------------------------------------------------------------
 void NetTcp::resetStream()
 {
@@ -796,12 +709,8 @@ void NetTcp::resetStream()
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) inBuf[i].clear();	// 每个人上一局的 tick 全清
 	snapNew = false;	// 上一局最后一张快照，别让新一局第一帧先跳一下
 	memset(&snapBuf, 0, sizeof(snapBuf));
-	roomNew = false;	// 上一局的旧成员表也别留在新一局里用
 	for (int i = 0; i < NET_MAX_MEMBERS; i++) hallHas[i] = false;
 	hallBackFlag = false;
-	beginFlag = false;
-	rematchCount = 0;
-	memset(rematchRx, 0, sizeof(rematchRx));
 	hashTick = 0;
 	hashValue = 0;
 

@@ -21,6 +21,11 @@
 // 开始新手教程（会自己切到比赛状态，替玩家开一局）
 void tutorialStart();
 
+// 教程结束（通关 / Esc / Tab 退出）时的回调：由 app/GameFlow 在启动时注册，负责回到主菜单。
+// 教程不再直接调 menuOpen()（避免教程与菜单互相调对方的流程）。
+typedef void (*TutorialExitFn)();
+void tutorialSetExitHandler(TutorialExitFn fn);
+
 // 现在是否在教程里（main.cpp 用它决定要不要把按键先交给教程）
 bool tutorialActive();
 

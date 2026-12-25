@@ -34,7 +34,6 @@ struct Uniforms
 	GLuint useTexture = 0;
 	GLuint useTexAlpha = 0;			// 1 = 用纹理自带 alpha（画不透明彩色字用）
 	GLuint unlit = 0;
-	GLint isShadow = -1;			// 旧版平面阴影标志：新版已不用（留成 -1，旧代码调用 glUniform1i 是安全空操作）
 	GLuint alpha = 0;				// 整体不透明度（半透明辅助体用）
 	GLuint texture0 = 0;
 	// ---- 阴影贴图 ----
@@ -110,9 +109,6 @@ GLuint loadTexture(const std::string& path);
 
 // 把网格（位置 + 法向 + 纹理坐标）上传到 GPU，可选挂一张贴图
 GpuMesh* uploadMesh(TriMesh* mesh, const std::string& texturePath);
-
-// 由光源位置算出「压扁到 y = 0」的投影矩阵（旧版平面投影阴影，保留给兼容用）
-glm::mat4 buildShadowMatrix(const glm::vec3& light);
 
 // 把当前帧缓冲存成 BMP（自检用）
 bool saveScreenshotBMP(const char* filename, int width, int height);

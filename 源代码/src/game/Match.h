@@ -18,6 +18,7 @@
 #include "Angel.h"
 #include <glm/glm.hpp>
 #include "Ball.h"
+#include "../core/TableConfig.h"
 #include "../world/Person.h"
 
 extern const int WIN_SCORE;			// 11 分制
@@ -116,6 +117,7 @@ struct PlayerState
 	bool pendingServe = false;			// 这一次挥拍是发球（球从手里出去）
 	float pendingTiming = 0.0f;			// 按下击球时相对最佳时机的偏差（秒，正 = 偏早，负 = 偏晚）
 	bool hitArmed = false;				// 预判锁定位（保留字段；判定窗改成全程判定后由起挥拍清零）
+	bool hitPause = false;				// 这一拍起手是否要轻顿：按下时球就在有效击球范围内才 true，空挥不顿
 	float slideFrom = 0.0f;				// 自动够球：起始 x
 	float slideTo = 0.0f;				// 自动够球：目标 x
 	float slideFromZ = 0.0f;			// 自动够球：起始 z（够身前/身后的球用）
@@ -161,8 +163,8 @@ struct PlayerState
 	bool  shrinkHalf = false;
 	bool  powerHalf = false;
 
-	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.15，不再分档）----
-	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.15，只由时机决定，不含道具加成）
+	// ---- 击球机制：按下时机连续决定力度（渐近 0.90~1.10，不再分档）----
+	float lastShotPower = 1.0f;			// 最近一拍力度倍率（0.90~1.10，只由时机决定，不含道具加成）
 	int   lastShotQuality = 1;			// 旧反馈兼容字段（0 甜区 / 1 正常 / 2 勉强；不参与力度）
 	float lastShotOffset = 0.0f;		// 最近一拍时机偏差（秒，正 = 偏早，负 = 偏晚）
 	glm::vec3 lastShotPos = glm::vec3(0.0f);	// 最近一拍击球点（甜区光环用）
@@ -175,14 +177,8 @@ extern PersonRig aiRig;
 // 场下观战的两个小人（多人房间：输的人坐到长椅上）
 extern PersonRig benchRig[2];
 
-// 场景常数（其他模块也要用）
-extern const float TABLE_LENGTH;
-extern const float TABLE_WIDTH;
-extern const float TABLE_HEIGHT;
-extern const float TABLE_THICK;
-extern const float NET_HEIGHT;
-extern const float PERSON_RADIUS;
-extern const float PLAYER_SPEED;
+// 场景常数（TABLE_LENGTH / TABLE_WIDTH / TABLE_HEIGHT / TABLE_THICK / NET_HEIGHT /
+// PERSON_RADIUS / PLAYER_SPEED）已统一迁到 core/TableConfig.h，由上面 include 带入。
 
 // ---- 生命周期 ----
 void matchInitPositions();			// 建场景时把两个人放到起始站位
@@ -191,12 +187,12 @@ void matchUpdate(float dt);			// 每帧推进
 void matchResetBall();				// 把球交到当前发球方手里
 
 // ---- 击球时机 → 连续力度 ----
-// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.15 之间连续变化，不再分三档。
+// 按下 J/K/L 立即挥拍；按下时机只决定击球质量，力度在 0.90~1.10 之间连续变化，不再分三档。
 extern const float SHOT_SWEET_WINDOW;			// ±40ms 甜窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_NORMAL_WINDOW;			// ±160ms 正常窗（仅联机时机编码 / 提示音用）
 extern const float SHOT_POWER_WINDOW;			// ±200ms 失误归一化窗口（力度仍继续平滑渐近）
 int   shotTimingQuality(float timingOffset);	// 旧反馈用：0 甜区 / 1 正常 / 2 勉强（不参与力度）
-float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.15 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
+float shotPowerForTiming(float timingOffset);	// 时机偏差（秒）→ 连续力度倍率 1.10 ~ 0.90（偏晚渐近 0.95，偏早渐近 0.90）
 // 距「最佳按下时机」还有多少秒（正 = 还早，负 = 已经晚了）；无效时 valid=false
 float matchSweetTimeLeft(int side, bool& valid);
 
@@ -255,9 +251,13 @@ bool sideSwing(int side, int action, int zone);
 bool sideSwingTiered(int side, int action, int zone, int tier, float timingOffset);
 
 // ---- 联机模式：两人都由人控制，AI 不参与；移动来自「这一 tick 的输入帧」----
-// 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机）
-void matchSetNetMode(bool on, int localSide);
+// 本模块不认识网络层：联机状态由 net 层经下面两个入口推入（数据注入，不再 include NetGame.h）
+// 参数：on        —— bool，true = 联机；localSide —— int，本机是几号位（只影响相机，-1 = 观战）
+//       isHost    —— bool，本机是不是这一场的物理主机（只影响道具音效由哪边播）
+void matchSetNetMode(bool on, int localSide, bool isHost = true);
 bool matchIsNetMode();
+// 场下观战（坐长椅）的人数 0..2（net 层每帧推入；单机不需要调）
+void matchSetBenchCount(int sitters);
 // 设置某个方向这一 tick 的移动输入（-1/0/+1），每 tick 在 matchUpdate 之前调
 void matchSetTickInput(int side, int mx, int mz);
 // 联机客机本地预测自己的走位：按和主机 updateNetMove 同一套 speed/边界/球桌碰撞
@@ -299,8 +299,10 @@ glm::vec3 handWorldPos(int side);
 // 返回：glm::vec3，修正后不会穿进球桌的位置（幂等：没穿就原样返回）
 glm::vec3 resolveTableCollision(const glm::vec3& p);
 
-// 相机：开局后贴到玩家后脑勺后面
-void updatePlayCamera();
+// 相机：开局后贴到玩家后脑勺后面（位置带阻尼平滑；dt = 本帧时间，传 0 只刷新不推进）
+void updatePlayCamera(float dt = 0.0f);
+// 让比赛相机下一帧直接对齐目标位置（开局 / 换分复位 / 局间镜头结束后调用，不做平滑滑行）
+void matchResetCameraView();
 
 // AI 这一局到目前为止成功回球的次数（自检日志用，纯统计，不参与玩法）
 extern int aiHitCount;

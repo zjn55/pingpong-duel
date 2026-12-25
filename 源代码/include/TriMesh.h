@@ -16,6 +16,18 @@ typedef struct vIndex {
 	vIndex(int ix, int iy, int iz) : x(ix), y(iy), z(iz) {}
 } vec3i;
 
+// 放样截面：给「沿轴逐层变化」的自定义曲面网格用。
+//   center —— 该层截面中心（沿放样轴的坐标生效）
+//   halfA / halfB —— 截面内两个半轴（LoftY: X/Z；LoftZ: X/Y）
+//   power —— 超椭圆指数（2 = 椭圆，2.2~2.8 = 略带方圆感，适合衣身/鞋底）
+struct LoftSection {
+	glm::vec3 center;
+	float halfA, halfB, power;
+	LoftSection() : center(0.0f), halfA(0.0f), halfB(0.0f), power(2.0f) {}
+	LoftSection(const glm::vec3& c, float a, float b, float p = 2.0f)
+		: center(c), halfA(a), halfB(b), power(p) {}
+};
+
 class TriMesh
 {
 public:
@@ -90,6 +102,11 @@ public:
 	// 生成球体（半径、经线数、纬线数）
 	void generateSphere(float radius, int slices, int stacks);
 
+	// 生成自定义放样网格：截面沿 Y 轴 / Z 轴排列，截面形状为可调超椭圆。
+	// 用途：人物躯干、四肢、头发、鞋等曲面造型，不再依赖球/椭球拼装。
+	void generateLoftY(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd);
+	void generateLoftZ(const std::vector<LoftSection>& sections, int slices, bool capStart, bool capEnd);
+
 	// 生成球面贴片：一块贴在半径 R 的球面上、朝 -Z 的小圆片（脸）
 	// 顶点就落在球面上（不平面化），所以贴在头上不会翘边；
 	// UV 按「内切圆」铺开，正好和 generateDisk 的约定一致。
@@ -97,6 +114,19 @@ public:
 
 	void readOff(const std::string& filename);
 	void readObj(const std::string& filename);
+
+	// ---- 通用模型加载通道：Wavefront OBJ + MTL ----
+	// 读入一个 OBJ（v/vt/vn/f/mtllib/usemtl），按材质拆成若干组，
+	// 每组一个独立 TriMesh + Kd 颜色 / Ks 高光 / Ns 指数；材质名以 glow 开头视为自发光。
+	struct ObjGroup {
+		std::string material;
+		glm::vec3   color;
+		float       specular;
+		float       shininess;
+		int         unlit;
+		TriMesh*    mesh;			// 归调用方所有（addMeshNode 会登记释放）
+	};
+	static bool loadObjGroups(const std::string& filename, std::vector<ObjGroup>& out);
 
 	// 将读取的顶点根据三角面片上的顶点下标逐个加入
 	// 要传递给GPU的points等容器内

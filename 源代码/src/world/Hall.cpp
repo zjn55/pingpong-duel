@@ -12,7 +12,6 @@
 #include "../core/Meshes.h"
 #include "Person.h"
 #include "Scene.h"
-#include "../game/Match.h"
 #include <cstdio>
 #include <cmath>
 #include <vector>

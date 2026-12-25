@@ -43,24 +43,10 @@ public:
 	// 返回：bool，true = 这个 tick 的输入已经到了
 	virtual bool remoteInput(uint32_t tick, NetInput& out, uint32_t& hash) = 0;
 
-	// 通知对面「开局」（谁按 Enter 谁发；收到的一方也一起 matchStart）
-	virtual void sendBegin() = 0;
-	// 本帧是否收到了对面的「开局」
-	virtual bool polledBegin() = 0;
-
 	// ---- 主机权威用：快照 ----
 	// 主机每帧把世界拍一张发给客机；客机只收不发（默认空实现，NetNull 不用改）
 	virtual void submitSnapshot(const NetSnapshotPkt&) {}
 	virtual bool pollSnapshot(NetSnapshotPkt&) { return false; }
-
-	// ---- 赛末「再来一局」的商量（默认空实现，不认识这个的传输层可以不管）----
-	// 参数：code —— uint8_t，见 NetRematchCode（1 请求 / 2 同意 / 3 拒绝）
-	// 说明：UDP 会丢包，所以实现里要重复发几份，收到任意一份就算数
-	virtual void sendRematch(uint8_t code) { (void)code; }
-	// 取一条对面发来的商量消息
-	// 参数：code —— uint8_t&，取到就写进去
-	// 返回：bool，true = 还有一条待处理（队列空就返回 false，可以一回儿取完）
-	virtual bool pollRematch(uint8_t& code) { (void)code; return false; }
 
 	// 关掉会话（发 BYE、关 socket）
 	virtual void close() = 0;

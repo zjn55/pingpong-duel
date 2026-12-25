@@ -8,8 +8,7 @@
 //   addMeshNode()    造一个带网格（可带贴图）的节点
 //   localMatrix()    节点的局部矩阵 T·Rz·Ry·Rx·S
 //   worldMatrix()    沿父链累乘得到世界矩阵
-//   drawNode()       递归绘制（含阴影通道）
-//   drawShadowNode() 递归绘制投影（压扁到地面的那一次）
+//   drawNode()       递归绘制
 // ===========================================================================
 
 #include "Angel.h"
@@ -82,8 +81,5 @@ glm::mat4 localMatrix(const SceneNode* node);
 glm::mat4 worldMatrix(SceneNode* node);
 
 void drawNode(const SceneNode* node, const glm::mat4& parentWorld);
-
-// 地面投影通道：把节点按 shadowMatrix 压到 y = 0 的平面上再画一遍
-void drawShadowNode(const SceneNode* node, const glm::mat4& parentWorld);
 
 void deleteScene(SceneNode* node);

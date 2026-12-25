@@ -100,7 +100,7 @@ int main(int argc, char** argv)
 	if (got.mx != -1 || got.swing != 1) { printf("  [失败] 输入内容不一致\n"); return 1; }
 	printf("  双向输入一致\n");
 
-	printf("[4] 快照 + 开局包 …\n");
+	printf("[4] 快照 …\n");
 	NetSnapshotPkt snap;
 	memset(&snap, 0, sizeof(snap));
 	snap.tick = 42;
@@ -116,25 +116,15 @@ int main(int argc, char** argv)
 		printf("  [失败] 快照内容不对：tick=%u ballX=%.3f active=%d\n", rs.tick, rs.ball.x, rs.ball.active);
 		return 1;
 	}
+	printf("  快照到了\n");
 
-	host.sendBegin();
-	bool okB = waitFor(host, join, [&] { return join.polledBegin(); }, 2000);
-	if (!okB) { printf("  [失败] 客机没收到开局包\n"); return 1; }
-	printf("  快照与开局包都到了\n");
-
-	printf("[5] 重赛投票 …\n");
-	host.sendRematch(1);
-	uint8_t rcode = 0;
-	bool okR = waitFor(host, join, [&] { return join.pollRematch(rcode); }, 2000);
-	if (!okR || rcode != 1) { printf("  [失败] 重赛包没到\n"); return 1; }
-	printf("  重赛包到了\n");
-
-	printf("[6] 客机退出 …\n");
+	printf("[5] 客机退出 …\n");
 	join.close();
-	// 游戏里的判据是「状态码不再是 2」或者「心跳超时」（见 NetGame.cpp 的 netStep），
-	// 这里照同一个口径判断，别只看 peerAlive 一个。
-	bool gone = waitFor(host, join, [&] { return host.statusCode() != 2 || !host.peerAlive(); }, 8000);
-	printf("  房主感知到对面离开 = %s（状态 %d）\n", gone ? "是" : "否（超时）", host.statusCode());
+	// 现在房间支持多人：有人离开时中继只发 PEER_LEFT、总连接保持（status 仍是 2），
+	// 房主侧的心跳也会被中继的 PONG 续上；正确的判据是成员表里少了一人。
+	// （NetGame 侧据此走「对手已离开房间 → 回球馆大厅」，见 LanLobbyMatch / netPoll。）
+	bool gone = waitFor(host, join, [&] { return host.memberCount() < 2; }, 8000);
+	printf("  房主感知到对面离开 = %s（房间人数 %d）\n", gone ? "是" : "否（超时）", host.memberCount());
 	host.close();
 
 	if (!gone) { printf("\n有失败项 ❌\n"); return 1; }

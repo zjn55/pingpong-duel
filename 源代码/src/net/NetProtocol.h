@@ -59,32 +59,13 @@ enum NetPktType
 	NETPKT_HELLO   = 1,		// 客机 → 主机：我要进来
 	NETPKT_WELCOME = 2,		// 主机 → 客机：进来吧，你是 1 号位
 	NETPKT_INPUTS  = 3,		// 客户端 → 主机：最近几帧的按键
-	NETPKT_BEGIN   = 4,		// 双向：开局（谁按 Enter 谁发，双方同时 matchStart）
 	NETPKT_BYE     = 5,		// 双向：我走了
 	NETPKT_SNAP    = 6,		// 主机 → 全员：一份世界快照（球位、两人、比分）
-	NETPKT_REMATCH = 7,		// 双向：赛末「再来一局」的商量（请求 / 同意 / 拒绝）
-	NETPKT_ROOM    = 8,		// 主机 → 全员：房间成员表（谁在座、谁在场上、BO、局分）
 	NETPKT_HALL    = 9,		// 双向：远程联机球馆大厅的在场/位置/邀请状态（走中继 TCP 转发）
 	NETPKT_HALL_BACK = 10,	// 双向：一方从对局返回球馆大厅，通知对面也回大厅
 	NETPKT_PING    = 12,	// 局域网 UDP：测往返延迟（信号格用）
 	NETPKT_PONG    = 13
 };
-
-// ---------------------------------------------------------------------------
-// 「再来一局」的三种意思
-// 为什么不让按 Enter 的那一方直接重开：两边各自跑各自的世界，
-// 单边重开就是一边在打新局、一边还停在结算画面，比分和球的位置全对不上。
-// 所以这里做成一问一答：请求方只发 ASK，收到对方 YES 两边才同时 matchStart。
-// ---------------------------------------------------------------------------
-enum NetRematchCode
-{
-	NET_REMATCH_ASK = 1,	// 我想再来一局，你同意吗
-	NET_REMATCH_YES = 2,	// 同意（收到这个就一起重开）
-	NET_REMATCH_NO  = 3		// 拒绝 / 收回请求
-};
-
-// 协商包：只有 1 个有效字节，故意做得极小（这种包靠重复发几份来抗丢包）
-// 定义在文件末尾（它要用 NetPktHeader）
 
 struct NetPktHeader
 {
@@ -126,6 +107,7 @@ struct NetBallSnap
 	float x, y, z;			// 球心世界坐标
 	float vx, vy, vz;		// 球速度（纠偏时要用）
 	float lifeTime;			// 本拍已飞时长
+	float gMul;				// 有效重力倍率 k²（时间缩放，纠偏时恢复）
 	uint8_t active;			// 1 = 球在飞
 	uint8_t held;			// 1 = 球在发球方手里
 	uint8_t lastHitter;		// 最后一个击球的人（0 / 1）
@@ -157,6 +139,7 @@ struct NetSnapshotPkt
 	float    launchX, launchY, launchZ;		// 出球点
 	float    launchVX, launchVY, launchVZ;	// 初速度
 	float    launchPower;	// 连续力度倍率（决定音效）
+	float    launchGMul;	// 这一拍的有效重力倍率 k²（客机本地起飞与主机一致）
 	uint8_t  launchHitter;	// 击球方
 	uint8_t  launchPad[3];
 
@@ -258,21 +241,8 @@ enum NetMemberFlag
 enum NetRoomPhase
 {
 	NET_ROOM_WAIT   = 0,	// 人还没凑齐 / 还没开局
-	NET_ROOM_PLAY   = 1,	// 正在打
-	NET_ROOM_ROTATE = 2		// 一场打完，正在轮换（输家下场、队首顶上）
+	NET_ROOM_PLAY   = 1		// 正在打（球馆模式打完停在这里，由玩家回球馆重新开局）
 };
-
-struct NetRoomPkt
-{
-	NetPktHeader h;			// type = NETPKT_ROOM, side = 主机座位号（0）
-	uint8_t  count;			// 房间里一共几个人
-	uint8_t  bo;			// 几局几胜：1 = 一局定胜负 / 2 = 三局两胜 / 3 = 五局三胜
-	uint8_t  phase;			// NetRoomPhase
-	uint8_t  itemMode;		// 房主建房时选的模式：0 = 经典 / 1 = 道具赛（全房跟着房主）
-	uint8_t  playing[2];	// 场上两个座位号（和快照里的含义一致）
-	NetMemberInfo m[NET_MAX_MEMBERS];
-};
-
 // ---------------------------------------------------------------------------
 // 局域网直连（UDP）的握手包：HELLO 和 WELCOME 共用这一份小结构
 // 目的：把「建房时选的模式」和「整场打几局」捎过去。
@@ -284,17 +254,6 @@ struct NetHelloPkt
 	uint8_t itemMode;		// 0 = 经典 / 1 = 道具赛（以房主为准）
 	uint8_t bo;				// 整场打几局：1 / 3 / 5 / 7
 	uint8_t pad[2];			// 对齐
-};
-
-// ---------------------------------------------------------------------------
-// 「再来一局」的协商包（赛末用，见上面 NetRematchCode）
-// 放在文件最后：它要用 NetPktHeader，而 NetPktHeader 在前面才声明
-// ---------------------------------------------------------------------------
-struct NetRematchPkt
-{
-	NetPktHeader h;			// type = NETPKT_REMATCH
-	uint8_t code;			// NetRematchCode
-	uint8_t pad[3];			// 对齐，别让 sizeof 变成 11
 };
 
 // ---------------------------------------------------------------------------

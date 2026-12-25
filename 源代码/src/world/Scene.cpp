@@ -1,4 +1,4 @@
-﻿// ===========================================================================
+// ===========================================================================
 // world/Scene.cpp —— 场景搭建（房间 / 球桌 / 长椅 / 吊灯 / 比分牌 / 小人）
 // ===========================================================================
 #include "Angel.h"
@@ -11,6 +11,11 @@
 #include "TriMesh.h"
 #include "MeshPainter.h"
 #include "../core/Globals.h"
+#include "../core/TableConfig.h"
+// Scene.cpp 是比赛场地（球桌/球/选手骨架/长椅）的装配点：建人的节点必须拿到
+// playerRig / aiRig / benchRig 与 ballNode，所以这里保留对 game 的装配依赖；
+// 尺寸常量本身已改从 core/TableConfig.h 取，不再依赖 Match.h 的声明。
+#include "../game/Ball.h"
 #include "../game/Match.h"
 #include "../game/Appearance.h"
 #include <cmath>
@@ -86,12 +91,8 @@ static void attachChestLogo(PersonRig& rig)
 	logo->castShadow = 0;				// 衣服上的贴图不投影
 }
 
-// 尺寸常量（单位：米，乒乓球台标准尺寸）
-const float TABLE_LENGTH = 2.74f;	// 沿 Z 方向
-const float TABLE_WIDTH = 1.525f;	// 沿 X 方向
-const float TABLE_HEIGHT = 0.76f;	// 台面高度
-const float TABLE_THICK = 0.04f;	// 台面厚度
-const float NET_HEIGHT = 0.1525f;	// 球网高度
+// 尺寸常量 TABLE_LENGTH / TABLE_WIDTH / TABLE_HEIGHT / TABLE_THICK / NET_HEIGHT
+// 已迁到 core/TableConfig.{h,cpp}（world 与 game 共用，不再反向依赖 game/Match.h）
 
 // 房间尺寸（升级成深大乒乓球馆后，这里沿用球馆的尺寸给相机钳制 / 球的天花板用）
 const float ROOM_SIZE = 2.0f * HALL_HX;
@@ -104,10 +105,13 @@ SceneNode* arenaRoot = NULL;
 // 造一个击球范围盒（定义在文件末尾；两侧各一个，颜色不同）
 static SceneNode* buildReachBox(const glm::vec3& color);
 
+// 场景里的球节点（Ball.cpp 不再持有场景指针，由场景创建并在此定义）
+SceneNode* ballNode = NULL;
+
 void buildScene()
 {
-	// 先把两个人的起始站位定好（小人节点要按这个位置建）
-	matchInitPositions();
+	// 说明：两个人的起始站位由调用方在 buildScene() 之前调 matchInitPositions() 设好
+	// （见 main.cpp init()），场景层不再直接调用 game/Match 的函数。
 	// 颜色
 	const glm::vec3 tableColor(0.09f, 0.26f, 0.47f);	// 深蓝色台面
 	const glm::vec3 lineColor(0.95f, 0.95f, 0.95f);		// 白线
@@ -193,21 +197,6 @@ void buildScene()
 		glm::vec3(1.0f, 1.0f, 1.0f),
 		newCylinder(16, 0.012f, 0.085f), "", metalColor, 0.5f, 64.0f, 0);
 
-	// ======================= 吊灯（旧版小房间的灯，球馆场景自带 12 盏吊灯，这里不再摆）=======================
-	// （保留这段说明方便对照旧版：以前 lightPos 在这里设成 (0, 2.60, 0)，
-	//   现在光源、点光源、阴影贴图都由 Hall.cpp 的 buildHall() 统一设置）
-
-	// ---- 哪些物体不参与投影 ----
-	// 地面/墙/天花板本身就是承接阴影的面（球馆的由 Hall.cpp 自己标 castShadow = 0）
-	for (size_t i = 0; i < allNodes.size(); i++) {
-		SceneNode* n = allNodes[i];
-		if (n->name == "地面" || n->name == "后墙" || n->name == "前墙" ||
-			n->name == "左墙" || n->name == "右墙" || n->name == "天花板" ||
-			n->name == "吊线" || n->name == "灯罩" || n->name == "灯泡") {
-			n->castShadow = 0;
-		}
-	}
-
 	// ---- 乒乓球 ----
 	// 注意：这里的半径只影响「看起来多大」；物理半径是 Ball.cpp 里的 BALL_RADIUS（0.028）。
 	// 画得比物理略大一圈（0.032），球员视角下才不至于小成一个像素点。
@@ -216,7 +205,9 @@ void buildScene()
 		glm::vec3(1.0f),
 		newSphere(0.032f, 20, 14), "", lookLocal.ball, 0.4f, 48.0f, 0);
 	ballNode->cullBack = 1;			// 封闭球体：背面不画
-	ballInit(ballNode);			// 交给 game/Ball 管理（位置由 ballReset 决定）
+	// 球初始收在球桌正上方（Ball 模块只管物理位置；节点位置由这里/表现层同步）
+	ballReset();
+	ballNode->position = ball.pos;
 
 	// ---- 球的落地影子（半透明圆盘）----
 	// 单独挂在场景根上、不进主绘制通道：它每帧都要按球的高度重新定位，

@@ -225,7 +225,7 @@ void drawShadowCaster(const SceneNode* node, const glm::mat4& parentWorld)
 	glm::mat4 world = parentWorld * localMatrix(node);
 
 	if (node->mesh != NULL && node->castShadow == 1 && node->gpu != NULL) {
-		// 封闭实心网格投影时同样只画朝外那半边（背对光的那半边压到地面上也被前面挡住）
+		// 封闭实心网格投影时同样只画朝外那半边（背对光的那半边会被前面挡住）
 		bool cull = (node->cullBack == 1);
 		if (cull) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
 		glUniformMatrix4fv(shadowUniModel, 1, GL_FALSE, &world[0][0]);

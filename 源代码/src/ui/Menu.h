@@ -14,7 +14,8 @@
 //   MP_LOOKS                 外观（头像 / 球色 / 拖尾色）
 //
 // 对外接口：
-//   menuOpen()                回到主菜单（gameState 置 GS_MENU）
+//   menuTakeIntent()          取走菜单抛给流程层的意图（进馆 / 开局 / 进大厅 / 开教程），
+//                             菜单自己不再写 gameState、不直接开局（那些由 app/GameFlow 执行）
 //   menuUpdate(dt, mx, my)    每帧推进（悬浮高亮 + 提示条倒计时）
 //   menuDraw()                画菜单（在 drawHud() 之后调用）
 //   menuClick(x, y)           鼠标左键，返回 true = 点到了菜单
@@ -24,8 +25,19 @@
 enum MenuPage { MP_NONE = 0, MP_MAIN, MP_DIFFICULTY, MP_SETTINGS, MP_NET, MP_LOOKS, MP_SERVER, MP_LAN_JOIN, MP_NET_CHOOSE };
 extern MenuPage menuPage;
 
-void menuOpen();								// 开菜单（主页面）
-void menuStartMatch();							// 按当前强度开局（从球馆选台来时先对齐球馆）
+// ---- 菜单向流程层（app/GameFlow）抛出的「意图」----
+// 菜单只负责页面与按钮；真正切 gameState / 开局 / 进馆 / 进大厅由流程层消费意图后执行。
+enum MenuIntent
+{
+	MI_NONE = 0,
+	MI_ENTER_HALL,				// 进入球馆（单机入口：若在联机大厅会先离开大厅）
+	MI_ENTER_HALL_KEEP_LOBBY,	// 保持联机大厅连接进馆（刚进大厅成功）
+	MI_START_AI_MATCH,			// 按当前设置开局（从球馆选台来的先对齐球台；大厅里 = 和 AI 练球）
+	MI_START_TUTORIAL			// 开始新手教程
+};
+MenuIntent menuTakeIntent();					// 取走并清空当前意图（流程层每帧调）
+void menuResetToMain();							// 菜单自己回到主页面（流程层切回主菜单时调）
+void menuClosePanel();							// 收起面板并清掉「从球馆选台」状态（流程层进馆/开局前调）
 
 // ---- 球馆选台流程 ----
 bool menuPageOpen();							// 当前是否有菜单页盖在画面上（MP_NONE 以外）
@@ -53,12 +65,6 @@ void menuTypeIP(const char* s);
 
 // ---- 自检入口（--help 用）：等价于「点一下右上角的 ?」，直接把操作说明展开 ----
 void menuShowHelp();
-
-// ---- 自检入口（--scan 用）：等价于「点一下『扫描房间』」，开一轮扫描 ----
-void menuScanPreview();
-
-// ---- 自检入口（--nettab 用）：切到联机中心的某个 tab（0 局域网 / 1 远程）----
-void menuNetTab(int t);
 
 // ---- 底部红色提示条：临时说一句（默认是「联机暂未开放」，联机异常时换成别的）----
 // 参数：tex —— const char*，assets/ui 下的贴图名（不带 .png），例如 "m_rm_back"

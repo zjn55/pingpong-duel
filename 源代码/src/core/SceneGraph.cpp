@@ -134,39 +134,6 @@ void drawNode(const SceneNode* node, const glm::mat4& parentWorld)
 }
 
 // ---------------------------------------------------------------------------
-// 阴影：沿光源方向把物体「压」到 y = 0 平面上的投影矩阵
-// 推导：平面 y=0，点光源 L=(lx,ly,lz,1)，投影矩阵 P = (L·n)I - L·n^T
-// ---------------------------------------------------------------------------
-glm::mat4 buildShadowMatrix(const glm::vec3& light)
-{
-	float lx = light.x, ly = light.y, lz = light.z;
-	glm::mat4 s(0.0f);
-	// 注意 glm 的下标是 s[列][行]，这里把上面推导出的行主序矩阵按列填进去
-	s[0][0] = ly;	s[1][0] = -lx;	// 第 0 行：x' = ly*x - lx*y
-	s[1][2] = -lz;	s[2][2] = ly;	// 第 2 行：z' = ly*z - lz*y
-	s[1][3] = -1.0f;	s[3][3] = ly;	// 第 3 行：w' = ly - y（到光源的垂直距离）
-	// 再抬高 2 毫米，避免阴影和地面发生深度冲突（z-fighting）
-	return glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.002f, 0.0f)) * s;
-}
-
-// ---------------------------------------------------------------------------
-// 递归绘制阴影：只画 castShadow == 1 的节点
-// ---------------------------------------------------------------------------
-void drawShadowNode(const SceneNode* node, const glm::mat4& parentWorld)
-{
-	if (!node->visible) return;
-
-	glm::mat4 world = parentWorld * localMatrix(node);
-
-	if (node->mesh != NULL && node->castShadow == 1) {
-		drawMesh(node, world);
-	}
-	for (size_t i = 0; i < node->children.size(); i++) {
-		drawShadowNode(node->children[i], world);
-	}
-}
-
-// ---------------------------------------------------------------------------
 // 把某个节点的世界矩阵算出来（沿着 parent 链往上乘）
 // 参数：node —— SceneNode*，任意节点
 // 返回值：glm::mat4，该节点在世界上所处的完整变换

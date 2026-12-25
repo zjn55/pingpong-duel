@@ -21,8 +21,6 @@ public:
 		hash = 0;
 		return false;
 	}
-	void sendBegin() {}
-	bool polledBegin() { return false; }
 	void close() {}
 	int  statusCode() const { return 0; }
 };

@@ -22,14 +22,14 @@ Look lookRemote;
 
 const int LOOK_SWATCH_COUNT = 6;
 
-// 身体颜色：原木 / 红 / 蓝 / 绿 / 黄 / 紫
+// 身体颜色：蓝 / 红 / 绿 / 黄 / 紫 / 青（对应球衣、短裤、球袜袜口和鞋后跟）
 const glm::vec3 BODY_SWATCH[6] = {
-	glm::vec3(0.84f, 0.66f, 0.43f),
+	glm::vec3(0.15f, 0.42f, 0.82f),
 	glm::vec3(0.86f, 0.24f, 0.22f),
-	glm::vec3(0.20f, 0.46f, 0.86f),
-	glm::vec3(0.24f, 0.66f, 0.36f),
-	glm::vec3(0.92f, 0.76f, 0.22f),
-	glm::vec3(0.58f, 0.36f, 0.82f)
+	glm::vec3(0.22f, 0.64f, 0.38f),
+	glm::vec3(0.92f, 0.72f, 0.20f),
+	glm::vec3(0.58f, 0.36f, 0.82f),
+	glm::vec3(0.10f, 0.62f, 0.70f)
 };
 
 // 球色：白 / 橙 / 青 / 粉 / 绿 / 紫
@@ -72,7 +72,7 @@ void lookInit()
 
 	// 对面的默认外观：笑得更夸张的那个，颜色跟本机错开，联机时一眼能分出来
 	lookRemote.avatar = 1;
-	lookRemote.body = BODY_SWATCH[0];
+	lookRemote.body = BODY_SWATCH[1];
 	lookRemote.ball = BALL_SWATCH[1];
 	lookRemote.trail = TRAIL_SWATCH[1];
 }
@@ -129,8 +129,8 @@ void lookApplyBodies()
 	PersonRig& oth = (ls == 0) ? aiRig : playerRig;
 
 	setBodyColor(own, lookLocal.body);
-	// 单机对面是 AI：固定原木色；联机对面是真人：用对面的身体颜色
-	setBodyColor(oth, matchIsNetMode() ? lookRemote.body : BODY_SWATCH[0]);
+	// 单机对面是 AI：固定红色球衣；联机对面是真人：用对面的身体颜色
+	setBodyColor(oth, matchIsNetMode() ? lookRemote.body : BODY_SWATCH[1]);
 
 	hallWalkApplyLook();		// 球馆里操控的角色也跟着换色（没进过馆时什么都不做）
 }

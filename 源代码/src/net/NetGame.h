@@ -3,7 +3,7 @@
 // net/NetGame.h —— 联机的「上层」：会话管理 + 输入锁步 + 固定步长推进
 //
 // 这一层是游戏与传输层之间唯一的桥：
-//   · 菜单只调 netBeginHost / netBeginJoin / netRequestStart / netStatusCode
+//   · 菜单 / 大厅只调 netBeginServerHost / netBeginServerJoin / netLanHost / netLanJoin / netStatusCode 等
 //   · 主循环每帧调 netPoll() + netStep()
 //   · 比赛逻辑（game/Match）完全不知道有网络，它只收到「这一 tick 两个方向怎么走、
 //     有没有人按了发球/击球」，以及一个 matchSetNetMode(true, 本侧) 的开关
@@ -17,9 +17,7 @@
 // 联机是否被编译进来（CMake 里 ENABLE_NET=OFF 时为 false，菜单不显示联机页）
 bool netSupport();
 
-// ---- 建会话（菜单用）----
-bool netBeginHost();					// 开房间（绑 NET_PORT，等对手）
-bool netBeginJoin(const char* ip);		// 加入（对方 IP）
+// ---- 关闭会话 ----
 void netShutdown();						// 断开、释放会话
 
 // ---- 局域网大厅（球馆里自动配对 → 同一张球台开打）----
@@ -44,14 +42,12 @@ int  netServerErrorKind();				// 0 网络/隧道问题 · 1 房间号不存在�
 int  netMySlot();						// 我坐几号位（0..3）；还没分到座位是 -1
 int  netLocalPlaySide();				// 我在球台哪一侧：0 近端 / 1 远端 / -1 观战（坐椅子）
 bool netAmPlaying();					// 我现在是不是在场上打球
-int  netRoomBo();						// 房间赛制（1 一局制 / 2 三局两胜 / 3 五局三胜）
 int  netRoomMemberCount();				// 厅里现在几个人
 // 取第 idx 个在座成员的信息（按座位号升序）
 // 参数：idx —— int，0 .. netRoomMemberCount()-1；out —— NetMemberInfo&，取到就写进去
 // 返回：bool，true = 这个位置有人
 bool netRoomMemberAt(int idx, NetMemberInfo& out);
 int  netRttMs();						// 到中继的往返毫秒数，-1 = 还没测出来（信号格用）
-int  netRoomPhase();					// NetRoomPhase：0 等待 / 1 比赛 / 2 轮换
 // 离开房间：客机/观战者调用 = 退出，房间继续；房主调用 = 解散整个房间
 void netLeaveRoom();
 
@@ -67,9 +63,8 @@ bool netTakeHallBack();					// 取一次「对面回大厅了」的通知并清�
 void netEndMatchKeepSession();
 // 远程房间是否已经可以进馆（房主房间码已拿到 / 客机已进房）
 bool netRelayRoomOpen();
-// 切到「球馆大厅」模式：停用旧的 4 人排座轮换，房间人数与座位直接看连接层
-void netSetLobbyMode(bool on);
-bool netLobbyMode();
+// 进入远程大厅：清掉上一场对局配对，丢弃残留对局报文
+void netSetLobbyMode();
 // 远程球馆：任意两人在球台开打，authoritySlot 物理主机 / opponentSlot 对手，matchId 本场编号
 void netBeginLobbyMatch(int item, int bo, int authoritySlot, int opponentSlot, uint32_t matchId);
 // 局域网球台：把球台上选的模式/赛制/编号带进本场开局
@@ -85,7 +80,6 @@ uint32_t netMatchId();
 int  netStatusCode();					// 0 未连接 / 1 连接中 / 2 已连接 / 3 出错
 bool netReady();						// 双端握手完成
 int  netLocalSide();					// 本机是 0 近端 / 1 远端
-const char* netIPHint();				// 主机建好房间后本机可能的地址提示（给菜单显示）
 
 // 取本机所有 IPv4（联机页直接显示「本机地址」，房主念给对方，不用去控制台翻）
 //   out      —— char[][32]，每行一个点分十进制地址
@@ -106,17 +100,6 @@ struct NetLocalIP {
 // 参数：out —— NetLocalIP*，输出数组；maxCount —— int，out 能装几个
 int  netLocalIPv4Info(NetLocalIP* out, int maxCount);
 
-// ---- 局域网自动发现（UDP 广播）----
-// 建房的人会自动应答；找房的人开一轮扫描，2 秒内把同网段开着的房收进来（最多 10 个）
-void netScanStart(float seconds);		// 开始一轮扫描（清空上一轮结果）
-void netScanPump();						// 每帧调：收答复、到期自动收尾
-bool netScanRunning();					// 还在扫？
-int  netScanCount();					// 这一轮找到几个（≤10）
-const char* netScanIP(int i);			// 第 i 个房主的 IP
-int  netScanMode(int i);				// 第 i 个房间的模式（0 经典 / 1 道具）
-int  netScanBo(int i);					// 第 i 个房间的赛制（1 / 3 / 5 / 7）
-int  netScanPlayers(int i);				// 第 i 个房间现在几个人
-
 // ---- 远程联机的房间列表（中继 LIST）----
 // 同步向中继要一份「现在开着哪些房」，最多 20 个；只在点「刷新」时调一次
 // 参数：addr —— const char*，"主机:端口"（省略端口按 45679）
@@ -130,7 +113,6 @@ int  netRelayListPlayers(int i);		// 第 i 个房间现在几个人
 int  netRelayListMode(int i);			// 第 i 个房间的模式（0 经典 / 1 道具）
 
 // ---- 开局 ----
-void netRequestStart();					// 按 Enter：本机开始，同时通知对方一起开始
 void netBeginMatchNow();				// 内部：真正 matchStart + 打开联机模式
 
 // ---- 主循环 ----
@@ -140,18 +122,7 @@ bool netInMatch();						// 是否正在打联机比赛
 void netStep(float dt);					// 联机比赛时每帧调（主机推进物理并发快照，客机发按键收快照）
 bool netIsHost();						// 本机是不是房间房主（0 号位；菜单解散房间用）
 
-// ---- 赛末「再来一局」：必须两边都点头 ----
-// 状态：0 没在商量 / 1 我发了请求等对方 / 2 对方在问我 / 3 对方拒绝了 / 4 对方离开了
-int  netRematchState();
-// 这个状态已经持续了几秒（HUD 的等待条用）
-float netRematchTimer();
-// 结果画面上按 Enter：发请求（返回 true 表示这次 Enter 归重赛流程处理，别当普通开局）
-bool netRematchEnter();
-// 回答对方的请求：yes = true 同意（两边同时重开）/ false 拒绝
-void netRematchAnswer(bool yes);
-// 收回自己发出的请求（Esc）
-void netRematchCancel();
-// 对方离开了：取一次就清掉，主循环据此关会话并回主菜单
+// 对方离开了：取一次就清掉，主循环据此关会话并回球馆大厅
 bool netTakePeerGone();
 
 // ---- 输入 ----
@@ -161,12 +132,7 @@ void netPushServe(int zone, int tier = 1);	// zone 0..2；tier 0 轻 / 1 中 / 2
 // 击球：tier 0..2；timingCode 0 甜 / 1 正常偏早 / 2 正常偏晚 / 3 勉强偏早 / 4 勉强偏晚
 void netPushSwing(int tier, int zone, int action, int timingCode);
 
-// ---- 自检用（命令行 --host/--join 时自动跑机器人）----
+// ---- 自检用（命令行 --srvhost/--srvjoin/--lan-enter 时自动跑机器人）----
 void netSetBot(bool on);				// 打开机器人：按固定节奏跑，用来验连通与同步
-// 自检用：打开后按脚本走一遍「主机提议 → 客机同意 → 两边重开」，验证重赛流程
-void netSetRematchBot(bool on);
-// 出图用：强行把重赛浮层设在某个状态（st 0~4，t = 等待条秒数），单机也能截图
-void netDebugRematch(int st, float t);
 void netSetAutoExitFrames(int n);		// 跑够 n 帧打印报告并退出
-void netSetPeerIP(const char* ip);		// 预留：主机侧提示用的对方 IP
 bool netShouldQuit();					// 自检跑完了（主循环据此关窗）

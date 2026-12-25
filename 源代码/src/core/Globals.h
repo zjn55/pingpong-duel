@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // ===========================================================================
 // core/Globals.h —— 全局上下文（窗口 / 相机 / 光源 / 场景根 / 游戏状态 / 自检开关）
 //
@@ -41,6 +41,10 @@ extern glm::mat4 shadowMatrix;
 // GS_MENU：停在主菜单（单机 / 联机 / 设置），相机还是自由环绕
 enum GameState { GS_MENU = 0, GS_IDLE, GS_PLAYING, GS_OVER, GS_HALL };
 extern GameState gameState;
+// 切换游戏阶段的唯一入口：状态真的变了才赋值，并顺手清空「按住型」按键表
+// （避免 Shift / WASD 在切窗口或切状态时收不到 RELEASE 而卡在按下状态）。
+// 主菜单 / 球馆 / 回对局的流程切换统一由 app/GameFlow 调用；对局模块只在开局 / 整场结束时调。
+void gameSetState(GameState s);
 
 // ---- 菜单里的可调项 ----
 extern int aiLevel;				// AI 强度：0 入门 / 1 简单 / 2 普通 / 3 困难 / 4 大师
@@ -81,6 +85,7 @@ extern bool tutorialFreezeBall;
 extern bool showReach;			// true = 画出双方拍子的有效击球范围
 extern SceneNode* reachBoxNode;		// 0 号位（近端 / 自己）的范围盒
 extern SceneNode* reachBoxNode2;	// 1 号位（远端 / 对手）的范围盒
+extern SceneNode* ballNode;			// 场景里的球节点（在 world/Scene.cpp 里创建）
 extern SceneNode* ballShadowNode;	// 球的落地影子（半透明圆盘，也在 world/Scene.cpp 里创建）
 
 // ---- 道具赛：悬在球网上方的三个悬浮道具（左 / 中 / 右）----

@@ -51,12 +51,8 @@ public:
 	int  localSide() const { return mySide; }
 	void submit(uint32_t tick, const NetInput& in, uint32_t hashTick, uint32_t hash);
 	bool remoteInput(uint32_t tick, NetInput& out, uint32_t& hash);
-	void sendBegin();
-	bool polledBegin();
 	void submitSnapshot(const NetSnapshotPkt& s);
 	bool pollSnapshot(NetSnapshotPkt& out);
-	void sendRematch(uint8_t code) override;
-	bool pollRematch(uint8_t& code) override;
 	void close();
 	int  statusCode() const { return status; }
 	// 心跳：超过 NET_PEER_TIMEOUT_MS 没收到对方任何包，就当对面已经关了
@@ -81,8 +77,6 @@ private:
 	char  errText[128];
 
 	double helloClock;				// 客机重发 HELLO 的节拍
-	bool   beginFlag;				// 本帧收到对面的开局通知
-	bool   beginSent;				// 自己按过 Enter（用来重发 BEGIN）
 
 	std::map<uint32_t, NetEntry> outBuf;	// 最近发出的输入（重复携带用）
 	std::map<uint32_t, NetEntry> inBuf;		// 收到的输入
@@ -91,10 +85,6 @@ private:
 	// 主机 → 客机的最新一份快照
 	NetSnapshotPkt snapBuf;
 	bool snapNew;
-
-	// 对面发来的「再来一局」商量消息（很小的环形队列，够用了）
-	uint8_t rematchRx[8];
-	int     rematchCount;
 
 	// 最近一次收到对方包的时刻（GetTickCount64，毫秒）：peerAlive() 用它判超时
 	unsigned long long lastRecvMs;
