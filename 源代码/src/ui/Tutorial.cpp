@@ -496,7 +496,7 @@ void tutorialUpdate(float dt)
 	// 教程全程不让判分 / 停顿打断（第 6 步正式比赛除外）
 	if (gTutStep < TS_MATCH) {
 		clearScoreNoise();
-		if (match.pointPause <= 0.0f && match.pickPhase == 0) {
+		if (match.pointPause <= 0.0f) {
 			match.serveClock = 99.0f;
 		}
 	}

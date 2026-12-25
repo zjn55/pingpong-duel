@@ -281,25 +281,101 @@ void buildScene()
 	reachBoxNode = buildReachBox("击球范围0", glm::vec3(0.15f, 1.00f, 1.00f));
 	reachBoxNode2 = buildReachBox("击球范围1", glm::vec3(1.00f, 0.55f, 0.15f));
 
-	// ======================= 道具赛：悬在球网上方的三个道具 =======================
-	// 三个发光的小方块悬在球网正上方（z = 0），高度约在球从网上方飞过的轨迹上。
-	// 选道具时玩家发一球，球真正碰到哪个方块就拿到哪个道具（碰到就消失，不再用透明墙）。
-	static const glm::vec3 PAD_COLOR[3] = {
-		glm::vec3(0.96f, 0.26f, 0.22f),		// 左（红）= 球拍变大
-		glm::vec3(0.98f, 0.78f, 0.18f),		// 中（黄）= 对手变小
-		glm::vec3(0.20f, 0.58f, 0.98f)		// 右（蓝）= 力量 +30%
+	// ======================= 道具赛：台面上的四种道具光团 =======================
+	// 每种道具是一颗带光晕的发光球（光晕圆盘 + 彩色光核 + 星点 + 正面/背面双面白色图案），
+	// 图案直接提示作用：球拍+加号=球拍变大、小球拍+减号=对手变小、向上箭头=力量 +30%、向下箭头=对手力量 -30%。
+	// 平时隐藏，对局中按当前台面道具类型只显示其中一个（位置 / 悬浮 / 呼吸 / 最后 2 秒闪烁
+	// 由 MatchItems::updateTableItemVisual 每帧更新）。
+	static const glm::vec3 PAD_COLOR[4] = {
+		glm::vec3(0.98f, 0.24f, 0.22f),		// 红 = 球拍变大
+		glm::vec3(1.00f, 0.72f, 0.12f),		// 黄 = 对手变小
+		glm::vec3(0.16f, 0.52f, 1.00f),		// 蓝 = 力量 +30%
+		glm::vec3(0.64f, 0.26f, 0.96f)		// 紫 = 对手力量 -30%
 	};
-	for (int i = 0; i < 3; i++) {
-		char nm[32];
-		sprintf_s(nm, "悬浮道具%d", i);
-		itemPad[i] = addMeshNode(nm, arenaRoot,
-			glm::vec3(ITEM_FLOAT_X[i], ITEM_FLOAT_Y, ITEM_FLOAT_Z), glm::vec3(0.0f, 45.0f, 45.0f),
-			glm::vec3(0.20f, 0.20f, 0.20f),				// 悬空小方块（转 45° 像一颗悬浮结晶）
-			newCube(), "",
-			PAD_COLOR[i], 0.0f, 1.0f, 1);				// unlit：不受光照，颜色更亮更醒目
-		itemPad[i]->alpha = 0.95f;
-		itemPad[i]->castShadow = 0;
-		itemPad[i]->visible = 0;
+	static const glm::vec3 PAD_GLOW[4] = {
+		glm::vec3(1.00f, 0.62f, 0.52f),		// 红道具的浅色光晕
+		glm::vec3(1.00f, 0.89f, 0.50f),		// 黄道具的浅色光晕
+		glm::vec3(0.55f, 0.80f, 1.00f),		// 蓝道具的浅色光晕
+		glm::vec3(0.84f, 0.70f, 1.00f)		// 紫道具的浅色光晕
+	};
+	static const glm::vec3 PAD_ICON_COL(0.99f, 0.99f, 0.99f);
+	static const float PAD_SPARK_ANG[3] = { 140.0f, 25.0f, 250.0f };
+	static const float PAD_SPARK_R[3] = { 0.170f, 0.165f, 0.175f };
+	static const char* PAD_NAME[4] = {
+		"台面道具·球拍变大", "台面道具·对手变小", "台面道具·力量 +30%", "台面道具·对手力量 -30%"
+	};
+	for (int i = 0; i < 4; i++) {
+		SceneNode* g = addNode(PAD_NAME[i], arenaRoot,
+			glm::vec3(0.0f, TABLE_HEIGHT + 0.14f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+		itemPad[i] = g;
+		auto addPart = [g](const char* nm, TriMesh* mesh, const glm::vec3& pos,
+			const glm::vec3& rot, const glm::vec3& scl, const glm::vec3& col) -> SceneNode* {
+			SceneNode* n = addMeshNode(nm, g, pos, rot, scl, mesh, "", col, 0.0f, 1.0f, 1);
+			n->castShadow = 0;
+			n->visible = 1;
+			return n;
+		};
+
+		// 外层光晕圆盘（压扁的球） + 内层彩色光核
+		addPart("光晕", newSphere(0.5f, 20, 12), glm::vec3(0.0f),
+			glm::vec3(0.0f), glm::vec3(0.40f, 0.40f, 0.035f), PAD_GLOW[i]);
+		addPart("光核", newSphere(0.5f, 20, 12), glm::vec3(0.0f),
+			glm::vec3(0.0f), glm::vec3(0.26f, 0.26f, 0.26f), PAD_COLOR[i]);
+
+		// 光晕上的星点（正反两面都有，从两边看都像在发光）
+		for (int f = -1; f <= 1; f += 2) {
+			for (int k = 0; k < 3; k++) {
+				float a = glm::radians(PAD_SPARK_ANG[k]);
+				float r = PAD_SPARK_R[k];
+				addPart("星点", newSphere(0.5f, 10, 8),
+					glm::vec3(cosf(a) * r, sinf(a) * r, 0.022f * (float)f),
+					glm::vec3(0.0f), glm::vec3(0.030f, 0.030f, 0.012f), PAD_ICON_COL);
+			}
+		}
+
+		// 球体正面 / 背面的白色图案（unlit 白片，双面都可读）
+		for (int f = -1; f <= 1; f += 2) {
+			float z = 0.139f * (float)f;
+			if (i == 0) {
+				// 球拍 + 加号 = 球拍变大
+				addPart("球拍面", newSphere(0.5f, 14, 10), glm::vec3(-0.020f, 0.025f, z),
+					glm::vec3(0.0f), glm::vec3(0.105f, 0.120f, 0.014f), PAD_ICON_COL);
+				addPart("拍柄", newCube(), glm::vec3(-0.020f, -0.055f, z),
+					glm::vec3(0.0f), glm::vec3(0.028f, 0.065f, 0.012f), PAD_ICON_COL);
+				addPart("加号横", newCube(), glm::vec3(0.065f, 0.055f, z),
+					glm::vec3(0.0f), glm::vec3(0.055f, 0.016f, 0.012f), PAD_ICON_COL);
+				addPart("加号竖", newCube(), glm::vec3(0.065f, 0.055f, z),
+					glm::vec3(0.0f), glm::vec3(0.016f, 0.055f, 0.012f), PAD_ICON_COL);
+			}
+			else if (i == 1) {
+				// 小球拍 + 减号 = 对手变小
+				addPart("球拍面", newSphere(0.5f, 14, 10), glm::vec3(-0.030f, 0.020f, z),
+					glm::vec3(0.0f), glm::vec3(0.085f, 0.100f, 0.014f), PAD_ICON_COL);
+				addPart("拍柄", newCube(), glm::vec3(-0.030f, -0.045f, z),
+					glm::vec3(0.0f), glm::vec3(0.022f, 0.055f, 0.012f), PAD_ICON_COL);
+				addPart("减号", newCube(), glm::vec3(0.055f, 0.050f, z),
+					glm::vec3(0.0f), glm::vec3(0.060f, 0.018f, 0.012f), PAD_ICON_COL);
+			}
+			else if (i == 2) {
+				// 向上箭头 = 力量 +30%
+				addPart("箭杆", newCube(), glm::vec3(0.0f, -0.020f, z),
+					glm::vec3(0.0f), glm::vec3(0.034f, 0.105f, 0.012f), PAD_ICON_COL);
+				addPart("箭头左", newCube(), glm::vec3(-0.030f, 0.048f, z),
+					glm::vec3(0.0f, 0.0f, 38.0f), glm::vec3(0.085f, 0.032f, 0.012f), PAD_ICON_COL);
+				addPart("箭头右", newCube(), glm::vec3(0.030f, 0.048f, z),
+					glm::vec3(0.0f, 0.0f, -38.0f), glm::vec3(0.085f, 0.032f, 0.012f), PAD_ICON_COL);
+			}
+			else {
+				// 向下箭头 = 对手力量 -30%
+				addPart("箭杆", newCube(), glm::vec3(0.0f, 0.020f, z),
+					glm::vec3(0.0f), glm::vec3(0.034f, 0.105f, 0.012f), PAD_ICON_COL);
+				addPart("箭头左", newCube(), glm::vec3(-0.030f, -0.048f, z),
+					glm::vec3(0.0f, 0.0f, -38.0f), glm::vec3(0.085f, 0.032f, 0.012f), PAD_ICON_COL);
+				addPart("箭头右", newCube(), glm::vec3(0.030f, -0.048f, z),
+					glm::vec3(0.0f, 0.0f, 38.0f), glm::vec3(0.085f, 0.032f, 0.012f), PAD_ICON_COL);
+			}
+		}
+		g->visible = 0;
 	}
 
 	// ======================= 深圳大学北区乒乓球馆（Hall.cpp）=======================

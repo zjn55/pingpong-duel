@@ -72,16 +72,6 @@ void autotestLobbyScript()
 					std::cout << "[LT] shot saved: " << sp << std::endl;
 				}
 			}
-			// 自检：道具卡片选道具阶段替本机点一张卡（LT_PICK=0/1/2）
-			if (const char* lp = getenv("LT_PICK")) {
-				static bool ltPickDone = false;
-				if (!ltPickDone && match.pickPhase == 1 && ltNow > 0.5 && match.pickTurn == 0) {
-					ltPickDone = true;
-					int z = atoi(lp);
-					itemPickChoose(0, z);
-				}
-			}
-
 			if (const char* ex = getenv("LT_EXIT")) {
 				double lim = atof(ex);
 				if (lim > 0.0 && ltNow >= lim) glfwSetWindowShouldClose(gWindow, 1);
@@ -210,15 +200,14 @@ void autotestAutoGameUpdate(float dt, bool testMove)
 
 		// ---- 自检：自动发球 + 自动接球（走的是同一套 tryHitAt 接口）----
 		if (autoGame && gameState == GS_PLAYING && !pauseActive()) {
-			// 自检：道具赛轮到玩家侧选卡时自动拿第一张还空着的卡（AI 侧由 MatchItems 自己延迟后选），
-			// 不然 --auto-game --item-mode 会停在选卡界面等真人点
-			if (itemPickPhase() == 1 && itemPickTurn() == 0) {
-				for (int z = 0; z < 3; z++) {
-					if (itemPickZoneOwner(z) < 0) { itemPickChoose(0, z); break; }
+			// 道具赛开局猜球定先发：自检自动替当前该操作的这一方选边，避免卡在猜球界面
+			if (match.coinPhase == 1 || match.coinPhase == 2) {
+				if ((frameCount % 20) == 0) {
+					int actor = (match.coinPhase == 1) ? match.coinHider : match.coinGuesser;
+					coinAction(actor, ((frameCount / 20) & 1));
 				}
+				return;
 			}
-			// 自检：手上有道具就立刻放掉，用来验证「效果管 2 个得分回合」
-			if (itemPickPhase() == 0 && itemHeldName()[0] != '\0') playerUseItem();
 			if (match.serveSide == 0 && !ball.active && match.pointPause <= 0.0f && !noAutoServe) {
 				autoServeDelay -= dt;
 				if (autoServeDelay <= 0.0f) {

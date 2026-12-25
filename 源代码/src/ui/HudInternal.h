@@ -35,9 +35,6 @@ void drawHudImageTinted(const std::string& name, float left, float top, float he
 void drawHudImageAlpha(const char* name, float left, float top, float height, float r, float g, float b, float a);
 void hudDrawCircle(float cx, float cy, float r, float cr, float cg, float cb, float ca);
 
-// ---- ui/HudItems.cpp：道具 / 猜球 / 选道具浮层（HudMatch.cpp 的 drawHud 调用）----
-const char* itemTexName(int kind);
+// ---- ui/HudItems.cpp：猜球 / 道具效果浮层（HudMatch.cpp 的 drawHud 调用）----
 void drawCoinHud(float cx, float hs);
-void drawItemPickHud(float cx, float hs);
-void drawItemBadge(float hs);
 void drawItemEffects(float hs);

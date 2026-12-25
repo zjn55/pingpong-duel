@@ -24,12 +24,14 @@
 
 // ---------------------------------------------------------------------------
 // 内部：立刻进馆（保留联机大厅连接）：收起菜单面板 → 球馆复位 → 切 GS_HALL
+// 参数：restorePos —— bool，false（默认）= 从菜单 / 首次大厅入口进馆，回入口初始位置与默认视角；
+//       true = 从对局退出回球馆，恢复赛前在球馆里的站位与视角
 // 说明：菜单面板先收（hallWalkEnter 只管球馆自己的状态），gameSetState 负责清按住型按键
 // ---------------------------------------------------------------------------
-static void enterHallNow()
+static void enterHallNow(bool restorePos = false)
 {
 	menuClosePanel();
-	hallWalkEnter();
+	hallWalkEnter(restorePos);
 	gameSetState(GS_HALL);
 }
 
@@ -116,7 +118,7 @@ static void consumeLobbyEvents()
 
 	// -- 大厅请求切回球馆（对局里对手离开 / 主动回大厅）→ 保留房间连接进馆 --
 	if (lanLobbyTakeHallEnter()) {
-		enterHallNow();
+		enterHallNow(true);
 		std::cout << (lanLobbyRemote() ? "[远程联机] 已回到远程球馆大厅"
 			: "[联机大厅] 已回到联机大厅球馆") << std::endl;
 	}
@@ -138,7 +140,7 @@ static void handleNetFallback()
 			}
 			else {
 				lanLobbyReturnToHall();
-				if (lanLobbyTakeHallEnter()) enterHallNow();	// 消费「回大厅」标志并立刻进馆
+				if (lanLobbyTakeHallEnter()) enterHallNow(true);	// 消费「回大厅」标志并恢复赛前站位、视角
 				std::cout << (lanLobbyRemote() ? "[远程联机] 对手已离开对局，回到球馆大厅（房间继续）"
 					: "[联机大厅] 对手已离开对局，回到联机大厅球馆") << std::endl;
 			}
@@ -226,16 +228,16 @@ void flowReturnToHall()
 	audioLoop("step", 0.0f);
 
 	if (lanLobbyActive()) {
-		// 联机大厅里：回球馆大厅（AI 练球 / 联机对局都回得去，大厅不掉线）
+		// 联机大厅里：回球馆大厅（AI 练球 / 联机对局都回得去，大厅不掉线），恢复赛前站位与视角
 		lanLobbyReturnToHall();				// 收拾大厅对局状态（内部置「回大厅」标志）
-		if (lanLobbyTakeHallEnter()) enterHallNow();
+		if (lanLobbyTakeHallEnter()) enterHallNow(true);
 		std::cout << (lanLobbyRemote() ? "[远程联机] 已回到远程球馆大厅"
 			: "[联机大厅] 已回到联机大厅球馆") << std::endl;
 		return;
 	}
 
-	// 单机：直接结束对局回球馆（gameSetState 会清掉按住型按键，防止 Shift 卡住）
-	enterHallNow();
+	// 单机：直接结束对局回球馆（gameSetState 会清掉按住型按键，防止 Shift 卡住），恢复赛前站位与视角
+	enterHallNow(true);
 	std::cout << "[提示] 已结束对局，返回球馆" << std::endl;
 }
 

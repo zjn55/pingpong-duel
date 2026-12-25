@@ -181,9 +181,7 @@ void applyRemoteInputs()
 			if (in.serve) {
 				int z = 0, t = 1;
 				decodeServeInput(in.serve, z, t);
-				if (match.pickPhase == 1)
-					itemPickChoose(side, z);
-				else if (match.coinPhase == 1 || match.coinPhase == 2)
+				if (match.coinPhase == 1 || match.coinPhase == 2)
 					coinAction(side, z == 0 ? 0 : (z == 2 ? 1 : -1));
 				else
 					sideServe(side, z, t);
@@ -240,9 +238,7 @@ void applyUdpTickInput()
 	if (gUdpLastIn.serve) {
 		int z = 0, t = 1;
 		decodeServeInput(gUdpLastIn.serve, z, t);
-		if (match.pickPhase == 1)
-			itemPickChoose(1, z);
-		else if (match.coinPhase == 1 || match.coinPhase == 2)
+		if (match.coinPhase == 1 || match.coinPhase == 2)
 			coinAction(1, z == 0 ? 0 : (z == 2 ? 1 : -1));
 		else
 			sideServe(1, z, t);
@@ -330,8 +326,8 @@ void sendSnapshot(float dt)
 
 	lookPack(lookLocal, p.look);		// 我的外观也一起发，客机拿去贴「对面」的脸
 
-	// ---- 道具赛：整条流程（猜球 → 选道具 → 效果到期）都由主机推进 ----
-	// 客机不跑 update，所以这里把「进行到哪一步、轮到谁、球拍多大」全打包发过去
+	// ---- 道具赛：整条流程（猜球 → 台面道具刷新 / 生效）都由主机推进 ----
+	// 客机不跑 update，所以这里把「猜球进行到哪一步、台面道具在哪、球拍多大」全打包发过去
 	p.coinPhase = (uint8_t)match.coinPhase;
 	p.coinServFirst = (uint8_t)match.coinServFirst;
 	p.coinClock = match.coinClock;
@@ -339,32 +335,26 @@ void sendSnapshot(float dt)
 	p.coinHider = (int8_t)match.coinHider;
 	p.coinSide = (int8_t)match.coinSide;
 	p.coinGuess = (int8_t)match.coinGuess;
-	p.pickPhase = (uint8_t)match.pickPhase;
-	p.pickTurn = (uint8_t)match.pickTurn;
-	p.pickFirst = (uint8_t)match.pickFirst;
-	p.pickBroken = (int8_t)match.pickBroken;
-	p.pickZone = (int8_t)itemPickZone();
-	p.pickGot0 = (int8_t)match.pickGot[0];
-	p.pickGot1 = (int8_t)match.pickGot[1];
-	p.pickHalf0 = match.pickHalfOf[0] ? 1 : 0;
-	p.pickHalf1 = match.pickHalfOf[1] ? 1 : 0;
-	p.pickClock = match.pickClock;
-	p.itemHeld0 = (int8_t)playerState.itemHeld;
-	p.itemHeld1 = (int8_t)aiState.itemHeld;
-	p.itemHalf0 = playerState.itemHalf ? 1 : 0;
-	p.itemHalf1 = aiState.itemHalf ? 1 : 0;
+	p.itemKind = (int8_t)match.itemKind;
+	p.itemSide = (int8_t)match.itemSide;
+	p.itemPad0 = 0;
+	p.itemX = match.itemPos.x;
+	p.itemZ = match.itemPos.z;
+	p.itemLife = match.itemLife;
 	p.paddleK0 = playerState.paddleScale;
 	p.paddleK1 = aiState.paddleScale;
 	p.powerK0 = playerState.powerMul;
 	p.powerK1 = aiState.powerMul;
 
-	// 道具效果的剩余回合：客机右边那块状态面板要显示「剩几回合」，倍率本身看不出来
+	// 道具效果的剩余对打回合：客机右边那块状态面板要显示「剩几个对打回合」，倍率本身看不出来
 	p.bigTurns0 = (int8_t)playerState.bigTurns;
 	p.bigTurns1 = (int8_t)aiState.bigTurns;
 	p.shrinkTurns0 = (int8_t)playerState.shrinkTurns;
 	p.shrinkTurns1 = (int8_t)aiState.shrinkTurns;
 	p.powerTurns0 = (int8_t)playerState.powerTurns;
 	p.powerTurns1 = (int8_t)aiState.powerTurns;
+	p.weakenTurns0 = (int8_t)playerState.weakenTurns;
+	p.weakenTurns1 = (int8_t)aiState.weakenTurns;
 
 	// 音效事件：这一帧新发生的「击球 / 落台 / 得分」，让客机也能听见
 	uint8_t evt = 0;
@@ -399,7 +389,7 @@ void sendSnapshot(float dt)
 // 方案 A：客机球同步
 //   · 正常对局：本地 ballStep 按主机 tick 推进；主机快照只带「最近击球事件」
 //     和「状态哈希」，哈希对不上或落后太多才用主机球状态纠偏；
-//   · 持球 / 死球 / 猜球 / 选道具：直接照抄主机球状态，避免客机自己算错流程。
+//   · 持球 / 死球 / 猜球：直接照抄主机球状态，避免客机自己算错流程。
 // ---------------------------------------------------------------------------
 void copySnapshotBall(const NetBallSnap& b)
 {
@@ -419,9 +409,9 @@ void stepClientBallTicks(uint32_t count)
 
 void simulateClientBall(const NetSnapshotPkt& p)
 {
-	bool localPhase = (p.coinPhase == 0 && p.pickPhase == 0);
+	bool localPhase = (p.coinPhase == 0);
 	if (!localPhase) {
-		// 猜球 / 选道具阶段：流程由主机推进，球位直接照抄
+		// 猜球阶段：流程由主机推进，球位直接照抄
 		if (p.launchSeq != 0) gClientLaunchSeq = p.launchSeq;
 		copySnapshotBall(p.ball);
 		gClientBallTick = p.tick;
@@ -584,8 +574,8 @@ void applySnapshot(const NetSnapshotPkt& p)
 	lookApplyBall(ball.lastHitter < 0 ? 0 : ball.lastHitter);
 
 	// ---- 道具赛：流程状态整块照抄主机的 ----
-	// 这里的值决定客机画哪一屏（猜球 / 选道具 / 正常对局），以及 HUD 上
-	// 「轮到你选」「已选走」「还剩几个回合」这些字，所以必须逐帧跟着主机走。
+	// 这里的值决定客机画哪一屏（猜球 / 正常对局）、台面道具显示在哪，以及 HUD 上
+	// 「还剩几个对打回合」这些字，所以必须逐帧跟着主机走。
 	match.coinPhase = p.coinPhase;
 	match.coinServFirst = p.coinServFirst;
 	match.coinClock = p.coinClock;
@@ -593,26 +583,16 @@ void applySnapshot(const NetSnapshotPkt& p)
 	match.coinHider = p.coinHider;
 	match.coinSide = p.coinSide;
 	match.coinGuess = p.coinGuess;
-	match.pickPhase = p.pickPhase;
-	match.pickTurn = p.pickTurn;
-	match.pickFirst = p.pickFirst;
-	match.pickBroken = p.pickBroken;
-	match.pickZone = p.pickZone;
-	match.pickGot[0] = p.pickGot0;
-	match.pickGot[1] = p.pickGot1;
-	match.pickHalfOf[0] = (p.pickHalf0 != 0);
-	match.pickHalfOf[1] = (p.pickHalf1 != 0);
-	match.pickClock = p.pickClock;
+	matchApplyNetItemTable(p.itemKind, p.itemSide, p.itemX, p.itemZ, p.itemLife);
 
-	// 球拍大小、力度倍率、手上道具：客机只显示，不参与判定
-	matchApplyNetItemState(p.itemHeld0, p.itemHeld1,
-		p.itemHalf0 != 0, p.itemHalf1 != 0,
-		p.paddleK0, p.paddleK1, p.powerK0, p.powerK1);
+	// 球拍大小、力度倍率：客机只显示，不参与判定
+	matchApplyNetItemState(p.paddleK0, p.paddleK1, p.powerK0, p.powerK1);
 
-	// 剩余回合一起抄过来，客机右边那块状态面板才显示得出「剩几分」
+	// 剩余对打回合一起抄过来，客机右边那块状态面板才显示得出「剩几个对打回合」
 	matchApplyNetItemTurns(p.bigTurns0, p.bigTurns1,
 		p.shrinkTurns0, p.shrinkTurns1,
-		p.powerTurns0, p.powerTurns1);
+		p.powerTurns0, p.powerTurns1,
+		p.weakenTurns0, p.weakenTurns1);
 
 	// 击球 / 落台音效已由客机本地 ballLaunch / ballStep 播放，这里不再重复播；
 	// 得分和道具释放仍由主机事件触发。

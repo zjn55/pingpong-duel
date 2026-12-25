@@ -56,7 +56,7 @@ New-UiText "回合准备" "ready.png"
 New-UiText "我方获胜" "winYou.png" 72 4 -Alpha
 New-UiText "对方获胜" "winAI.png" 72 4 -Alpha
 New-UiText "按 Enter 开始比赛" "idle.png" 44
-New-UiText "WASD 移动 · J/K/L 左/中/右击球（球靠近球拍时按下更重更准）· 空格 道具" "help.png" 28
+New-UiText "WASD 移动 · J/K/L 左/中/右击球（球靠近球拍时按下更重更准）" "help.png" 28
 New-UiText "力度" "powerLabel.png" 44
 New-UiText ":" "colon.png" 56 4 -Alpha
 New-UiText "谁先到 11 分且领先 2 分获胜 · 每 2 分发球换人" "rule.png" 32
@@ -182,9 +182,9 @@ New-UiText "Shift + 方向键微调 ・ Backspace 复位相机" "m_hkC.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab 回菜单" "m_hkD.png" 24
 New-UiText "WASD 移动 ・ J / K / L 击球：打向左侧 / 中间 / 右侧" "m_hkE.png" 24
 New-UiText "球靠近球拍时按下 = 甜区（重档最准最快）・偏早偏晚变轻" "m_hkF.png" 24
-New-UiText "J / K / L 发球 ・ 猜球：J 选左 L 选右 ・ 空格 释放道具" "m_hkG.png" 24
+New-UiText "J / K / L 发球 ・ 猜球：J 选左 L 选右 ・ 用球击中台面道具生效" "m_hkG.png" 24
 New-UiText "F1 击球范围 ・ F2 帧率 ・ F12 截图 ・ Tab / Esc 返回球馆" "m_hkH.png" 24
-New-UiText "Enter 开局 ・ 空格 道具 / 选台 ・ 右上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24
+New-UiText "Enter 开局 ・ 空格 选台 ・ 右上角暂停 ・ Esc 逐级退出" "m_hkI.png" 24
 New-UiText "↑" "m_k_up.png" 28
 New-UiText "↓" "m_k_down.png" 28
 New-UiText "←" "m_k_left.png" 28
@@ -267,32 +267,8 @@ New-UiText "按 L" "m_coin_key_l.png" 20 4 -Alpha
 New-UiText "?" "m_coin_q.png" 54 4 -Alpha
 New-UiText "球在这里" "m_coin_ball_tag.png" 19 4 -Alpha
 New-UiText "J / L 或点击卡片选择" "m_coin_pick_tip.png" 18 4 -Alpha
-New-UiText "轮到你选道具" "m_pick_you.png" 26 4 -Alpha
-New-UiText "对方正在选道具…" "m_pick_foe_turn.png" 26 4 -Alpha
-New-UiText "等待场上玩家选道具…" "m_pick_watch.png" 24 4 -Alpha
-New-UiText "已选走" "m_pick_broken.png" 18 4 -Alpha
-New-UiText "选择道具" "m_pick_title.png" 46 4 -Alpha
-New-UiText "J / K / L 或点击卡片选择" "m_pick_tip.png" 20 4 -Alpha
-New-UiText "亮着的卡片可点选 · 选过的卡会变灰并标明归属" "m_pick_card_tip.png" 19 4 -Alpha
-New-UiText "双方已选好，准备开打…" "m_pick_done.png" 24 4 -Alpha
-New-UiText "你已选走" "m_card_taken_me.png" 22 4 -Alpha
-New-UiText "对手已选走" "m_card_taken_foe.png" 22 4 -Alpha
-New-UiText "按 J 选" "m_card_key_j.png" 18 4 -Alpha
-New-UiText "按 K 选" "m_card_key_k.png" 18 4 -Alpha
-New-UiText "按 L 选" "m_card_key_l.png" 18 4 -Alpha
 New-UiText "球拍变大" "m_item_big.png" 34 4 -Alpha
-New-UiText "对手变小" "m_item_small.png" 34 4 -Alpha
 New-UiText "力量+30%" "m_item_power.png" 34 4 -Alpha
-New-UiText "自己的球拍 +50%" "m_item_big_desc.png" 22 4 -Alpha
-New-UiText "对手球拍 -50%" "m_item_small_desc.png" 22 4 -Alpha
-New-UiText "击球力度 +30%" "m_item_power_desc.png" 22 4 -Alpha
-New-UiText "你选到" "m_item_got.png" 40 4 -Alpha
-New-UiText "对手选到" "m_item_foe.png" 32 4 -Alpha
-New-UiText "空格释放" "m_item_space.png" 26 4 -Alpha
-New-UiText "左" "m_item_l.png" 30 4 -Alpha
-New-UiText "中" "m_item_m.png" 30 4 -Alpha
-New-UiText "右" "m_item_r.png" 30 4 -Alpha
-New-UiText "上一局胜者 · 效果减半" "m_item_half.png" 24 4 -Alpha
 
 # ---- 联机中心（第 42 轮）：两个 tab + 找房面板 ----
 New-UiText "局域网联机" "m_tab_lan.png" 34
@@ -306,8 +282,9 @@ New-UiText "先填服务器地址" "m_need_addr.png" 26
 New-UiText "我方" "m_eff_me.png" 24 4 -Alpha
 New-UiText "对方" "m_eff_foe.png" 24 4 -Alpha
 New-UiText "剩" "m_eff_left.png" 22 4 -Alpha
-New-UiText "回合" "m_eff_round.png" 22 4 -Alpha
+New-UiText "对打回合" "m_eff_round.png" 22 4 -Alpha
 New-UiText "球拍被缩小" "m_eff_shrunk.png" 26 4 -Alpha
+New-UiText "力量被削弱" "m_eff_weakened.png" 26 4 -Alpha
 
 # ---- 新手教程（第 43 轮）：首次进游戏自动弹的六步引导 ----
 New-UiText "新手教程" "m_tut_title.png" 30 4 -Alpha

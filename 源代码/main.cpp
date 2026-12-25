@@ -143,7 +143,7 @@ int main(int argc, char** argv)
 		{
 			bool hide = (gameState == GS_PLAYING)
 				&& netInMatch() && netAmPlaying()
-				&& match.coinPhase == 0 && match.pickPhase == 0;
+				&& match.coinPhase == 0;
 			static bool cursorHidden = false;
 			if (hide != cursorHidden) {
 				cursorHidden = hide;

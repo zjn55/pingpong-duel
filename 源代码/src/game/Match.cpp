@@ -11,7 +11,7 @@
 //   game/MatchHit.cpp      击球解算（挥拍 / 发球 / 命中 / 时机→力度）
 //   game/MatchReach.cpp    判定盒几何与甜区时机预测（纯函数）
 //   game/MatchAI.cpp       AI 难度参数、预判与每帧行为
-//   game/MatchItems.cpp    道具赛（卡片选道具 / 效果到期）与开局猜球
+//   game/MatchItems.cpp    道具赛（台面随机道具 / 效果到期）与开局猜球
 //   game/MatchVisual.cpp   表现层（角色同步 / IK / 长椅 / 局间坐下 / 相机）
 //   game/MatchInternal.h   以上文件共享的私有常量、内联小工具与内部状态/函数声明
 // 对外接口仍然只由 game/Match.h 声明。
@@ -194,7 +194,7 @@ int   rallyPrevHitter = -1;		// 上一帧的 lastHitter，用来发现「换人�
 
 
 
-// 选道具阶段已经不再发球走动，人物由 updateItemPick 每帧同步位置即可
+// 道具赛的台面道具状态由 MatchItems.cpp 管理
 
 
 
@@ -203,7 +203,7 @@ int   rallyPrevHitter = -1;		// 上一帧的 lastHitter，用来发现「换人�
 
 
 
-float aiPickDelay = 0.0f;		// 单机：AI 这一手的思考剩余时间
+// 道具赛的台面道具状态由 MatchItems.cpp 管理
 
 
 
@@ -239,8 +239,13 @@ void awardPoint(int who)
 	match.lastPointWinner = who;
 	match.pointPause = ROUND_PAUSE;
 
-	// 这一分落定 → 场上所有道具效果各消耗 1 个得分回合（用户定的「管 2 分」）
-	tickItemTurns();
+	// 这一分结束：台面上还没被击中的道具直接清掉，不带到下一分
+	if (match.itemKind != ITEM_NONE) {
+		std::cout << "[道具] 本分结束，清理台面剩余道具：" << itemName(match.itemKind) << std::endl;
+		match.itemKind = ITEM_NONE;
+		match.itemSide = -1;
+		match.itemLife = 0.0f;
+	}
 
 	// 「发球得分」：这一分是发球方发的球、而且对手一拍都没碰到（球就落台/出界了）
 	// 中间只要对手接过来一次，这一分再怎么也是「发球方得分」而不是「发球得分」
@@ -528,10 +533,10 @@ void matchStart()
 	gameSetState(GS_PLAYING);		// 开局即进入比赛阶段（切状态顺带清按住型按键）
 	matchResetBall();
 
-	// 道具赛：开局时三块道具板收起来，球拍恢复原大小、道具效果清零
-	showItemPads(false);
+	// 道具赛：开局清空台面道具并随机首次刷新半场 / 间隔；球拍恢复原大小、道具效果清零
 	clearItemEffects(0);
 	clearItemEffects(1);
+	initTableItems();
 
 	// 开局：坐姿和局间朝向全部清干净（上一场可能是坐着的状态直接回的菜单）
 	if (playerRig.root != NULL) playerRig.root->rotation.y = 0.0f;
@@ -542,8 +547,8 @@ void matchStart()
 	matchResetCameraView();
 	updatePlayCamera(0.0f);			// 开局镜头直接对齐，不从主菜单 / 上一局位置滑过来
 
-	// 道具赛：整场开局先猜球定发球，再让后发球的人先选道具
-	// （猜球结束后由 updateCoinToss 接上 startItemPick）
+	// 道具赛：整场开局先猜球定发球；猜球结束后直接进入正常对局，
+	// 之后每一分固定数 5 个对打回合（每分重置不跨分累计）在台面刷新道具，下一分首次刷新优先放在上一分胜者半场（不再有卡片选道具阶段）
 	// 联机时只有主机跑规则：主机猜、客机等快照把状态抄过来
 	if (itemMode && (!netMode || netHostAuthority)) {
 		startCoinToss();
@@ -579,6 +584,17 @@ void matchResetBall()
 	rallyNetPassed = false;
 	rallyPrevZ = ball.pos.z;
 	rallyPrevHitter = -1;
+
+	// 道具赛：刷新间隔固定每分从 5 个对打回合重新数，上一分没刷出不延续；
+	// 下一分第一次刷新优先放在「上一分胜者」的半场（新小局开始时上一分的胜者就是上一局赢家 roundWinner），
+	// 优先结果盖过同一分内的左右轮流；同一分内后续若再次刷新仍按 spawnTableItem 的换边逻辑轮流。
+	if (itemMode) {
+		match.itemRallyLeft = ITEM_RALLY_MIN;
+		int prioSide = (match.lastPointWinner == 0 || match.lastPointWinner == 1)
+			? match.lastPointWinner
+			: ((match.roundWinner == 0 || match.roundWinner == 1) ? match.roundWinner : -1);
+		if (prioSide >= 0) match.itemNextSide = prioSide;
+	}
 
 	if (match.serveSide == 0) {
 		ballHoldAt(handWorldPos(0));
@@ -618,14 +634,9 @@ void matchUpdate(float dt)
 	if (gameState != GS_PLAYING && gameState != GS_OVER) return;
 	tickShotFeedback(dt);
 
-	// ---- 0) 猜球 / 选道具：这两段只演自己的流程，不跑正常玩法 ----
+	// ---- 0) 猜球：开局猜球定先发阶段只演自己的流程，不跑正常玩法 ----
 	if (match.coinPhase > 0) {
 		updateCoinToss(dt);
-		return;
-	}
-	// 放在最前面直接 return，是为了让「选道具」这段时间里 AI 不动、不加分、不判发球超时
-	if (match.pickPhase > 0) {
-		updateItemPick(dt);
 		return;
 	}
 
@@ -643,15 +654,8 @@ void matchUpdate(float dt)
 			if (!match.over) {
 				if (match.roundEnded) {
 					startNextRound();			// 小分先清零、定好下一局谁先发
-					// 道具赛：输的人先选（和下一局先发球的是同一个人），
-					// 先选的人选掉的那格墙会碎，后手只能二选一
-					if (itemMode) {
-						startItemPick(match.roundWinner >= 0 ? match.roundWinner : 0);
-					}
-					else {
-						resetBothForNextRound();
-						matchResetBall();
-					}
+					resetBothForNextRound();
+					matchResetBall();
 				}
 				else {
 					resetBothForNextRound();
@@ -716,7 +720,6 @@ void matchUpdate(float dt)
 	// ---- 5) AI 行为（联机时 1 号位由网络那头的人控制，不跑 AI）----
 	if (!netMode && !match.over && match.pointPause <= 0.0f) {
 		updateAI(dt);
-		aiUseItemTick(dt);			// 道具赛：AI 拿到道具隔一会儿就放
 	}
 
 	// ---- 5.5) ★兜底：不管上面哪条路径挪了身体，每帧都把两个小人从球桌里推出来 ----
@@ -737,6 +740,10 @@ void matchUpdate(float dt)
 		}
 	}
 
+	// ---- 6.1) 道具赛：台面道具倒计时 / 球击中道具生效 / 到时消失 ----
+	// 放在球物理之后、判分之前：这一帧球如果真的经过道具位置，就先触发效果再继续判分。
+	updateTableItems(dt);
+
 	// ---- 6.2) 球色跟着「最近这一拍是谁打的」走 ----
 	// 联机时两个人的球色 / 拖尾色可能不一样，谁打过来的球就带谁的颜色。
 	// 每帧刷一次：就是 19 个 vec3 赋值，和下面同步位置比可以忽略，
@@ -744,9 +751,9 @@ void matchUpdate(float dt)
 	int owner = (ball.lastHitter < 0) ? 0 : ball.lastHitter;
 	lookApplyBall(owner);
 
-	// ---- 6.5) 相持计数：球每穿过一次球网算「一来」或「一回」，两次才凑成一个回合 ----
+	// ---- 6.5) 相持计数：球每穿过一次球网算「一来」或「一回」，凑满 1 个对打回合 ----
 	// 球网在 z = 0，看这一帧 z 有没有变号就知道过没过网；
-	// 发球飞过去那一次只记「已经过网」，既不算来回也不计入回合数。
+	// 发球飞过去那一次只记「已经过网」，既不算来回也不计入对打回合数。
 	if (ball.active && !ball.held) {
 		float z = ball.pos.z;
 		bool crossed = (rallyPrevZ > 0.0f && z <= 0.0f) || (rallyPrevZ < 0.0f && z >= 0.0f);
@@ -756,10 +763,14 @@ void matchUpdate(float dt)
 			}
 			else {
 				match.rallyCross++;
-				int r = match.rallyCross / 2;	// 一来 + 一回 = 1 个回合
+				int r = match.rallyCross / 2;	// 一来 + 一回 = 1 个对打回合
 				if (r != match.rally) {
 					match.rally = r;
 					match.rallyPopT = 0.36f;	// 每 +1 弹一下，让数字有动感
+					// 道具赛：每完成 1 个对打回合，所有道具效果消耗 1 个对打回合（不看得分）
+					tickItemTurns();
+					// 刷新倒计时同样每多 1 个对打回合推进一次（每分在 matchResetBall 重置为固定 5，不跨分累计）
+					itemOnRallyExchange();
 				}
 			}
 		}
@@ -805,8 +816,9 @@ void matchUpdate(float dt)
 	syncPerson(0, dt);
 	syncPerson(1, dt);
 	if (ballNode != NULL) ballNode->position = ball.pos;	// 单机对局里球节点跟着物理球心走
+	updateTableItemVisual();								// 台面道具位置 / 闪烁状态
 
-	// ---- 8.5) 击球范围盒：双方各三个动作段（低球 / 正常 / 高球）三色线框，三段并集 ----
+	// ---- 8.5) 击球范围盒：双方各一个整块线框 ----
 	updateReachBoxVisuals();
 
 	// ---- 9) 视角 ----

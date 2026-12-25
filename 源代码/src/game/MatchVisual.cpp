@@ -356,6 +356,13 @@ void matchVisualTick(float dt)
 	// 球节点跟着球心走（客机不跑物理，只搬位置）
 	if (ballNode != NULL) ballNode->position = ball.pos;
 
+	// 道具赛：客机按主机快照里的剩余时间本地平滑倒数，保证最后 2 秒闪烁流畅
+	if (netMode && !netHostAuthority && match.itemKind != ITEM_NONE && match.itemLife > 0.0f) {
+		match.itemLife -= dt;
+		if (match.itemLife < 0.0f) match.itemLife = 0.0f;
+	}
+	updateTableItemVisual();
+
 	// 击球范围盒：三段三色线框贴着各自的拍面 x/z，y 固定在世界高度段上（F1 打开才画）
 	updateReachBoxVisuals();
 

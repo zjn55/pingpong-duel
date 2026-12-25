@@ -49,7 +49,7 @@ static void ensureShotRingNodes()
 void shotDraw3D()
 {
 	if (gameState != GS_PLAYING && gameState != GS_OVER) return;
-	if (match.coinPhase > 0 || match.pickPhase > 0 || match.pointPause > 0.0f || match.over) return;
+	if (match.coinPhase > 0 || match.pointPause > 0.0f || match.over) return;
 	if (tutorialActive()) return;
 	int ls = netInMatch() ? netLocalPlaySide() : 0;
 	if (ls < 0) return;

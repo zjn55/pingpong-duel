@@ -17,7 +17,7 @@ struct LaunchOptions
 	int hallHoverArg;			// --hallhover N：强制高亮第 N 张球台
 	int hallPlayTable;			// --hallplay N：直接在第 N 张球台开局
 	int hallPanelArg;			// --hallpanel N：在第 N 张球台弹出对战设置面板
-	bool debugPick;				// --pick：直接进「选道具」画面
+	bool debugPick;				// --pick：直接生成一个台面道具
 	bool debugCoin;				// --coin：直接进「猜球定发球」画面
 	int debugItem;				// --item N：直接发第 N 个道具并用掉
 	int tutorialDebugN;			// --tutorial N：直接摆到新手教程第 N 步（-2 = 开场对话）
